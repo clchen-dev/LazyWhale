@@ -43,6 +43,17 @@ https://raw.githubusercontent.com/clchen-dev/LazyWhale/main/docs/INSTALL-FOR-AGE
 > **目前只在 macOS 上测试过。** Windows、Ubuntu 等其他系统都还没有测试，暂不支持，以后可能会逐步支持。
 
 <details>
+<summary><b>安装成 Mac 应用</b>（新功能，仍在测试）</summary>
+
+<br>
+
+在 [Releases](https://github.com/clchen-dev/LazyWhale/releases) 下载 `.dmg`（Apple 芯片选 `arm64`，Intel 选 `x64`），打开后把 LazyWhale 拖到「应用程序」。应用没有使用
+Apple 开发者账号签名，第一次打开会被 macOS 拦下：请在「系统设置 → 隐私与安全性」中点「仍要打开」。Claude Code 或 Codex
+仍需自行安装并登录。详细说明（英文）：[MAC-APP.md](MAC-APP.md)。
+
+</details>
+
+<details>
 <summary><b>不用编程助手</b></summary>
 
 <br>

@@ -422,6 +422,7 @@ function Updates() {
   const check = async () => { setBusy(true); try { await api.checkUpdate(); toast(tr('检查完成', 'Checked')); } catch (e) { toast(errorText(e), true); } finally { setBusy(false); } };
   const apply = async (from: 'branch' | 'main' = 'branch') => { setBusy(true); try { await api.applyUpdate(from); toast(tr('正在重启 LazyWhale，页面会自动刷新', 'Restarting LazyWhale; the page will reload by itself')); } catch (e) { toast(errorText(e), true); } finally { setBusy(false); } };
   if (!u) return <p className="dim small">{tr('加载中…', 'Loading…')}</p>;
+  if (u.inApp) return <Row label={tr('当前版本', 'Installed version')} hint={tr('这是 Mac 应用。更新：在屏幕顶部的「LazyWhale」菜单中选择「Check for Updates…」。', 'This is the Mac app. To update it, choose Check for Updates… in the LazyWhale menu at the top of the screen.')}><Value text={u.version} /></Row>;
   const pending = notes?.pending ?? [];
   const todo = pending.flatMap((n) => n.after);
   const updating = u.state === 'updating';

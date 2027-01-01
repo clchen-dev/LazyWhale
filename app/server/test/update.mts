@@ -7,12 +7,13 @@
  * 5. update.branch in the config pins one branch; an update asked for on another branch is refused.
  * 6. On a branch of your own, master's commits it has not merged are counted apart (mainBehind) and listed apart; a
  *    merge of master that conflicts is undone, names the file, and leaves the checkout as it was.
+ * 7. Inside the Mac app (a VERSION file, no checkout): its version, no git, and an update is left to the app's menu.
  *
  *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx server/test/update.mts
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -98,6 +99,14 @@ assert.equal(git(here, 'rev-parse', 'HEAD'), before, 'the merge was undone');
 assert.equal(git(here, 'status', '--porcelain'), '', 'and the checkout is clean');
 git(here, 'checkout', '-q', 'master');
 assert.match((await update.applyUpdate('main')).error!, /master/, 'on master the merge path is refused');
+
+const packed = join(root, 'packed');
+mkdirSync(join(packed, 'app'), { recursive: true }); writeFileSync(join(packed, 'app/VERSION'), '0.1.7\n');
+config.root = packed;
+await update.initUpdate(); await update.checkUpdate();
+assert.equal(update.getUpdate().version, '0.1.7'); assert.equal(update.getUpdate().inApp, true);
+assert.match((await update.applyUpdate()).error!, /Check for Updates/);
+assert.deepEqual((await update.updateNotes()).installed, []);
 
 console.log('update: all passed');
 process.exit(0);

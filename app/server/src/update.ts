@@ -1,6 +1,6 @@
 import { L } from './i18n.ts';
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ReleaseNote, UpdateInfo, UpdateNotes } from '@ws/shared';
 import { parseNote } from '../../../scripts/commit-msg.mjs';
@@ -21,6 +21,10 @@ import { childEnv, run } from './sh.ts';
  * and can merge it in (`applyUpdate('main')`): a real merge, local only, then the same build and restart. A merge
  * with conflicts is undone and the conflicting files are named: that one is the user's to do by hand.
  */
+
+/** Inside the Mac app (scripts/mac-app.sh writes this file) there is no checkout: the app updates itself. */
+const appVersion = () => join(config.root, 'app/VERSION');
+const inApp = () => existsSync(appVersion()) && !existsSync(join(config.root, '.git'));
 
 const LAST = 'update.last';
 /** The last update that went through ({ from, to, at }): kept, so the Update page can mark what came with it. */
@@ -46,6 +50,7 @@ const set = (p: Partial<UpdateInfo>) => { info = { ...info, ...p }; changed('sta
 
 /** At start: which commit is running, and how the last update ended (it restarted the server, so it is read here). */
 export async function initUpdate() {
+  if (inApp()) { set({ version: readFileSync(appVersion(), 'utf8').trim(), inApp: true }); return; }
   if (!config.update.enabled) return;
   const now = await head();
   const last = kv.get<{ from: string; to: string } | null>(LAST);
@@ -61,7 +66,7 @@ export async function initUpdate() {
 }
 
 export async function checkUpdate(): Promise<UpdateInfo> {
-  if (!config.update.enabled || info.state === 'updating') return info;
+  if (inApp() || !config.update.enabled || info.state === 'updating') return info;
   const branch = await followed();
   const at = new Date().toISOString();
   // A detached HEAD follows nothing: the version is all there is to show.
@@ -92,6 +97,7 @@ async function notesOf(range: string[], max: number): Promise<(ReleaseNote & { f
 
 /** For the Update page: the notes of what is waiting on origin, and of what is installed. No fetch: checkUpdate does that. */
 export async function updateNotes(): Promise<UpdateNotes> {
+  if (inApp()) return { pending: [], pendingMain: [], installed: [], lastUpdate: null };
   const prev = kv.get<{ from: string; to: string; at: string } | null>(PREV) ?? null;
   // What waits on the followed branch; nothing on a detached HEAD (and a branch origin lacks gives no commits).
   const branch = await followed();
@@ -111,6 +117,7 @@ export async function updateNotes(): Promise<UpdateNotes> {
  * into it (never pushed); a conflict undoes the merge.
  */
 export async function applyUpdate(from: 'branch' | 'main' = 'branch'): Promise<{ ok: boolean; error?: string }> {
+  if (inApp()) return { ok: false, error: L('请在菜单栏「LazyWhale」中选择「Check for Updates…」', 'Use Check for Updates… in the LazyWhale menu') };
   if (info.state === 'updating') return { ok: false, error: L('正在更新中', 'Already updating') };
   set({ state: 'updating', error: null, last: null });
   const fail = (error: string) => { set({ state: 'idle', error }); return { ok: false, error }; };

@@ -1,0 +1,121 @@
+# Builds the Mac app and puts it into GitHub Releases.
+#   main          every push builds both chips and becomes the latest release (v0.1.<run>); installed apps update to it.
+#   by hand       Actions → Mac app → Run workflow: a test build of any branch (a pre-release; no app updates to it).
+#   by a commit   "[build app]" in a commit message: a test build for Apple chips. "[build app all]": Intel too.
+# GitHub offers the "Run workflow" button only once this file is on main.
+name: Mac app
+
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      intel:
+        description: Also for Intel Macs
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  # Releases from main one after the other, so the newest ends up as the latest; test builds do not wait for each other.
+  group: mac-app-${{ github.ref == 'refs/heads/main' && 'main' || github.run_id }}
+
+jobs:
+  plan:
+    # A push elsewhere that asks for nothing ends here, before any runner starts.
+    if: >-
+      github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' ||
+      (github.ref_type == 'branch' && contains(github.event.head_commit.message, '[build app'))
+    runs-on: ubuntu-latest
+    outputs:
+      runners: ${{ steps.plan.outputs.runners }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - id: plan
+        env:
+          BOTH: ${{ github.ref == 'refs/heads/main' || inputs.intel || contains(github.event.head_commit.message, '[build app all]') }}
+          RUN: ${{ github.run_number }}
+        run: |
+          if [ "$BOTH" = true ]; then echo 'runners=["macos-15","macos-15-intel"]'; else echo 'runners=["macos-15"]'; fi >> "$GITHUB_OUTPUT"
+          echo "version=0.1.$RUN" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    strategy:
+      matrix:
+        runner: ${{ fromJSON(needs.plan.outputs.runners) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            app/mac/target
+          key: mac-app-${{ matrix.runner }}-${{ hashFiles('app/mac/Cargo.lock') }}
+      - name: Install, check and build the page
+        working-directory: app
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm run build
+      - name: Build the app
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: scripts/mac-app.sh "$VERSION" out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.runner }}
+          path: out/*
+          retention-days: 3
+          compression-level: 0
+
+  release:
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          MAIN: ${{ github.ref == 'refs/heads/main' }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          cd out
+          if [ "$MAIN" = true ]; then TAG=v$VERSION; else TAG=test-$VERSION; fi
+          # What an installed app reads to update itself: the engine for each chip, with its checksum.
+          jq -n --arg v "$VERSION" '{version: $v}' > latest.json
+          for f in engine-*.txz; do
+            arch=${f##*-}; arch=${arch%.txz}
+            jq --arg a "$arch" --arg u "https://github.com/$GH_REPO/releases/download/$TAG/$f" --arg s "$(sha256sum "$f" | cut -d' ' -f1)" \
+              '.[$a] = {url: $u, sha256: $s}' latest.json > next.json && mv next.json latest.json
+          done
+          cat > notes.md <<'EOF'
+          **Install:** download the `.dmg` for your Mac (`arm64`: Apple chip, `x64`: Intel), open it and drag LazyWhale onto Applications.
+
+          **The first time you open it,** macOS says it cannot check the app, because it is not signed with an Apple developer account. Close that message, then press **Open Anyway** in System Settings → Privacy & Security. Needs macOS 13 or newer.
+
+          The `engine-….txz` files are for the app's own updates.
+          EOF
+          if [ "$MAIN" = true ]; then
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "LazyWhale $VERSION" --notes-file notes.md --latest ./*.dmg ./*.txz latest.json
+          else
+            printf '\nA test build of `%s`. Installed apps do not update to it.\n' "$BRANCH" >> notes.md
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "Test build $VERSION" --notes-file notes.md --prerelease ./*.dmg ./*.txz latest.json
+          fi

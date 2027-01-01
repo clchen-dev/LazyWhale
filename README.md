@@ -43,6 +43,18 @@ Codex.
 > them yet. Support for more systems may come later.
 
 <details>
+<summary><b>As a Mac app</b> (new, still being tested)</summary>
+
+<br>
+
+Download the `.dmg` from [Releases](https://github.com/clchen-dev/LazyWhale/releases) (`arm64` for an Apple chip, `x64` for Intel), open it and drag LazyWhale onto
+Applications. The app is not signed with an Apple developer account, so macOS stops it the first time: allow it in System
+Settings → Privacy & Security → **Open Anyway**. Claude Code or Codex still has to be installed and signed in. More:
+[docs/MAC-APP.md](docs/MAC-APP.md).
+
+</details>
+
+<details>
 <summary><b>Without an agent</b></summary>
 
 <br>
@@ -265,6 +277,7 @@ app/                 LazyWhale itself
   pets/                the built-in pet look, the logo's whale (lazywhale)
   looks/               how coding agents look in the terminal
   desktop/             the pet's desktop window (Electron, installed on its own)
+  mac/                 the Mac app, a window around the server (Tauri)
 plugins/             Codex, Slack, Gmail, GitHub, Jira, Confluence, other mail, voice, pets, automations, history
 docs/                install guides, config, architecture, plugins, themes, pets
 scripts/             setup, doctor, service, update, tests, commit-message check, pet drawings

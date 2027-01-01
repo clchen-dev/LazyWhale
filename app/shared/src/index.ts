@@ -956,8 +956,10 @@ export interface UpdateNotes { pending: ReleaseNote[]; /** On a branch of your o
 
 /** LazyWhale's own code: what is running, and what origin has that it doesn't. */
 export interface UpdateInfo {
-  /** The commit the server started on (short sha). */
+  /** The commit the server started on (short sha); inside the Mac app, the app's version. */
   version: string;
+  /** It runs inside the Mac app, which updates itself from its menu. */
+  inApp?: boolean;
   /**
    * The branch LazyWhale follows: the one its checkout is on (or `update.branch` when the config pins one). Empty on a
    * detached HEAD.
