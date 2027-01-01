@@ -118,5 +118,10 @@ env -i PATH=/usr/bin:/bin HOME="$T/home2" TMPDIR="${TMPDIR:-/tmp}" LAZYWHALE_MAC
   perl -e 'alarm 150; exec @ARGV' "$A/Contents/MacOS/lazywhale-mac" || { tail -30 "$T/home2/.local/share/lazywhale-mac/"*.log; exit 1; }
 
 ln -s /Applications "$D/Applications"
-hdiutil create -quiet -volname LazyWhale -srcfolder "$D" -fs HFS+ -format UDZO -ov "$OUT/LazyWhale-$VERSION-macos-$ARCH.dmg"
+# macOS may still hold the folder the app just ran from ("Resource busy"): a few tries, and what it says is shown.
+for try in 1 2 3 4 5; do
+  hdiutil create -volname LazyWhale -srcfolder "$D" -fs HFS+ -format UDZO -ov "$OUT/LazyWhale-$VERSION-macos-$ARCH.dmg" && break
+  [[ $try -lt 5 ]] || exit 1
+  sleep $((try * 3))
+done
 step "Done"; (cd "$OUT" && ls -lh ./*"$VERSION-macos-$ARCH"* | awk '{print $5, $9}')
