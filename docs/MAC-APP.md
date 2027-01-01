@@ -5,7 +5,7 @@ tested; the [usual install](INSTALL.md) stays the recommended one.
 
 ## Install
 
-1. Download the `.dmg` from [Releases](https://github.com/clchen-dev/LazyWhale/releases): `arm64` for a Mac with an Apple chip, `x64` for Intel. macOS 13 or newer.
+1. Download the `.dmg` from [Releases](https://github.com/clchen-dev/LazyWhale/releases): `macos-arm64` for a Mac with an Apple chip, `macos-x64` for Intel. macOS 13 or newer.
 2. Open it and drag LazyWhale onto Applications.
 3. Open LazyWhale. macOS stops it, because it is not signed with an Apple developer account. Close the message, then press
    **Open Anyway** in System Settings → Privacy & Security.
@@ -31,15 +31,19 @@ Tasks need Claude Code or Codex on this Mac, signed in. The app does not install
 
 | What starts it | What comes out |
 |---|---|
-| A push to `main` (a merged pull request) | A release `v0.1.<run>` for both chips; installed apps update to it |
-| Actions → Mac app → **Run workflow**, on any branch | A test build (`test-0.1.<run>`, marked as a pre-release) |
+| A push to `main` (a merged pull request) | A release for both chips; installed apps update to it |
+| Actions → Mac app → **Run workflow**, on any branch | A test build, marked as a pre-release |
 | `[build app]` in the message of the last commit pushed | The same, for Apple chips; `[build app all]` adds Intel |
+
+A version is the day (UTC) and which build of that day it is: `20270101.1`, then `20270101.2`. Test builds count along. A file is
+named `LazyWhale-<version>-<system>-<chip>`, such as `LazyWhale-20270101.1-macos-arm64.dmg`; only macOS is built so far. The app
+updates itself from the same `.dmg`, checked against the checksum GitHub lists for it.
 
 The **Run workflow** button appears once the workflow is on `main`. On your own Mac, with Rust installed:
 
 ```sh
 cd app && npm ci && npm run build && cd ..
-scripts/mac-app.sh 0.1.0 out
+scripts/mac-app.sh 20270101.1 out
 ```
 
 The script checks its own work: the engine has to start with nothing but its own folder, and the app has to open the page.

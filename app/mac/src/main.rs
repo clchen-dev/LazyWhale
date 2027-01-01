@@ -39,10 +39,11 @@ struct Engine(Mutex<Option<Child>>);
 #[derive(Default)]
 struct Guest(AtomicBool);
 
-/// Where every build of the main branch is described: { version, arm64: { url, sha256 }, x64: { … } }.
-const FEED: &str = "https://github.com/clchen-dev/LazyWhale/releases/latest/download/latest.json";
+/// The newest release (never a test build), as GitHub describes it: its tag, its files and their checksums.
+const FEED: &str = "https://api.github.com/repos/clchen-dev/LazyWhale/releases/latest";
 const FILES: &str = "https://github.com/clchen-dev/LazyWhale/releases/download/";
-const ARCH: &str = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
+/// As in the name of a release's file: LazyWhale-<version>-<platform>.dmg.
+const PLATFORM: &str = if cfg!(target_arch = "aarch64") { "macos-arm64" } else { "macos-x64" };
 
 fn checking() -> bool { std::env::var_os("LAZYWHALE_MAC_CHECK").is_some() }
 
@@ -126,7 +127,7 @@ fn unpack(pack: &Path, to: &Path) -> Result<(), String> {
 
 /// The engine that came with the app is packed inside it: unpacked at the first start of this app version.
 fn unpack_own(app: &AppHandle, engines: &Path) -> Result<PathBuf, String> {
-    let to = engines.join(format!("app-{}", app.package_info().version));
+    let to = engines.join(format!("app-{}", own_version(app)));
     if to.exists() { return Ok(to) }
     let t = Instant::now();
     let tmp = engines.join("own");
@@ -140,7 +141,11 @@ fn unpack_own(app: &AppHandle, engines: &Path) -> Result<PathBuf, String> {
     Ok(to)
 }
 
-/// "0.1.12" as numbers, to tell the newer of two versions.
+/// "20270101.1": the day, then which release of that day. The app's own has a third number, always 0, because Tauri wants three.
+fn own_version(app: &AppHandle) -> String { plain(&app.package_info().version.to_string()) }
+fn plain(v: &str) -> String { v.strip_suffix(".0").unwrap_or(v).to_string() }
+
+/// A version as numbers, to tell the newer of two.
 fn nums(v: &str) -> Vec<u64> { v.split('.').map(|p| p.parse().unwrap_or(0)).collect() }
 
 /// Starts the chosen engine and waits until it answers.
@@ -158,7 +163,7 @@ fn start(app: &AppHandle, s: &Settings) -> Result<(), String> {
     }
     let engines = support(app).join("engines");
     // A newer app brings a newer engine than the one fetched before.
-    let own = app.package_info().version.to_string();
+    let own = own_version(app);
     let fetched = s.version.as_ref().filter(|v| nums(v) > nums(&own)).map(|v| engines.join(v)).filter(|p| p.exists());
     let release = match fetched { Some(p) => p, None => unpack_own(app, &engines)? };
     // Your own folder runs with the app's Node and tmux, so nothing else has to be installed.
@@ -263,30 +268,56 @@ fn run(cmd: &str, args: &[&str]) -> Result<String, String> {
     if o.status.success() { Ok(String::from_utf8_lossy(&o.stdout).trim().to_string()) } else { Err(format!("{cmd}: {}", String::from_utf8_lossy(&o.stderr).trim())) }
 }
 
+struct Release { version: String, url: String, sha256: String }
+
+/// What GitHub says about a release, down to the one file for this kind of computer.
+fn release_for(feed: &str, platform: &str) -> Result<Release, String> {
+    #[derive(Deserialize)]
+    struct Asset { name: String, browser_download_url: String, digest: Option<String> }
+    #[derive(Deserialize)]
+    struct Feed { tag_name: String, assets: Vec<Asset> }
+    let unknown = || "the release is described in a way this app does not know".to_string();
+    let feed: Feed = serde_json::from_str(feed).map_err(|_| unknown())?;
+    let version = feed.tag_name.strip_prefix('v').unwrap_or_default().to_string();
+    if !version.starts_with(|c: char| c.is_ascii_digit()) || !version.chars().all(|c| c.is_ascii_digit() || c == '.') { return Err(unknown()) }
+    let name = format!("LazyWhale-{version}-{platform}.dmg");
+    let f = feed.assets.into_iter().find(|a| a.name == name).ok_or("the newest release has no build for this Mac")?;
+    let sha256 = f.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).filter(|d| d.len() == 64).ok_or_else(unknown)?.to_string();
+    if !f.browser_download_url.starts_with(FILES) { return Err(unknown()) }
+    Ok(Release { version, url: f.browser_download_url, sha256 })
+}
+
+/// Unpacks the engine out of a downloaded disk image, without the image showing up in Finder.
+fn unpack_dmg(dmg: &Path, to: &Path) -> Result<(), String> {
+    let at = dmg.with_extension("mount");
+    std::fs::create_dir_all(&at).map_err(|e| e.to_string())?;
+    run("/usr/bin/hdiutil", &["attach", "-quiet", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", at.to_str().unwrap(), dmg.to_str().unwrap()])?;
+    let done = unpack(&at.join("LazyWhale.app/Contents/Resources/engine.txz"), to);
+    run("/usr/bin/hdiutil", &["detach", "-quiet", "-force", at.to_str().unwrap()]).ok();
+    std::fs::remove_dir(&at).ok();
+    done
+}
+
 /// Fetches the newest release beside the one in use, checks it, and switches to it.
 fn update(app: &AppHandle) -> Result<String, String> {
-    #[derive(Deserialize)]
-    struct Pack { url: String, sha256: String }
     let mut s = load(app);
     let feed = run("/usr/bin/curl", &["-fsSL", "--proto", "=https", FEED]).map_err(|_| "the list of releases could not be read".to_string())?;
-    let feed: serde_json::Value = serde_json::from_str(&feed).map_err(|e| e.to_string())?;
-    let version = feed["version"].as_str().unwrap_or_default().to_string();
-    let f: Pack = serde_json::from_value(feed[ARCH].clone()).map_err(|_| "the newest release has no build for this Mac".to_string())?;
-    if version.is_empty() || !version.chars().all(|c| c.is_ascii_digit() || c == '.') || version.starts_with('.') || !f.url.starts_with(FILES) { return Err("the release is described in a way this app does not know".into()) }
-    let own = app.package_info().version.to_string();
+    let Release { version, url, sha256 } = release_for(&feed, PLATFORM)?;
+    let own = own_version(app);
     let now = s.version.clone().filter(|v| nums(v) > nums(&own)).unwrap_or(own);
     if nums(&version) <= nums(&now) { return Ok(format!("{now} is the newest version.")) }
     let dir = support(app).join("engines");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let (pack, tmp, done) = (dir.join("new.txz"), dir.join("new"), dir.join(&version));
+    let (pack, tmp, done) = (dir.join("new.dmg"), dir.join("new"), dir.join(&version));
     std::fs::remove_dir_all(&tmp).ok();
     std::fs::remove_dir_all(&done).ok();
-    run("/usr/bin/curl", &["-fsSL", "--proto", "=https", "-o", pack.to_str().unwrap(), &f.url])?;
+    run("/usr/bin/curl", &["-fsSL", "--proto", "=https", "-o", pack.to_str().unwrap(), &url])?;
     let sum = run("/usr/bin/shasum", &["-a", "256", pack.to_str().unwrap()])?;
-    if f.sha256.len() != 64 || !sum.starts_with(&f.sha256) { std::fs::remove_file(&pack).ok(); return Err("the download is damaged or was changed".into()) }
+    if !sum.starts_with(&sha256) { std::fs::remove_file(&pack).ok(); return Err("the download is damaged or was changed".into()) }
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
-    unpack(&pack, &tmp)?;
+    let unpacked = unpack_dmg(&pack, &tmp);
     std::fs::remove_file(&pack).ok();
+    unpacked?;
     std::fs::rename(&tmp, &done).map_err(|e| e.to_string())?;
     s.version = Some(version.clone());
     s.source = "release".into();
@@ -434,4 +465,48 @@ fn main() {
             RunEvent::Exit => { stop(app); log(app, "app end"); }
             _ => {}
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn feed(tag: &str, name: &str, url: &str, digest: &str) -> String {
+        serde_json::json!({ "tag_name": tag, "assets": [{ "name": name, "browser_download_url": url, "digest": digest }] }).to_string()
+    }
+
+    #[test]
+    fn versions() {
+        assert_eq!(plain("20270101.1.0"), "20270101.1");
+        assert_eq!(plain("20270101.10.0"), "20270101.10");
+        assert!(nums("20270101.10") > nums("20270101.9"));
+        assert!(nums("20270102.1") > nums("20270101.9"));
+        assert!(nums("20270101.1") > nums("0.1.1"), "newer than the first test build");
+        assert!(nums("20270101.1") <= nums(&plain("20270101.1.0")), "the same one is not an update");
+    }
+
+    #[test]
+    fn the_file_for_this_computer() {
+        let (name, url, sum) = ("LazyWhale-20270101.2-macos-arm64.dmg", format!("{FILES}v20270101.2/x.dmg"), format!("sha256:{}", "a".repeat(64)));
+        let r = release_for(&feed("v20270101.2", name, &url, &sum), "macos-arm64").unwrap();
+        assert_eq!((r.version.as_str(), r.url.as_str(), r.sha256.len()), ("20270101.2", url.as_str(), 64));
+        assert!(release_for(&feed("v20270101.2", name, &url, &sum), "macos-x64").is_err(), "no build for this chip");
+        assert!(release_for(&feed("v20270101.2", name, "https://example.com/x.dmg", &sum), "macos-arm64").is_err(), "a file from elsewhere");
+        assert!(release_for(&feed("v20270101.2", name, &url, "sha256:abc"), "macos-arm64").is_err(), "no checksum");
+        assert!(release_for(&feed("v../../x", name, &url, &sum), "macos-arm64").is_err(), "a version that is a path");
+    }
+
+    /// Runs with a real image only: LAZYWHALE_TEST_DMG=… cargo test
+    #[test]
+    fn the_engine_out_of_an_image() {
+        let Some(from) = std::env::var_os("LAZYWHALE_TEST_DMG") else { return };
+        let d = std::env::temp_dir().join(format!("lazywhale-dmg-{}", std::process::id()));
+        let (dmg, to) = (d.join("new.dmg"), d.join("new"));
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::copy(from, &dmg).unwrap();
+        unpack_dmg(&dmg, &to).unwrap();
+        assert!(to.join("bin/node").exists() && to.join("lazywhale/app/VERSION").exists());
+        assert!(!d.join("new.mount").exists(), "nothing stays mounted");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 }

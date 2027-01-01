@@ -101,10 +101,10 @@ git(here, 'checkout', '-q', 'master');
 assert.match((await update.applyUpdate('main')).error!, /master/, 'on master the merge path is refused');
 
 const packed = join(root, 'packed');
-mkdirSync(join(packed, 'app'), { recursive: true }); writeFileSync(join(packed, 'app/VERSION'), '0.1.7\n');
+mkdirSync(join(packed, 'app'), { recursive: true }); writeFileSync(join(packed, 'app/VERSION'), '20270101.1\n');
 config.root = packed;
 await update.initUpdate(); await update.checkUpdate();
-assert.equal(update.getUpdate().version, '0.1.7'); assert.equal(update.getUpdate().inApp, true);
+assert.equal(update.getUpdate().version, '20270101.1'); assert.equal(update.getUpdate().inApp, true);
 assert.match((await update.applyUpdate()).error!, /Check for Updates/);
 assert.deepEqual((await update.updateNotes()).installed, []);
 

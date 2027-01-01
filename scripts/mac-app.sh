@@ -1,14 +1,14 @@
 #!/bin/bash
 # Builds the Mac app for the kind of Mac this runs on (Apple or Intel chip).
-#   scripts/mac-app.sh <version> <out folder>      e.g. scripts/mac-app.sh 0.1.7 out
+#   scripts/mac-app.sh <version> <out folder>      e.g. scripts/mac-app.sh 20270101.1 out
 # Needs app/ installed (npm ci) and built (npm run build), Node 24, Rust and Xcode's command line tools. Leaves in <out>:
-#   LazyWhale-<version>-<arch>.dmg   the app, with the engine inside
-#   engine-<version>-<arch>.txz      the engine alone: what an installed app fetches to update itself
+#   LazyWhale-<version>-macos-<arch>.dmg   the app, with the engine inside; an installed app updates itself from it too
+# A version is the day and which release of that day: 20270101.1, 20270101.2, …
 # The engine is LazyWhale with its own Node and tmux, so the Mac needs neither. Everything it takes from outside has a
 # fixed version and checksum below. The app is signed "ad hoc" (no Apple account), so macOS asks at the first opening.
 set -euo pipefail
 VERSION=${1:?version} OUT=${2:?out folder}
-[[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "A version is three numbers, such as 0.1.7"; exit 64; }
+[[ $VERSION =~ ^[0-9]{8}\.[1-9][0-9]*$ ]] || { echo "A version is the day and a number, such as 20270101.1"; exit 64; }
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 export MACOSX_DEPLOYMENT_TARGET=13.0
@@ -99,15 +99,17 @@ ok=; for _ in {1..120}; do if curl -fs "http://localhost:$PORT/" 2>/dev/null | g
 kill "$P" 2>/dev/null || true; wait "$P" 2>/dev/null || true
 [[ -n $ok ]] && ! grep -i 'cannot find\|ERR_MODULE' "$T/log" || { tail -30 "$T/log"; exit 1; }
 echo ok
-tar -C "$E" -cf - . | xz -6 -T0 > "$OUT/engine-$VERSION-$ARCH.txz"
+tar -C "$E" -cf - . | xz -6 -T0 > "$W/engine.txz"
 
 step "The app"
 cd "$ROOT/app/mac"
-npx --yes "@tauri-apps/cli@$TAURI_V" build --bundles app --config "{\"version\":\"$VERSION\"}" -- --locked
+npx --yes "@tauri-apps/cli@$TAURI_V" build --bundles app --config "{\"version\":\"$VERSION.0\"}" -- --locked
 TARGET=${CARGO_TARGET_DIR:-$ROOT/app/mac/target}
 D=$W/dmg; A=$D/LazyWhale.app; mkdir -p "$D"
 ditto "$TARGET/release/bundle/macos/LazyWhale.app" "$A"
-cp "$OUT/engine-$VERSION-$ARCH.txz" "$A/Contents/Resources/engine.txz"
+cp "$W/engine.txz" "$A/Contents/Resources/engine.txz"
+# Tauri wants three numbers; what macOS shows is the version itself.
+plutil -replace CFBundleShortVersionString -string "$VERSION" "$A/Contents/Info.plist"
 codesign -f -s - "$A"; codesign --verify --deep --strict "$A"
 
 step "The app opens LazyWhale's page"
@@ -116,5 +118,5 @@ env -i PATH=/usr/bin:/bin HOME="$T/home2" TMPDIR="${TMPDIR:-/tmp}" LAZYWHALE_MAC
   perl -e 'alarm 150; exec @ARGV' "$A/Contents/MacOS/lazywhale-mac" || { tail -30 "$T/home2/.local/share/lazywhale-mac/"*.log; exit 1; }
 
 ln -s /Applications "$D/Applications"
-hdiutil create -quiet -volname LazyWhale -srcfolder "$D" -fs HFS+ -format UDZO -ov "$OUT/LazyWhale-$VERSION-$ARCH.dmg"
-step "Done"; (cd "$OUT" && ls -lh ./*"$VERSION-$ARCH"* | awk '{print $5, $9}')
+hdiutil create -quiet -volname LazyWhale -srcfolder "$D" -fs HFS+ -format UDZO -ov "$OUT/LazyWhale-$VERSION-macos-$ARCH.dmg"
+step "Done"; (cd "$OUT" && ls -lh ./*"$VERSION-macos-$ARCH"* | awk '{print $5, $9}')

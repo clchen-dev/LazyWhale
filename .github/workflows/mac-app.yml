@@ -1,7 +1,8 @@
 # Builds the Mac app and puts it into GitHub Releases.
-#   main          every push builds both chips and becomes the latest release (v0.1.<run>); installed apps update to it.
+#   main          every push builds both chips and becomes the latest release; installed apps update to it.
 #   by hand       Actions → Mac app → Run workflow: a test build of any branch (a pre-release; no app updates to it).
 #   by a commit   "[build app]" in a commit message: a test build for Apple chips. "[build app all]": Intel too.
+# A version is the day (UTC) and a number that starts at 1 each day: v20270101.1. Test builds count along.
 # GitHub offers the "Run workflow" button only once this file is on main.
 name: Mac app
 
@@ -35,10 +36,14 @@ jobs:
       - id: plan
         env:
           BOTH: ${{ github.ref == 'refs/heads/main' || inputs.intel || contains(github.event.head_commit.message, '[build app all]') }}
-          RUN: ${{ github.run_number }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           if [ "$BOTH" = true ]; then echo 'runners=["macos-15","macos-15-intel"]'; else echo 'runners=["macos-15"]'; fi >> "$GITHUB_OUTPUT"
-          echo "version=0.1.$RUN" >> "$GITHUB_OUTPUT"
+          DAY=$(date -u +%Y%m%d)
+          TAGS=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v$DAY." --jq '.[].ref')
+          LAST=$(sed 's/.*\.//' <<< "$TAGS" | sort -n | tail -1)
+          echo "version=$DAY.$((${LAST:-0} + 1))" >> "$GITHUB_OUTPUT"
 
   build:
     needs: plan
@@ -98,24 +103,20 @@ jobs:
           BRANCH: ${{ github.ref_name }}
         run: |
           cd out
-          if [ "$MAIN" = true ]; then TAG=v$VERSION; else TAG=test-$VERSION; fi
-          # What an installed app reads to update itself: the engine for each chip, with its checksum.
-          jq -n --arg v "$VERSION" '{version: $v}' > latest.json
-          for f in engine-*.txz; do
-            arch=${f##*-}; arch=${arch%.txz}
-            jq --arg a "$arch" --arg u "https://github.com/$GH_REPO/releases/download/$TAG/$f" --arg s "$(sha256sum "$f" | cut -d' ' -f1)" \
-              '.[$a] = {url: $u, sha256: $s}' latest.json > next.json && mv next.json latest.json
-          done
+          # An installed app reads this release from GitHub and updates itself from the same .dmg (app/mac/src/main.rs).
           cat > notes.md <<'EOF'
-          **Install:** download the `.dmg` for your Mac (`arm64`: Apple chip, `x64`: Intel), open it and drag LazyWhale onto Applications.
+          **Install:** download the `.dmg` for your Mac, open it and drag LazyWhale onto Applications. Needs macOS 13 or newer.
 
-          **The first time you open it,** macOS says it cannot check the app, because it is not signed with an Apple developer account. Close that message, then press **Open Anyway** in System Settings → Privacy & Security. Needs macOS 13 or newer.
+          - `macos-arm64`: Apple chip (M1 and newer)
+          - `macos-x64`: Intel
 
-          The `engine-….txz` files are for the app's own updates.
+          **The first time you open it,** macOS says it cannot check the app, because it is not signed with an Apple developer account. Close that message, then press **Open Anyway** in System Settings → Privacy & Security.
+
+          GitHub adds the "Source code" files to every release; the app does not need them.
           EOF
           if [ "$MAIN" = true ]; then
-            gh release create "$TAG" --target "$GITHUB_SHA" --title "LazyWhale $VERSION" --notes-file notes.md --latest ./*.dmg ./*.txz latest.json
+            gh release create "v$VERSION" --target "$GITHUB_SHA" --title "LazyWhale $VERSION" --notes-file notes.md --latest ./*.dmg
           else
             printf '\nA test build of `%s`. Installed apps do not update to it.\n' "$BRANCH" >> notes.md
-            gh release create "$TAG" --target "$GITHUB_SHA" --title "Test build $VERSION" --notes-file notes.md --prerelease ./*.dmg ./*.txz latest.json
+            gh release create "v$VERSION" --target "$GITHUB_SHA" --title "LazyWhale $VERSION (test build)" --notes-file notes.md --prerelease ./*.dmg
           fi

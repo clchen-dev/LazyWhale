@@ -47,7 +47,7 @@ Codex.
 
 <br>
 
-Download the `.dmg` from [Releases](https://github.com/clchen-dev/LazyWhale/releases) (`arm64` for an Apple chip, `x64` for Intel), open it and drag LazyWhale onto
+Download the `.dmg` from [Releases](https://github.com/clchen-dev/LazyWhale/releases) (`macos-arm64` for an Apple chip, `macos-x64` for Intel), open it and drag LazyWhale onto
 Applications. The app is not signed with an Apple developer account, so macOS stops it the first time: allow it in System
 Settings → Privacy & Security → **Open Anyway**. Claude Code or Codex still has to be installed and signed in. More:
 [docs/MAC-APP.md](docs/MAC-APP.md).
