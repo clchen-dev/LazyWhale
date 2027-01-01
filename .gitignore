@@ -1,0 +1,11 @@
+node_modules
+dist/
+web/dist.*/
+data/
+*.log
+.DS_Store
+.env
+
+# Your setup (company, accounts, paths): never committed
+lazywhale.config.json
+moss.config.json
