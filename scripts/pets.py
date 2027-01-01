@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """
-Draws LazyWhale's built-in pet (pets/lazywhale/) as SVG frames, and writes its pet.json. Run it after changing the
+Draws LazyWhale's built-in pet (app/pets/lazywhale/) as SVG frames, and writes its pet.json. Run it after changing the
 drawing: python3 scripts/pets.py. A pet of your own needs none of this: any SVG, PNG, WebP or GIF frames and a
 pet.json do (docs/PETS.md).
 
 It is the whale of the logo, smooth line art (class Whale). Motion (breathing, hops, sway), shadows and the little marks
 around a pet (thinking dots, "z", "!") are drawn by the page, not here: the frames only draw the character
-(web/src/components/Pet.tsx).
+(app/web/src/components/Pet.tsx).
 """
 import json, os
 
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'pets')
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'app', 'pets')
 
 # ---------- LazyWhale (id lazywhale): the whale of LazyWhale's own logo ----------
-# Smooth shapes instead of pixels, in the logo's own coordinates and colors (web/public/icon.png, 512x512), so the pet
+# Smooth shapes instead of pixels, in the logo's own coordinates and colors (app/web/public/icon.png, 512x512), so the pet
 # and the logo are the same animal. Asleep, it is the logo.
 
 WH = {'body': '#6c81d0', 'lo': '#5669b9', 'hi': '#bdcaf7', 'belly': '#fef3ed', 'crease': '#d2bfd5', 'blush': '#feb3a1', 'mark': '#f58a78',

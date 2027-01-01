@@ -2,7 +2,7 @@ import { definePlugin, type Handled, type LookResult, type Message, type PluginC
 import { newPart, plainOf } from './text.ts';
 
 /*
- * QQ Mail and personal Gmail: mail that needs the user, read straight from the mailbox (server/src/core/mailbox.ts holds
+ * QQ Mail and personal Gmail: mail that needs the user, read straight from the mailbox (app/server/src/core/mailbox.ts holds
  * the address and the code and does the reading; this only asks it). Both connectors work the same way:
  *   1. the inbox since the last look, headers only, and the user's own sent mail of the last three days;
  *   2. the rules below decide what counts: a mail to the user ("mail"), one that only copies them ("cc"), a new one in a

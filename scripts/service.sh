@@ -29,14 +29,14 @@ stop_pet() {
 case ${1:-status} in
   install)
     mkdir -p $LOGDIR ${PLIST:h}
-    [[ -d $ROOT/web/dist ]] || { echo "Build the web app first: npm run build"; exit 1; }
+    [[ -d $ROOT/app/web/dist ]] || { echo "Build the web app first: npm run build"; exit 1; }
     cat > $PLIST <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key><array>
-    <string>$NODE</string><string>$ROOT/node_modules/tsx/dist/cli.mjs</string><string>$ROOT/server/src/index.ts</string>
+    <string>$NODE</string><string>$ROOT/node_modules/tsx/dist/cli.mjs</string><string>$ROOT/app/server/src/index.ts</string>
   </array>
   <key>WorkingDirectory</key><string>$ROOT</string>
   <key>EnvironmentVariables</key><dict>

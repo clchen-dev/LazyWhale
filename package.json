@@ -4,22 +4,22 @@
   "license": "MIT",
   "type": "module",
   "workspaces": [
-    "packages/*",
-    "plugins/*",
-    "shared",
-    "server",
-    "web"
+    "app/server",
+    "app/web",
+    "app/shared",
+    "app/packages/*",
+    "plugins/*"
   ],
   "engines": {
     "node": ">=24"
   },
   "scripts": {
-    "dev": "npm run build && LAZYWHALE_DEV=1 npm run start -w server",
-    "dev:server": "LAZYWHALE_DEV=1 npm run dev -w server",
-    "dev:web": "npm run dev -w web",
-    "build": "npm run build -w web",
-    "start": "npm run start -w server",
-    "typecheck": "npm run typecheck -w server && tsc -p tsconfig.plugins.json && npm run typecheck -w web",
+    "dev": "npm run build && LAZYWHALE_DEV=1 npm run start -w @ws/server",
+    "dev:server": "LAZYWHALE_DEV=1 npm run dev -w @ws/server",
+    "dev:web": "npm run dev -w @ws/web",
+    "build": "npm run build -w @ws/web",
+    "start": "npm run start -w @ws/server",
+    "typecheck": "npm run typecheck -w @ws/server && tsc -p app/tsconfig.plugins.json && npm run typecheck -w @ws/web",
     "postinstall": "chmod +x node_modules/node-pty/prebuilds/*/spawn-helper 2>/dev/null; [ -d .git ] && [ -z \"$(git config --get core.hooksPath)\" ] && git config core.hooksPath scripts/hooks; true",
     "test": "bash scripts/test.sh"
   },

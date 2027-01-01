@@ -5,7 +5,7 @@
 
 LazyWhale is a **core** plus **plugins**. The core keeps what every task needs: tasks, sessions, the action gate, the
 inbox, follow-ups, memory notes, UI styles, self-update and the page's live updates. Everything at the edge is a
-plugin in its own folder under `server/src/plugins/<id>/`. The plugins and the core talk through a message bus, never
+plugin in its own folder under `app/server/src/plugins/<id>/`. The plugins and the core talk through a message bus, never
 by importing each other. A plugin can be turned off, and the rest keeps working.
 
 ```
@@ -35,7 +35,7 @@ Settings → Plugins shows each one, whether it runs, what it offers, and how to
 
 ## The bus
 
-`server/src/core/bus.ts` has two kinds of message:
+`app/server/src/core/bus.ts` has two kinds of message:
 
 - **Topics:** something happened. `publish(topic, payload)`; any number of listeners (`on`), or none. A listener that
   throws is logged, and the others still run.
@@ -43,7 +43,7 @@ Settings → Plugins shows each one, whether it runs, what it offers, and how to
   `NoHandler` when no plugin handles the name (it is off, or did not start). `ask(name, ...args)` is the synchronous
   form for quick reads (the page's snapshot); it returns undefined when nobody answers, so the caller keeps a default.
 
-Every name, with its argument and result types, is in `server/src/core/contracts.ts`. Callers use the typed helpers
+Every name, with its argument and result types, is in `app/server/src/core/contracts.ts`. Callers use the typed helpers
 there (`classifySignals(groups)`, `watchHealth()`, `desktopPetState()`), never a plugin's module. The topics today:
 
 | Topic | Published by | Payload |
@@ -53,7 +53,7 @@ there (`classifySignals(groups)`, `watchHealth()`, `desktopPetState()`), never a
 
 ## Writing a plugin
 
-1. Make a folder `server/src/plugins/<id>/` and put its modules there.
+1. Make a folder `app/server/src/plugins/<id>/` and put its modules there.
 2. Write `index.ts` that exports a `Plugin`:
 
    ```ts
@@ -72,7 +72,7 @@ there (`classifySignals(groups)`, `watchHealth()`, `desktopPetState()`), never a
    };
    ```
 
-3. Add one line to `BUILT_IN` in `server/src/plugins/index.ts`. The order is the start order: a plugin that makes a
+3. Add one line to `BUILT_IN` in `app/server/src/plugins/index.ts`. The order is the start order: a plugin that makes a
    request while it starts must come after the plugin that offers it.
 4. A new request or topic that others use goes in `core/contracts.ts`, with its types and a typed helper.
 
@@ -86,7 +86,7 @@ there (`classifySignals(groups)`, `watchHealth()`, `desktopPetState()`), never a
 | `dataDir` | `dataDir/plugins/<id>/`, made on first use. |
 | `log` | The server's log, with the plugin's id. |
 
-**Rules** (checked by `server/test/plugins.mts`):
+**Rules** (checked by `app/server/test/plugins.mts`):
 
 - A plugin may use the core's modules (`db.ts`, `tasks.ts`, `config.ts`, the readers in `signals/`, …).
 - The core never imports a plugin. Only the entry point (`index.ts`) reads the list of built-ins.

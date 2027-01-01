@@ -21,7 +21,7 @@ start() {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>$LABEL</string>
-  <key>ProgramArguments</key><array><string>$node</string><string>$APP/node_modules/tsx/dist/cli.mjs</string><string>$APP/server/src/index.ts</string></array>
+  <key>ProgramArguments</key><array><string>$node</string><string>$APP/node_modules/tsx/dist/cli.mjs</string><string>$APP/app/server/src/index.ts</string></array>
   <key>WorkingDirectory</key><string>$APP</string>
   <key>EnvironmentVariables</key><dict><key>NODE_ENV</key><string>production</string><key>HOME</key><string>$HOME</string><key>LANG</key><string>en_US.UTF-8</string>
     <key>PATH</key><string>$(dirname "$node"):$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>

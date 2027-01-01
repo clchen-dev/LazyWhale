@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Restarts the LazyWhale server after an update pulled new code, and goes back to the old commit when the new one does
-# not answer. Started by the server itself (server/src/update.ts); Claude sessions live in tmux and keep running.
+# not answer. Started by the server itself (app/server/src/update.ts); Claude sessions live in tmux and keep running.
 #   scripts/update.sh <old-sha> <server-pid> <port> <log>
 set -u
 ROOT=${0:A:h:h}
@@ -30,7 +30,7 @@ restart() {
     for p in $PID $(lsof -nP -tiTCP:$PORT -sTCP:LISTEN 2>/dev/null); do kill $p 2>/dev/null; done
     for i in {1..20}; do lsof -nP -tiTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1 || break; sleep 0.5; done
     for p in $(lsof -nP -tiTCP:$PORT -sTCP:LISTEN 2>/dev/null); do kill -9 $p 2>/dev/null; done
-    NODE_ENV=production nohup node $ROOT/node_modules/tsx/dist/cli.mjs $ROOT/server/src/index.ts >> $LOG 2>&1 &
+    NODE_ENV=production nohup node $ROOT/node_modules/tsx/dist/cli.mjs $ROOT/app/server/src/index.ts >> $LOG 2>&1 &
     disown
   fi
 }

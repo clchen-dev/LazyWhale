@@ -19,14 +19,14 @@ HOMECFG=${LAZYWHALE_HOME:-$HOME/.config/lazywhale}
 CFG=$HOMECFG/lazywhale.json
 [[ -f $CFG ]] || CFG=$ROOT/lazywhale.config.json
 [[ -f $CFG || ! -f $ROOT/moss.config.json ]] || CFG=$ROOT/moss.config.json   # its older name
-if [[ ! -f $CFG ]]; then bad "$HOMECFG/lazywhale.json (mkdir -p $HOMECFG && cp lazywhale.config.example.json $HOMECFG/lazywhale.json, then edit)"; exit 1; fi
+if [[ ! -f $CFG ]]; then bad "$HOMECFG/lazywhale.json (mkdir -p $HOMECFG && cp app/lazywhale.config.example.json $HOMECFG/lazywhale.json, then edit)"; exit 1; fi
 ok "settings: $CFG"
 [[ ${CFG:h} == $ROOT ]] && warn "settings still in the repo's ${CFG:t}: node scripts/config-migrate.mjs ${CFG:t} moves them to $HOMECFG"
 if [[ -d $HOMECFG/secrets ]]; then
   [[ $(stat -f %Lp $HOMECFG/secrets) == 700 ]] && ok "secrets folder $HOMECFG/secrets (700)" || warn "secrets folder $HOMECFG/secrets should be mode 700 (chmod 700 $HOMECFG/secrets)"
   for f in $HOMECFG/secrets/*(N); do [[ $(stat -f %Lp $f) == 600 ]] || warn "$f should be mode 600 (chmod 600 $f)"; done
 fi
-# The settings against their schema, and the running server's own report (server/src/core/doctor.ts), when it answers.
+# The settings against their schema, and the running server's own report (app/server/src/core/doctor.ts), when it answers.
 PORT=${LAZYWHALE_PORT:-8860}
 REPORT=$(curl -sf -m 20 http://127.0.0.1:$PORT/api/doctor 2>/dev/null)
 if [[ -n $REPORT ]]; then
@@ -99,7 +99,7 @@ if [[ $(get voice.enabled) != false ]]; then
   else warn "voice input is off until these are there: brew install whisper-cpp, and the model at $VM (docs/AFTER-INSTALL.md)"; fi
 fi
 [[ -d $ROOT/node_modules ]] && ok "npm install done" || bad "npm install"
-[[ -d $ROOT/web/dist ]] && ok "page built" || bad "npm run build"
+[[ -d $ROOT/app/web/dist ]] && ok "page built" || bad "npm run build"
 if lsof -ti tcp:${LAZYWHALE_PORT:-8860} -sTCP:LISTEN >/dev/null 2>&1; then ok "server listening on :${LAZYWHALE_PORT:-8860}"; else warn "server not running (npm start, or scripts/service.sh install)"; fi
 [[ $(get signals.slack) == false ]] || print "Slack: LazyWhale reads it through your claude.ai Slack connector. Check it once with: $CLAUDE -p 'list my 3 latest Slack DMs' --allowedTools mcp__claude_ai_Slack__slack_search_public_and_private"
 exit $FAIL

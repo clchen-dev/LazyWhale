@@ -10,7 +10,7 @@ import { cfg, ctx, dataDir } from './host.ts';
  *   dictionary.en.json  the master list: term, kind, how a recognizer mishears it, how often it came up, where
  *   dictionary.zh.json  the Chinese side: the Chinese word colleagues use for a term, and how it comes out in Chinese
  * Built in the background from the workspace docs and the words LazyWhale reads for it in Jira, Confluence and Slack
- * (ctx.work, server/src/signals/words.ts), then cleaned up by Claude in batches into dictionary.draft.json.
+ * (ctx.work, app/server/src/signals/words.ts), then cleaned up by Claude in batches into dictionary.draft.json.
  * Nothing is used until the user has reviewed the draft in Settings → Voice input and saved it.
  *
  * Use (voice.ts): Whisper's prompt keeps ~224 tokens, so it gets the terms of the open task and then the most frequent

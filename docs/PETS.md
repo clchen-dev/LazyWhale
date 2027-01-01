@@ -17,13 +17,13 @@ Only one LazyWhale is shown at a time. While the desktop window runs, the page's
 cannot run, LazyWhale shows in the page meanwhile. That happens while Electron is being installed, or when the window kept
 stopping. Settings → Pets says which, and how to fix it.
 
-The desktop window is a small Electron app in `desktop/`. LazyWhale starts it, watches it and stops it, so you never run it
+The desktop window is a small Electron app in `app/desktop/`. LazyWhale starts it, watches it and stops it, so you never run it
 yourself (`plugins/pets/src/desktopPet.ts`):
 
 - **Installed by itself.** The first time you choose Desktop, LazyWhale installs Electron (about 200 MB, from
-  `desktop/package-lock.json`) and opens the window; there is nothing to run. It is kept in the data folder
+  `app/desktop/package-lock.json`) and opens the window; there is nothing to run. It is kept in the data folder
   (`<data>/electron`), so an update of LazyWhale does not remove it, and it is installed again only when
-  `desktop/package.json` asks for another version. It is built in `electron.new` and moved in when complete, so half an
+  `app/desktop/package.json` asks for another version. It is built in `electron.new` and moved in when complete, so half an
   install is never started. If it fails, Settings → Pets says why and has **Try again**.
 - **One copy.** A second copy refuses to start. After LazyWhale restarts (an update), it takes over the window that is
   still running instead of opening another.
@@ -37,7 +37,7 @@ yourself (`plugins/pets/src/desktopPet.ts`):
   Recording or Accessibility access, and nothing for your terminal (Terminal or iTerm2).
 - **Links.** Its buttons open LazyWhale's own pages in your browser, and only those. "LazyWhale's own" means exactly LazyWhale's
   origin (scheme, host and port), not any address that starts with it; the microphone is given on the same terms, and
-  the window acts only on messages from its own page (`desktop/main.cjs` `ours`, `fromPet`).
+  the window acts only on messages from its own page (`app/desktop/main.cjs` `ours`, `fromPet`).
 - **Never lost.** While the window runs, LazyWhale stays visible. The page tells the window every 15 s what it shows. If it
   goes quiet for a minute, or is still waiting for LazyWhale after 90 s (it loaded while LazyWhale restarted), the window loads
   it again. The same happens when the page crashes or hangs, or the graphics process restarts. While LazyWhale is down it
@@ -109,7 +109,7 @@ needed it speaks only when something waits on you. LazyWhale's answers always sh
 ## The look
 
 One look comes with it: LazyWhale (懒鲸, id `lazywhale`), the whale from the logo. Asleep, it is the logo; now and then it
-yawns. It is original smooth line art in the logo's own shapes and colors (`web/public/icon.png`), drawn by
+yawns. It is original smooth line art in the logo's own shapes and colors (`app/web/public/icon.png`), drawn by
 `scripts/pets.py` (`class Whale`). Settings lists it first, then your own looks. Three earlier ones (Claude, Tide, Big
 Chubby Fish) were removed on 2026-12-31; whoever had picked one sees the whale.
 
@@ -198,6 +198,6 @@ inside it never runs on LazyWhale's page. The command `retry` is Try again for t
 ## Changing the built-in looks
 
 Edit the drawing functions or the phrase tables in `scripts/pets.py`, then run `python3 scripts/pets.py`. It rewrites
-`pets/<id>/`: the frames and `pet.json`. `server/test/pets.mts` checks that every built-in look has every state, both
-names and its lines. `server/test/petsettings.mts` checks that a stored look carries over an upgrade and that a pick is in use
-at once. `server/test/desktoppet.mts` checks the desktop window's supervisor.
+`pets/<id>/`: the frames and `pet.json`. `app/server/test/pets.mts` checks that every built-in look has every state, both
+names and its lines. `app/server/test/petsettings.mts` checks that a stored look carries over an upgrade and that a pick is in use
+at once. `app/server/test/desktoppet.mts` checks the desktop window's supervisor.

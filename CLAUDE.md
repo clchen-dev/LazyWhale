@@ -8,43 +8,43 @@
 - **Secrets never go into the repo**: not in a file, a commit, a push, a PR, a test, an example or a log. That covers API
   tokens, passwords, private keys, cookies and webhook URLs. A token lives in your config home's `secrets/` folder
   (`~/.config/lazywhale/secrets/<name>`, mode 600) or the Keychain; code reads it at run time and only its path is
-  written down. Every LazyWhale session gets this rule in its role, and the gate enforces it (`server/src/secrets.ts`): it
+  written down. Every LazyWhale session gets this rule in its role, and the gate enforces it (`app/server/src/secrets.ts`): it
   refuses a file write, commit, push or outward write that carries one. Tests build fake tokens at run time
-  (`server/test/secrets.mts`), so no token-shaped string is ever committed.
+  (`app/server/test/secrets.mts`), so no token-shaped string is ever committed.
 - The Jira API token is optional (without it, Jira is read through Claude Code's Atlassian connector,
-  `signals.jiraVia`). When there is one, it lives outside the repo, in `~/.config/lazywhale/secrets/jira-token` (mode 600) or the Keychain item `lazywhale-jira`; `server/src/signals/jira.ts` reads it. Never copy it into the repo, a log, a test, a
+  `signals.jiraVia`). When there is one, it lives outside the repo, in `~/.config/lazywhale/secrets/jira-token` (mode 600) or the Keychain item `lazywhale-jira`; `app/server/src/signals/jira.ts` reads it. Never copy it into the repo, a log, a test, a
   prompt or a card. Read tickets through `ticketFacts` / `priorities`, which work both ways, not `api`.
 - Node 24 or newer. `npm run typecheck` before committing; `npm run build` rebuilds the page.
 - The LazyWhale you use runs on port 8860, tmux socket `lazywhale`, data folder `~/.local/state/lazywhale`, launchd label
   `local.lazywhale`. Work on the code never touches it; the dev server (`npm run dev`) has its own port, 8861.
-- The gate (`server/src/gate.ts`) is the safety line. A change there needs a test through the hook endpoint
+- The gate (`app/server/src/gate.ts`) is the safety line. A change there needs a test through the hook endpoint
   (`POST /api/hooks/PreToolUse`) for both a held and an allowed call before it goes live.
-- Tests run on a throwaway data folder through the modules (`server/test/*.mts`, `LAZYWHALE_DATA=<temp dir>`). `scripts/test.sh [names]`
+- Tests run on a throwaway data folder through the modules (`app/server/test/*.mts`, `LAZYWHALE_DATA=<temp dir>`). `scripts/test.sh [names]`
   runs them, each with the environment its header asks for. Never start
   a second server (`index.ts`) on such a folder: `LAZYWHALE_DATA` moves only the database. The workspace repo, `taskRoot`
   and the tmux socket stay the real ones, so that server starts the test data's tasks for real. A test that drives tmux windows sets `LAZYWHALE_TMUX` to a
-  throwaway socket name (`server/test/resident.mts`). To look at a page state, use the running LazyWhale.
+  throwaway socket name (`app/server/test/resident.mts`). To look at a page state, use the running LazyWhale.
 - To try a build beside the live LazyWhale, start it watch-only: `LAZYWHALE_OBSERVE=1` with its own `LAZYWHALE_DATA`,
   `LAZYWHALE_PORT` and `LAZYWHALE_TMUX`. It reads and changes nothing; a new timer that changes something is started with
   `acting`, and a new plugin is marked `observes` only when everything it does is a read.
 - **Never block the server.** One Node process serves the page, every terminal and the hooks, so anything synchronous
-  and slow freezes them all. Code that walks many files or a large one reads through `server/src/core/fileLines.ts`
+  and slow freezes them all. Code that walks many files or a large one reads through `app/server/src/core/fileLines.ts`
   (a stream, or only the head or tail); programs run through `run()`, never `execSync`. `/machine` shows the event
   loop's delay against its budget.
 - On the checkout that serves your own page, put changes live with `scripts/redeploy.sh` (typecheck, build beside the
   live page, restart, health check, back to the last good tree if it does not come up).
 - The memory notes are the user's real Claude Code memory folder (`memory.dir`). A test that writes notes sets
-  `LAZYWHALE_MEMORY=<temp dir>` as well (`server/test/memory.mts` refuses to run otherwise). In manual mode LazyWhale writes a note
+  `LAZYWHALE_MEMORY=<temp dir>` as well (`app/server/test/memory.mts` refuses to run otherwise). In manual mode LazyWhale writes a note
   there only when the user confirms it on the page; in automatic mode (`settings.memoryAuto`, on by default) only through
   `noteAuto` and `archiveUnused` in `memory.ts`, which keep the old text and record each change for Undo. Never write,
   edit or delete notes in that folder from a script.
 - The sweeper only lists. Removal by LazyWhale is limited to its own folders (`taskRoot`, `dataDir`); everything else gets
   a command for the user to run.
 - Check the page yourself in a browser at desktop and phone width, light and dark, when you
-  change `web/src/styles.css`. Quit the browser you used when the check is done.
-- The page draws with tokens (CSS custom properties in `web/src/styles.css`); a UI style (`themes/<id>/`) only sets
+  change `app/web/src/styles.css`. Quit the browser you used when the check is done.
+- The page draws with tokens (CSS custom properties in `app/web/src/styles.css`); a UI style (`app/themes/<id>/`) only sets
   tokens and adds `theme.css`. A new color or shape is a token, not a value in a rule. A new token goes in
-  `themes/lazywhale/theme.json` with the same value (`server/test/themes.mts` fails on drift) and in `docs/THEMES.md`.
+  `app/themes/lazywhale/theme.json` with the same value (`app/server/test/themes.mts` fails on drift) and in `docs/THEMES.md`.
 
 ## Commit messages
 
@@ -61,9 +61,9 @@ Changed:
 Fixed:
 - A recheck result on a card no longer loses the start of its sentence.
 After updating:
-- Add `voice.model` to your lazywhale.json (see lazywhale.config.example.json).
+- Add `voice.model` to your lazywhale.json (see app/lazywhale.config.example.json).
 Internal:
-- Gate: one function builds a card from a proposal; test in server/test/gate.mts.
+- Gate: one function builds a card from a proposal; test in app/server/test/gate.mts.
 ```
 
 - **Subject:** what changed, in plain English, at most 72 characters, no period, no `feat:` / `fix:` prefix. Start

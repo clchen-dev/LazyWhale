@@ -6,7 +6,7 @@ Claude account, and the settings file.
 ## Settings
 
 Your settings live outside the repo, in `~/.config/lazywhale/lazywhale.json`. Setup writes a short one; every key and its
-default is in `lazywhale.config.example.json`, and the layout is in [CONFIG.md](CONFIG.md). Restart after a change:
+default is in `app/lazywhale.config.example.json`, and the layout is in [CONFIG.md](CONFIG.md). Restart after a change:
 `scripts/service.sh restart`.
 
 | Key | What it is |

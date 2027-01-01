@@ -1,5 +1,5 @@
 """
-Speech to text with Qwen3-ASR on Apple's MLX, kept loaded between recordings (server/src/plugins/voice/qwen.ts starts it).
+Speech to text with Qwen3-ASR on Apple's MLX, kept loaded between recordings (app/server/src/plugins/voice/qwen.ts starts it).
 
 One JSON object per line. In: {"id", "wav", "context", "language"}. Out: {"ready": true} once the model is loaded, then
 {"id", "text", "language"} or {"id", "error"} for each request. It ends when its input closes, so it never outlives LazyWhale.

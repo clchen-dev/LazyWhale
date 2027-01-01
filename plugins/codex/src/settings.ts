@@ -10,7 +10,7 @@ import { obj, type Obj } from './rpc.ts';
  * message: if one of them does not hold, the session does not start.
  */
 
-/** The versions the gate tests (server/test/codex.mts) passed with. The protocol is experimental and may change in any. */
+/** The versions the gate tests (app/server/test/codex.mts) passed with. The protocol is experimental and may change in any. */
 export const TESTED = ['0.180.0'];
 
 /**

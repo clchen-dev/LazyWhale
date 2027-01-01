@@ -12,7 +12,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** Keep equal to PLUGIN_SECTIONS in server/src/config.ts (server/test/config.mts checks it). */
+/** Keep equal to PLUGIN_SECTIONS in app/server/src/config.ts (app/server/test/config.mts checks it). */
 export const PLUGIN_SECTIONS = ['signals', 'voice', 'inbox', 'follow', 'memory', 'status', 'ui', 'feedback', 'update', 'dispatch', 'pets', 'desktop'];
 
 export function plan(src, home) {

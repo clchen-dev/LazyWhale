@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs the tests in server/test, each on its own throwaway data folder, memory folder and tmux socket, with the
+# Runs the tests in app/server/test, each on its own throwaway data folder, memory folder and tmux socket, with the
 # environment its file header asks for. Never touches the real data: see CLAUDE.md, "Tests".
 #
 #   scripts/test.sh              every test
@@ -9,7 +9,7 @@
 # there, or it fails here with its own "run with …" message.
 cd "$(dirname "$0")/.." || exit 1
 tests=("$@")
-if [ ${#tests[@]} -eq 0 ]; then for f in server/test/*.mts; do tests+=("$(basename "$f" .mts)"); done; fi
+if [ ${#tests[@]} -eq 0 ]; then for f in app/server/test/*.mts; do tests+=("$(basename "$f" .mts)"); done; fi
 pass=0; failed=()
 for t in "${tests[@]}"; do
   T=$(mktemp -d); mkdir "$T/data" "$T/memory" "$T/bin"
@@ -35,7 +35,7 @@ for t in "${tests[@]}"; do
   echo "$conf" > "$T/config.json"
   # No test may run longer than four minutes.
   out=$(env -u CLAUDE_CONFIG_DIR -u ANTHROPIC_CONFIG_DIR LAZYWHALE_DATA="$T/data" LAZYWHALE_MEMORY="$T/memory" LAZYWHALE_TMUX="$sock" LAZYWHALE_CONFIG="$T/config.json" LAZYWHALE_CLAUDE="$claude" "${extra[@]}" \
-    perl -e 'alarm 240; exec @ARGV' node node_modules/tsx/dist/cli.mjs "server/test/$t.mts" 2>&1)
+    perl -e 'alarm 240; exec @ARGV' node node_modules/tsx/dist/cli.mjs "app/server/test/$t.mts" 2>&1)
   code=$?
   tmux -L "$sock" kill-server 2>/dev/null
   rm -rf "$T"

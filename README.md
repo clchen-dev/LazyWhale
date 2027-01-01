@@ -200,7 +200,7 @@ Everything you can add later is in [docs/AFTER-INSTALL.md](docs/AFTER-INSTALL.md
 ```sh
 npm run dev          # server with reload on :8861, page with hot reload
 npm run typecheck    # before every commit
-scripts/test.sh <name>   # one test from server/test, on throwaway data; without a name, all of them
+scripts/test.sh <name>   # one test from app/server/test, on throwaway data; without a name, all of them
 ```
 
 - Read [CLAUDE.md](CLAUDE.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first. Together they cover:
@@ -212,26 +212,30 @@ scripts/test.sh <name>   # one test from server/test, on throwaway data; without
 
 ### Layout
 
+Four folders: the app itself, and the three things you may want to open on their own.
+
 ```
-server/src/          the server (Fastify, SQLite)
-  index.ts           HTTP, WebSockets, timers
-  gate.ts            the action gate
-  tasks.ts           task states and teardown
-  sessions.ts        tmux, hooks, transcripts
-  core/              message bus, extension host, coding agents, connections
-  signals/           readers for Slack, Jira, GitHub, Confluence
-  plugins/           LazyWhale chat, message watchers, daily status
-  …                  memory, inbox, UI styles, self-update
-server/test/         one test script per feature
+app/                 LazyWhale itself
+  server/src/          the server (Fastify, SQLite)
+    index.ts             HTTP, WebSockets, timers
+    gate.ts              the action gate
+    tasks.ts             task states and teardown
+    sessions.ts          tmux, hooks, transcripts
+    core/                message bus, extension host, coding agents, connections
+    signals/             readers for Slack, Jira, GitHub, Confluence
+    plugins/             LazyWhale chat, message watchers, daily status
+    …                    memory, inbox, UI styles, self-update
+  server/test/         one test script per feature
+  web/src/             the page (React 19, TanStack Router and Query, xterm.js)
+  shared/src/          types shared by server and page
+  packages/            the plugin SDK and the process plugins run in
+  themes/              the built-in UI style (lazywhale)
+  pets/                the built-in pet look, the logo's whale (lazywhale)
+  looks/               how coding agents look in the terminal
+  desktop/             the pet's desktop window (Electron, installed on its own)
 plugins/             Codex, Slack, Gmail, GitHub, Jira, Confluence, other mail, voice, pets, automations, history
-packages/            the plugin SDK and the process plugins run in
-shared/src/          types shared by server and page
-web/src/             the page (React 19, TanStack Router and Query, xterm.js)
-themes/              the built-in UI style (lazywhale)
-pets/                the built-in pet look, the logo's whale (lazywhale)
-desktop/             the pet's desktop window (Electron, installed on its own)
-scripts/             setup, doctor, service, update, commit-message check, pet drawings
 docs/                install guides, config, architecture, plugins, themes, pets
+scripts/             setup, doctor, service, update, tests, commit-message check, pet drawings
 ```
 
 ## Update
@@ -249,7 +253,7 @@ the new commit does not come up, LazyWhale goes back to the old one.
 The session plumbing (tmux, hooks, transcript tailing, sleep and wake, the web terminal) comes from the earlier cockpit
 projects LazyWhale grew out of.
 
-The terminal font is Meslo LGS (`web/src/fonts/`), copyright 2009, 2010, 2013 André Berg, Apache License 2.0
-(`web/src/fonts/LICENSE.txt`).
+The terminal font is Meslo LGS (`app/web/src/fonts/`), copyright 2009, 2010, 2013 André Berg, Apache License 2.0
+(`app/web/src/fonts/LICENSE.txt`).
 
-Model prices (`server/src/core/apiPrices.json`) come from [models.dev](https://models.dev), MIT licence, copyright 2025 models.dev (`apiPrices.LICENSE`).
+Model prices (`app/server/src/core/apiPrices.json`) come from [models.dev](https://models.dev), MIT licence, copyright 2025 models.dev (`apiPrices.LICENSE`).

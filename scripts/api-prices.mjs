@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Writes server/src/core/apiPrices.json: what each model costs per million tokens, in US dollars, for the providers of
-// server/src/core/apiProviders.ts. From https://models.dev (MIT licence, https://github.com/anomalyco/models.dev).
+// Writes app/server/src/core/apiPrices.json: what each model costs per million tokens, in US dollars, for the providers of
+// app/server/src/core/apiProviders.ts. From https://models.dev (MIT licence, https://github.com/anomalyco/models.dev).
 //   node scripts/api-prices.mjs [api.json already fetched]
 import { readFileSync, writeFileSync } from 'node:fs';
 const IDS = ['anthropic', 'openai', 'google', 'xai', 'deepseek', 'moonshotai', 'moonshotai-cn', 'alibaba', 'alibaba-cn', 'minimax', 'minimax-cn', 'zhipuai', 'zai'];
@@ -20,5 +20,5 @@ for (const id of IDS) {
 }
 const at = new Date().toISOString().slice(0, 10);
 const text = Object.entries(providers).map(([id, m]) => `  ${JSON.stringify(id)}: {\n${Object.entries(m).map(([n, c]) => `    ${JSON.stringify(n)}: ${JSON.stringify(c)}`).join(',\n')}\n  }`).join(',\n');
-writeFileSync(new URL('../server/src/core/apiPrices.json', import.meta.url), `{ "at": "${at}", "from": "https://models.dev (MIT)", "providers": {\n${text}\n} }\n`);
+writeFileSync(new URL('../app/server/src/core/apiPrices.json', import.meta.url), `{ "at": "${at}", "from": "https://models.dev (MIT)", "providers": {\n${text}\n} }\n`);
 console.log(at, Object.entries(providers).map(([k, v]) => `${k} ${Object.keys(v).length}`).join(', '));

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Commit messages are LazyWhale's release notes: the Update page (Settings → Updates) shows them to every user before they
-// update. This file is both the reader (parseNote, used by server/src/update.ts) and the check (lint, run by the
+// update. This file is both the reader (parseNote, used by app/server/src/update.ts) and the check (lint, run by the
 // commit-msg hook in scripts/hooks). The format is in CLAUDE.md, "Commit messages".
 //
 //   node scripts/commit-msg.mjs <file>            check one message (what the hook does)

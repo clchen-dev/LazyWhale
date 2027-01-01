@@ -63,7 +63,7 @@ ROOT=''
 SELF=${BASH_SOURCE[0]:-}
 if [ -n "$SELF" ] && [ -f "$SELF" ]; then
   D=$(cd "$(dirname "$SELF")/.." && pwd)
-  [ -f "$D/server/src/index.ts" ] && ROOT=$D
+  [ -f "$D/app/server/src/index.ts" ] && ROOT=$D
 fi
 
 if [ -n "$WINDOW" ]; then
@@ -132,12 +132,12 @@ tested() { sed -n "s/^export const TESTED = \['\([0-9.]*\)'.*/\1/p" "$ROOT/plugi
 codex_ok() { [ -x "$CODEX_DIR/codex" ] && "$CODEX_DIR/codex" --version 2>/dev/null | grep -qF " $(tested)"; }
 codex_in() { [ -d "$CODEX_LOGIN" ] && CODEX_HOME=$CODEX_LOGIN "$CODEX_DIR/codex" login status >/dev/null 2>&1; }
 work_ok() { git -C "$WORK" rev-parse --verify -q HEAD >/dev/null 2>&1; }
-built() { [ -f "$ROOT/web/dist/index.html" ] && [ -d "$ROOT/node_modules" ] && [ ! "$ROOT/package-lock.json" -nt "$ROOT/node_modules/.package-lock.json" ] &&
-  [ -z "$(cd "$ROOT" && find web/src web/index.html shared/src themes pets -type f -newer web/dist/index.html 2>/dev/null | head -1)" ]; }
+built() { [ -f "$ROOT/app/web/dist/index.html" ] && [ -d "$ROOT/node_modules" ] && [ ! "$ROOT/package-lock.json" -nt "$ROOT/node_modules/.package-lock.json" ] &&
+  [ -z "$(cd "$ROOT" && find app/web/src app/web/index.html app/shared/src app/themes app/pets -type f -newer app/web/dist/index.html 2>/dev/null | head -1)" ]; }
 answers() { curl -fs --max-time 3 http://127.0.0.1:8860/api/version 2>/dev/null | grep -q '"lazywhale"'; }
 busy() { lsof -nP -iTCP:8860 -sTCP:LISTEN >/dev/null 2>&1; }
 # The running one belongs to this folder (and may be restarted), or to another one (and is left alone).
-mine() { launchctl print "gui/$(id -u)/local.lazywhale" 2>/dev/null | grep -qF "$ROOT/server/src/index.ts"; }
+mine() { launchctl print "gui/$(id -u)/local.lazywhale" 2>/dev/null | grep -qF "$ROOT/app/server/src/index.ts"; }
 
 step 'What is there' '检查当前环境'
 if [ -n "$BREW" ]; then ok "Homebrew" "Homebrew"; elif [ -n "$NODE" ] && have_tmux; then ok 'Homebrew is not needed' '不需要 Homebrew'; else miss 'Homebrew (installs the tools below)' 'Homebrew（用来安装下面的工具）'; fi

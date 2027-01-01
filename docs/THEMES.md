@@ -2,7 +2,7 @@
 
 A UI style sets how the whole page and its terminal look, in light and in dark (**Settings → General → UI style**).
 
-LazyWhale comes with one, **LazyWhale** (id `lazywhale`, in `themes/lazywhale/`): the system font and blue, a floating
+LazyWhale comes with one, **LazyWhale** (id `lazywhale`, in `app/themes/lazywhale/`): the system font and blue, a floating
 sidebar with colored icons, solid blue for what is open, borderless grey groups, like System Settings on a Mac. Its
 `theme.json` lists every token with its value, so it is the reference; its `theme.css` holds what tokens cannot say.
 
@@ -57,7 +57,7 @@ A style of yours with the id `lazywhale` replaces the built-in one.
 
 ## Tokens
 
-Tokens are the CSS custom properties of `web/src/styles.css`. `themes/lazywhale/theme.json` lists all of them with
+Tokens are the CSS custom properties of `app/web/src/styles.css`. `app/themes/lazywhale/theme.json` lists all of them with
 their values. The main groups:
 
 | Group | Tokens |
@@ -82,7 +82,7 @@ For what a token cannot say. It is plain CSS, loaded after the page's own, so a 
 
 - Take colors from tokens (`var(--work)`), so the rule works in light and dark without a second copy.
 - For one mode only: `:root[data-mode="dark"] .trow { … }`.
-- `themes/lazywhale/theme.css` is the example.
+- `app/themes/lazywhale/theme.css` is the example.
 - At most 200 kB.
 
 ## How it is applied
@@ -101,8 +101,8 @@ colors, without the rules of its `theme.css`) stays.
 
 ## When you change the page's CSS
 
-`themes/lazywhale/theme.json` must keep the exact values of `web/src/styles.css`, because it is the built-in look.
-`server/test/themes.mts` compares them and fails when they drift, when the two dark blocks of `styles.css` differ, or
+`app/themes/lazywhale/theme.json` must keep the exact values of `app/web/src/styles.css`, because it is the built-in look.
+`app/server/test/themes.mts` compares them and fails when they drift, when the two dark blocks of `styles.css` differ, or
 when a token is defined but no rule reads it. A new token goes in both places, and in this file's table. A new rule
 takes its corners and shadows from the Shape tokens (`var(--r-box)`, `var(--shadow-pop)`), not a number, so a style
 can change them; only circles (`50%`) and hairline bars stay literal.

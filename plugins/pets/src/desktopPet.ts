@@ -25,7 +25,7 @@ import { ctx } from './host.ts';
  * a second pet.
  */
 
-const desktopDir = () => join(ctx.config.get<string>('root'), 'desktop');
+const desktopDir = () => join(ctx.config.get<string>('root'), 'app', 'desktop');
 // Not in the plugin's own folder: scripts/service.sh reads it too.
 const PID_FILE = () => join(ctx.config.get<string>('dataDir'), 'desktop-pet.pid');
 const BACKOFF = [5000, 30_000, 120_000, 300_000];
@@ -37,7 +37,7 @@ const GIVE_UP = 5;
  */
 const electronDir = () => join(ctx.config.get<string>('dataDir'), 'electron');
 
-/** The Electron binary: LAZYWHALE_ELECTRON (a test's stand-in), else ours, when it is the version desktop/package.json asks for. */
+/** The Electron binary: LAZYWHALE_ELECTRON (a test's stand-in), else ours, when it is the version app/desktop/package.json asks for. */
 export function electronBin(): string | null {
   if (process.env.LAZYWHALE_ELECTRON) return process.env.LAZYWHALE_ELECTRON;
   const at = join(electronDir(), 'node_modules', 'electron');
@@ -54,7 +54,7 @@ let installer: ChildProcess | null = null;
 let installError: string | null = null;
 const INSTALL_MS = 15 * 60_000;
 
-/** Installs Electron from desktop/package-lock.json (npm checks what it downloads), then opens the window. */
+/** Installs Electron from app/desktop/package-lock.json (npm checks what it downloads), then opens the window. */
 function install() {
   if (installer) return;
   const to = `${electronDir()}.new`;
