@@ -1,5 +1,7 @@
 # The Node programs here run on: 24 or newer. NODE when set, else the newest of nvm's, Homebrew's and the one on PATH.
 # Sourced by setup.sh, service.sh and doctor.sh (bash and zsh); find_node prints its path, or nothing.
+# Where there is no Homebrew, setup.sh puts Node, tmux and git in this folder.
+if [ -d "$HOME/.local/share/lazywhale-tools/bin" ]; then PATH=$HOME/.local/share/lazywhale-tools/bin:$PATH; fi
 find_node() {
   if [ -n "${NODE:-}" ]; then echo "$NODE"; return; fi
   local n v best='' bestv=0

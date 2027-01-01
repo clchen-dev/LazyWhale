@@ -43,7 +43,7 @@ case ${1:-status} in
     <key>NODE_ENV</key><string>production</string>
     <key>HOME</key><string>$HOME</string>
     <key>LANG</key><string>en_US.UTF-8</string>
-    <key>PATH</key><string>${NODE:h}:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>PATH</key><string>${NODE:h}:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/share/lazywhale-tools/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>

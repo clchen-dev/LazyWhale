@@ -14,7 +14,7 @@
 ![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57?logo=sqlite&logoColor=white)
 ![仅在本机运行](https://img.shields.io/badge/runs-127.0.0.1%20only-555)
 
-[安装](docs/INSTALL.zh.md) · [配置](docs/CONFIG.md) · [架构](docs/ARCHITECTURE.md) · [插件](docs/PLUGINS.md) · [界面风格](docs/THEMES.md) · [宠物](docs/PETS.md) · [安全](SECURITY.md)
+[安装](#怎么安装) · [配置](docs/CONFIG.md) · [架构](docs/ARCHITECTURE.md) · [插件](docs/PLUGINS.md) · [界面风格](docs/THEMES.md) · [宠物](docs/PETS.md) · [安全](SECURITY.md)
 
 <sub>除安装指南外，以上文档目前只有英文版。</sub>
 
@@ -22,24 +22,39 @@
 
 ---
 
-## 安装
+## 怎么安装
+
+**1. 打开你的编程助手**：Claude Code、Codex、Claude 桌面应用的 Code 标签页，或 ChatGPT 桌面应用里的 Codex。
+
+**2. 粘贴这段话：**
+
+```text
+请在这台 Mac 上帮我装好懒鲸（LazyWhale）并启动。按照这份指南操作：
+https://raw.githubusercontent.com/clchen-dev/LazyWhale/main/docs/INSTALL-FOR-AGENTS.md
+```
+
+**3. 就这么简单。** 助手会装好所有东西并启动懒鲸。如果浏览器弹出登录页面，登录即可，其余步骤会自动继续。完成后，懒鲸会在
+浏览器中自动打开，地址是 **http://localhost:8860**。
+
+整个过程只要几分钟，不需要输入 Mac 的密码。你需要一台 Mac，以及包含 Claude Code 或 Codex 的 Claude 或 ChatGPT 订阅。
 
 > [!NOTE]
 > **目前只在 macOS 上测试过。** Windows、Ubuntu 等其他系统都还没有测试，暂不支持，以后可能会逐步支持。
 
-**让你的编程助手来装。** 把下面这段话发给 Claude Code、Codex、Claude 桌面应用的 Code 标签页，或 ChatGPT 桌面应用里的 Codex：
+<details>
+<summary><b>不用编程助手</b></summary>
 
-> 请在这台 Mac 上帮我安装懒鲸（LazyWhale）。先阅读
-> https://github.com/clchen-dev/LazyWhale/blob/main/docs/INSTALL-FOR-AGENTS.md ，然后按里面的步骤操作。
+<br>
 
-**或者自己动手**，在「终端」中运行：
+把这一行粘贴到「终端」中。脚本会询问一次，然后完成同样的安装：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/clchen-dev/LazyWhale/main/scripts/setup.sh | bash
 ```
 
-两种方式都会先列出缺少什么，征得你同意后再安装，并带你完成登录。你需要一台 Mac，以及包含 Claude Code 或 Codex 的
-Claude 或 ChatGPT 订阅。如果你只有桌面应用，安装脚本会补上命令行程序。各种情况的详细步骤见[安装指南](docs/INSTALL.zh.md)。
+</details>
+
+安装了哪些东西、如何上手、更新和卸载，见[安装指南](docs/INSTALL.zh.md)。
 
 ## 为什么用懒鲸
 

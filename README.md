@@ -14,33 +14,47 @@ One local page for everything your coding agents are doing, and everything that 
 ![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57?logo=sqlite&logoColor=white)
 ![Runs locally](https://img.shields.io/badge/runs-127.0.0.1%20only-555)
 
-[Install](docs/INSTALL.md) · [Config](docs/CONFIG.md) · [Architecture](docs/ARCHITECTURE.md) · [Plugins](docs/PLUGINS.md) · [UI styles](docs/THEMES.md) · [Pets](docs/PETS.md) · [Security](SECURITY.md)
+[Install](#how-to-install) · [Config](docs/CONFIG.md) · [Architecture](docs/ARCHITECTURE.md) · [Plugins](docs/PLUGINS.md) · [UI styles](docs/THEMES.md) · [Pets](docs/PETS.md) · [Security](SECURITY.md)
 
 </div>
 
 ---
 
-## Install
+## How to install
+
+**1. Open your coding agent**: Claude Code, Codex, the Code tab of the Claude app, or Codex in the ChatGPT app.
+
+**2. Paste this:**
+
+```text
+Install LazyWhale on this Mac for me and get it running. Follow this guide:
+https://raw.githubusercontent.com/clchen-dev/LazyWhale/main/docs/INSTALL-FOR-AGENTS.md
+```
+
+**3. That's it.** Your agent installs everything and starts LazyWhale. If your browser asks you to sign in, do that; the
+rest goes on by itself. When it is done, LazyWhale opens in your browser at **http://localhost:8860**.
+
+It takes a few minutes and no password. You need a Mac and a Claude or ChatGPT subscription that includes Claude Code or
+Codex.
 
 > [!NOTE]
 > **Tested on macOS only.** LazyWhale has not been tested on Windows, Ubuntu or any other system, and does not support
 > them yet. Support for more systems may come later.
 
-**Let your coding agent do it.** Paste this into Claude Code, Codex, the Code tab of the Claude app, or Codex in the
-ChatGPT app:
+<details>
+<summary><b>Without an agent</b></summary>
 
-> Install LazyWhale on this Mac for me. Read
-> https://github.com/clchen-dev/LazyWhale/blob/main/docs/INSTALL-FOR-AGENTS.md and follow it.
+<br>
 
-**Or do it yourself**, in Terminal:
+Paste this line into Terminal. It asks once, then does the same:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/clchen-dev/LazyWhale/main/scripts/setup.sh | bash
 ```
 
-Either way it shows what is missing, asks before it installs anything, and leads you through the sign-in. You need a Mac
-and a Claude or ChatGPT subscription that includes Claude Code or Codex. If you only have the desktop app, setup adds the
-command-line program. Step by step, for each agent: [docs/INSTALL.md](docs/INSTALL.md) · [中文](docs/INSTALL.zh.md).
+</details>
+
+What gets installed, first steps, updating and removing: [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Why LazyWhale
 

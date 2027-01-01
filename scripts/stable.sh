@@ -24,7 +24,7 @@ start() {
   <key>ProgramArguments</key><array><string>$node</string><string>$APP/node_modules/tsx/dist/cli.mjs</string><string>$APP/app/server/src/index.ts</string></array>
   <key>WorkingDirectory</key><string>$APP</string>
   <key>EnvironmentVariables</key><dict><key>NODE_ENV</key><string>production</string><key>HOME</key><string>$HOME</string><key>LANG</key><string>en_US.UTF-8</string>
-    <key>PATH</key><string>$(dirname "$node"):$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+    <key>PATH</key><string>$(dirname "$node"):$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/share/lazywhale-tools/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
   <key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>AbandonProcessGroup</key><true/><key>ThrottleInterval</key><integer>10</integer>
   <key>StandardOutPath</key><string>$LOG</string><key>StandardErrorPath</key><string>$LOG</string>
 </dict></plist>

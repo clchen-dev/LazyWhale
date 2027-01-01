@@ -32,7 +32,8 @@ Turn each on, on the **Connections** page. Slack, Gmail, Jira and Confluence are
 claude.ai account, so there is no token to create: on claude.ai, Settings > Connectors, connect the app, then turn it on
 in LazyWhale. Reading them uses your Claude subscription, a little at each look.
 
-**GitHub** comes through the `gh` program: `brew install gh`, then `gh auth login`.
+**GitHub** comes through the `gh` program: install it from https://cli.github.com (or `brew install gh`), then run
+`gh auth login`.
 
 **Jira with a token** (optional; no Claude call at each look). Create one at
 https://id.atlassian.com/manage-profile/security/api-tokens, copy it, then:

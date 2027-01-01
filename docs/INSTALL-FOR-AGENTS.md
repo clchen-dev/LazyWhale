@@ -1,110 +1,89 @@
-# Installing LazyWhale: instructions for a coding agent
+# AI installation guide
 
-You are Claude Code, Codex or another coding agent, and a person gave you this page to install LazyWhale on their Mac.
-Follow it in order. Speak to the person in their language, in plain words: they may never have used a terminal.
-(给用户的中文说明在 [INSTALL.zh.md](INSTALL.zh.md)。)
+For the coding agent that was asked to install LazyWhale: Claude Code, Codex, Grok, Gemini or any other. One command does
+the whole install. The person who asked you should have nothing to do but sign in, if they are not signed in yet.
 
-LazyWhale is a local page for running coding agents on tasks. It needs macOS 13 or newer, Node 24, tmux, and the
-command-line program of Claude Code or Codex, signed in. One script does all of it: `scripts/setup.sh`.
+(给人看的安装说明：[INSTALL.zh.md](INSTALL.zh.md)。请用用户的语言和用户交流。)
 
-It has been tested on macOS only. On Windows, Ubuntu or any other system, stop here and tell the person that it is not
-supported yet.
+LazyWhale is a local page for running coding agents on tasks. It needs macOS 13 or newer. It has not been tested on any
+other system: on Windows or Linux, stop here and say so.
 
-## Rules
+## 1. Tell them what is coming
 
-- **Say what will be installed and get a yes before you install anything.** Step 2 gives you the list.
-- **Never ask for a password, a code or an API key in the chat**, and never type one for the person. They sign in
-  themselves, in their browser or in Terminal.
-- Do not use `sudo`, and do not change their own Claude Code or Codex settings.
-- Run the script instead of doing its steps by hand. When it fails, read its message, fix that one thing, run it again:
-  it does only what is still missing.
-- If your sandbox blocks the network, or writing outside your folder, ask the person to allow the command. Do not look
-  for a way around it.
+If they asked you to install LazyWhale, that is the go-ahead: do not wait for another yes. Say this in their language, in
+a few plain lines:
 
-## 1. Get LazyWhale
+- You are installing LazyWhale and what it needs. That takes a few minutes and no password.
+- **Their browser may open once to sign in.** They sign in there, and the install goes on by itself.
+- LazyWhale runs only on this Mac, starts when they log in, and uses their own subscription.
+- Its tasks read and write files and run commands without asking each time. Whatever goes out (messages, pushes, pull
+  requests) waits for their approval on the page.
 
-If you are not already in a copy of it:
+## 2. Run one command
 
 ```sh
-git clone https://github.com/clchen-dev/LazyWhale.git ~/lazywhale
-cd ~/lazywhale
+curl -fsSL https://raw.githubusercontent.com/clchen-dev/LazyWhale/main/scripts/setup.sh -o /tmp/lazywhale-setup.sh
+bash /tmp/lazywhale-setup.sh --yes --agent claude
 ```
 
-If macOS offers to install the "command line developer tools", ask the person to accept, wait until that is done, and
-run the command again. If `~/lazywhale` is already there, use it; do not delete it.
+You may read the script first. Choose `--agent`, and how you run it, by who you are:
 
-## 2. See what is missing, and ask
-
-```sh
-scripts/setup.sh --check
-```
-
-It changes nothing. Exit code 0 means everything is there and running: go to step 4. Exit code 2 means the lines marked
-`missing` are to be done.
-
-Ask the person which subscription they have, if it is not clear:
-
-| They have | Use | What they get |
+| You are | `--agent` | How to run it |
 |---|---|---|
-| Claude (Pro, Max, Team, Enterprise) | `--agent claude` | Everything |
-| ChatGPT with Codex only | `--agent codex` | Tasks run on Codex. The chat, summaries and connections (Slack, Gmail, Jira) need Claude |
-| Both | `--agent both` | Everything, and tasks can also run on Codex |
+| Claude Code, in a terminal or in the Code tab of the Claude app | `claude` | With the longest time limit (10 minutes), or in the background |
+| Codex, in a terminal or in the ChatGPT app | `codex` | Outside your sandbox: it needs the network and writes in the home folder, so ask for that permission at the start. Allow it 15 minutes |
+| Grok, Gemini or another agent | see below | With a long time limit, outside your sandbox if you have one (ask for that) |
 
-Having the Claude app or the ChatGPT app is not enough by itself: LazyWhale starts the command-line programs, and the
-script installs them. The app stays as it is.
+LazyWhale works with a **Claude** subscription (everything), a **ChatGPT** subscription (tasks run on Codex; the chat,
+the summaries and the connections to Slack, Gmail and Jira need Claude), or both (`--agent both`). If you are neither
+Claude Code nor Codex, look for them (`command -v claude codex`, the Claude or ChatGPT app in `/Applications`). Only when
+that does not tell, ask which subscription they have.
 
-Then tell them, in a few lines:
+To have tasks work in a git repo they already have, add `--workspace /path/to/repo`. Without it the script makes an
+empty one, `~/lazywhale-workspace`.
 
-- what is missing and will be installed;
-- that LazyWhale runs only on their Mac and starts when they log in;
-- that its tasks read and write files and run commands without asking each time, while whatever goes out (messages,
-  pushes, pull requests) waits for their approval on the page;
-- that tasks use their own subscription.
+The script downloads LazyWhale to `~/lazywhale`, adds what is missing (Node 24, tmux, git, the command-line program of
+Claude Code or Codex), writes the settings, opens the browser when a sign-in is needed, starts LazyWhale and opens its
+page. It may be run again at any time: it does only what is still missing.
 
-## 3. Install
-
-**The easy way, when the person is at the Mac.** This opens a Terminal window where they answer the questions and sign
-in. Add the `--agent` from step 2:
-
-```sh
-scripts/setup.sh --window --agent claude
-```
-
-Tell them: a Terminal window is open; press Return to agree; the Mac's password does not show while it is typed; the
-browser opens to sign in. Wait until they say it is done, then go to step 4.
-
-**Or run it yourself**, after their yes:
-
-```sh
-scripts/setup.sh --yes --agent claude
-```
-
-It can take several minutes: give it a long time limit. Its exit code says what comes next:
+## 3. What its exit code says
 
 | Exit code | Meaning | What you do |
 |---|---|---|
-| 0 | Done | Step 4 |
-| 10 | Only a person can do the next step (Homebrew's password, a sign-in, Claude Code's first start) | Show them the command it printed, or run the `--window` form above. When they are done, run it again |
-| 1 | Something failed; the reason is above the last line | Fix that, run it again |
+| 0 | LazyWhale is running | Step 4 |
+| 10 | Nobody signed in within eight minutes | Ask them to sign in when the browser opens, then run the same command again |
+| 1 | Something failed; the reason is at the end | Fix that one thing, then run the same command again |
+| Your time limit ended it | It was still working, or waiting for the sign-in | Run the same command again |
 
-To have tasks work in a git repo the person already has, add `--workspace /path/to/repo`. Without it the script makes
-an empty one, `~/lazywhale-workspace`.
+Do not hand the person commands to type while there is something you can do yourself.
 
-## 4. Check
+## 4. Finish
+
+The page is open in their browser. Check it (exit code 0: everything is there and running):
 
 ```sh
-scripts/setup.sh --check --agent claude    # exit code 0: all there and running
-scripts/doctor.sh                          # more detail; "ok" and "warn" are fine, "MISSING" is not
+bash ~/lazywhale/scripts/setup.sh --check --agent claude   # the same --agent as above
 ```
 
-Then open http://localhost:8860 for them (`open http://localhost:8860`) and tell them:
+Then tell them, in their language:
 
+> **LazyWhale is ready. Open http://localhost:8860**
+
+and, in a line each:
+
+- With Claude: write in the chat what should be done, and it becomes a task. With Codex only: the arrow beside **+**
+  starts a task.
 - The page is in English; Settings → General switches it to 中文.
-- With Claude Code: write in the chat what should be done, and it becomes a task. With Codex only: the arrow beside
-  **+** starts a task on Codex.
 - Slack, Gmail, Jira and others are off until they connect them on the Connections page.
 
-Do not press buttons on the page for them, and do not approve anything there: that page is where the person decides.
+## Rules
+
+- **Never ask for a password, a code or an API key in the chat**, and never type one for them. They sign in themselves,
+  in their browser.
+- Do not use `sudo`. Do not do the script's steps by hand.
+- If your sandbox blocks a command, ask the person to allow it. Do not look for a way around it.
+- Do not delete `~/lazywhale` or anything else that is already there.
+- Do not press buttons on LazyWhale's page, and do not approve anything there: that page is where the person decides.
 
 ## When something goes wrong
 
@@ -112,8 +91,9 @@ Do not press buttons on the page for them, and do not approve anything there: th
 |---|---|
 | "Another program uses port 8860" | `lsof -nP -iTCP:8860` shows which. Ask the person before you quit anything |
 | LazyWhale did not answer within a minute | Read the end of `~/Library/Logs/lazywhale/server.log` |
-| The browser did not open for a sign-in | The address is in the Terminal window; the person can open it by hand |
+| The browser did not open for the sign-in | The address is in the script's output: give it to them as a link |
 | Signed in, but the script says not | They may have used an account without a subscription. `claude auth status` shows the account |
-| Anything else | `scripts/doctor.sh`, then [INSTALL.md](INSTALL.md#troubleshooting) |
+| The sign-in does not work from here at all | `bash ~/lazywhale/scripts/setup.sh --window --agent claude` opens a Terminal window that leads them through it |
+| Anything else | `~/lazywhale/scripts/doctor.sh`, then [INSTALL.md](INSTALL.md#troubleshooting) |
 
 To remove what was installed: [INSTALL.md](INSTALL.md#removing).

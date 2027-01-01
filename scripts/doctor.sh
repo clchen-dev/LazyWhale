@@ -9,10 +9,10 @@ FAIL=0
 
 . $ROOT/scripts/find-node.sh
 NODE=$(find_node)
-if [[ -n $NODE ]] && [[ $($NODE -p 'process.versions.node.split(".")[0]') -ge 24 ]]; then ok "Node $($NODE -v) ($NODE)"; else bad "Node 24 or newer (brew install node@24)"; exit 1; fi
-command -v tmux >/dev/null && ok "tmux $(tmux -V)" || bad "tmux (brew install tmux)"
+if [[ -n $NODE ]] && [[ $($NODE -p 'process.versions.node.split(".")[0]') -ge 24 ]]; then ok "Node $($NODE -v) ($NODE)"; else bad "Node 24 or newer (scripts/setup.sh installs it)"; exit 1; fi
+command -v tmux >/dev/null && ok "tmux $(tmux -V)" || bad "tmux (scripts/setup.sh installs it)"
 if command -v gh >/dev/null && gh auth status >/dev/null 2>&1; then ok "GitHub signed in as $(gh api user --jq .login 2>/dev/null)"
-else warn "GitHub is not connected, so tasks cannot open pull requests (optional: brew install gh, then gh auth login)"; fi
+else warn "GitHub is not connected, so tasks cannot open pull requests (optional: install gh from https://cli.github.com, then gh auth login)"; fi
 
 # Your config home (docs/CONFIG.md); an older install's lazywhale.config.json in the repo still works.
 HOMECFG=${LAZYWHALE_HOME:-$HOME/.config/lazywhale}

@@ -2,20 +2,25 @@
 
 English · [中文](INSTALL.zh.md)
 
-**The easiest way: let your coding agent do it.** Give it this message:
+**The easiest way: let your coding agent do it.** Open it and paste this:
 
-> Install LazyWhale on this Mac for me. Read
-> https://github.com/clchen-dev/LazyWhale/blob/main/docs/INSTALL-FOR-AGENTS.md and follow it.
+```text
+Install LazyWhale on this Mac for me and get it running. Follow this guide:
+https://raw.githubusercontent.com/clchen-dev/LazyWhale/main/docs/INSTALL-FOR-AGENTS.md
+```
 
-It shows you what is missing, asks before it installs, and opens a window for the sign-in. Where to paste it:
+It tells you what it is doing, installs what is missing, opens your browser if you have to sign in, and ends with
+LazyWhale open at http://localhost:8860. Where to paste it:
 
-| You have | Guide |
-|---|---|
-| Claude Code in a terminal | [A](#a-claude-code-in-a-terminal) |
-| Codex in a terminal | [B](#b-codex-in-a-terminal) |
-| The Claude app | [C](#c-the-claude-app) |
-| The ChatGPT app with Codex | [D](#d-the-chatgpt-app-with-codex) |
-| None of them yet, or you prefer to do it yourself | [E](#e-by-yourself-in-terminal) |
+| You have | Paste it into | Good to know |
+|---|---|---|
+| Claude Code | `claude`, in any folder | You are already signed in, so there is usually nothing to do |
+| The Claude app | The **Code** tab, with any folder (not the normal chat, which cannot install anything) | It adds the command-line program of Claude Code, which LazyWhale needs beside the app, and your browser opens to sign in: use the same account as in the app |
+| Codex | `codex`, in any folder | Codex asks before it leaves its sandbox: allow it. LazyWhale has a Codex of its own, in a version it was tested with, so your browser opens to sign in to ChatGPT once more. Yours stays as it is |
+| The ChatGPT app | **Codex** in the sidebar, with any folder (not the normal chat) | As for Codex |
+| Another agent, such as Grok or Gemini | Where you give it work on your Mac | It can install LazyWhale, but tasks need a Claude or ChatGPT subscription |
+
+If your agent asks to run a command, allow it. No agent yet? See [By yourself](#by-yourself-in-terminal).
 
 ## What you need
 
@@ -24,10 +29,11 @@ It shows you what is missing, asks before it installs, and opens a window for th
 - A subscription with a coding agent: **Claude** (Pro, Max, Team, Enterprise; the free plan has no Claude Code), or
   **ChatGPT** with Codex. With Claude everything works. With ChatGPT only, tasks run on Codex, but the chat, the
   summaries and the connections (Slack, Gmail, Jira) do not: they need Claude.
-- About 15 minutes, most of it waiting for downloads.
+- A few minutes, most of it waiting for downloads.
 
-You do not need to install anything else first. The setup adds what is missing: Homebrew, Node 24, tmux, and the
-command-line program of your agent.
+You do not need to install anything else first. The setup adds what is missing: Node 24, tmux, git and the command-line
+program of your agent. With Homebrew it uses that; without it, they go into a folder of LazyWhale's own
+(`~/.local/share/lazywhale-tools`), so your Mac's password is not needed.
 
 ## What you agree to
 
@@ -38,36 +44,7 @@ command-line program of your agent.
   them) uses it too.
 - LazyWhale never merges a pull request.
 
-## A. Claude Code in a terminal
-
-1. Start `claude` in any folder.
-2. Paste the message from the top, and allow the commands it asks for.
-3. A Terminal window opens: press Return to agree, and follow it. You are already signed in, so it has little to ask.
-
-## B. Codex in a terminal
-
-1. Start `codex` in any folder.
-2. Paste the message from the top. Codex works in a sandbox, so it asks before it downloads or installs: allow it.
-3. A Terminal window opens. It asks you to sign in to ChatGPT once more: LazyWhale runs a Codex of its own, in a version
-   it was tested with and with its own sign-in. Yours stays as it is.
-
-## C. The Claude app
-
-1. Open the **Code** tab (not the normal chat, which cannot install anything) and choose a folder; an empty one is fine.
-2. Paste the message from the top, and allow the commands it asks for.
-3. A Terminal window opens. It installs the Claude Code command-line program, which LazyWhale needs beside the app, and
-   your browser opens to sign in: use the same account as in the app.
-4. Claude Code starts once and asks a few questions, such as the colours. Answer them, type `/exit`, and the setup goes on.
-
-## D. The ChatGPT app with Codex
-
-1. Choose **Codex** in the sidebar (not the normal chat, which cannot install anything) and open a folder; an empty one
-   is fine.
-2. Paste the message from the top, and allow the commands it asks for.
-3. A Terminal window opens. It installs a Codex for LazyWhale, and your browser opens to sign in: use the same account as
-   in the app.
-
-## E. By yourself, in Terminal
+## By yourself, in Terminal
 
 Open **Terminal** (press ⌘ Space, type "Terminal", press Return), paste this line and press Return:
 
@@ -75,7 +52,8 @@ Open **Terminal** (press ⌘ Space, type "Terminal", press Return), paste this l
 curl -fsSL https://raw.githubusercontent.com/clchen-dev/LazyWhale/main/scripts/setup.sh | bash
 ```
 
-It lists what is missing, asks once, then leads you through. If you would rather read the script first:
+It lists what is missing, asks once, then does the rest. Your browser opens if you have to sign in to Claude or ChatGPT;
+only their own page sees your password. If you would rather read the script first:
 
 ```sh
 git clone https://github.com/clchen-dev/LazyWhale.git ~/lazywhale
@@ -83,23 +61,18 @@ cd ~/lazywhale
 scripts/setup.sh
 ```
 
-You may be asked for:
-
-| What | Why |
-|---|---|
-| Your Mac's password | Homebrew needs it. Nothing shows while you type |
-| To sign in, in the browser | Claude or ChatGPT; only their own page sees your password |
-| A few questions from Claude Code | Its first start. Type `/exit` afterwards |
-
 If it stops, run it again: it does only what is still missing. `scripts/setup.sh --help` lists its options, for example
 `--workspace` to have tasks work in a git repo you already have.
+
+The setup also answers the question Claude Code asks at its first start (the colours), when it was never started before:
+a task would stand still there. `/theme` in Claude Code changes them at any time.
 
 ## First steps
 
 1. Open http://localhost:8860. Settings → General switches the language.
 2. With Claude Code: write in the chat what you want done; it becomes a task. With Codex only: the arrow beside **+**.
 3. Connect Slack, Gmail, Jira and others on the **Connections** page when you want them. They are off at first.
-4. For pull requests on GitHub: `brew install gh`, then `gh auth login`.
+4. For pull requests on GitHub: install [`gh`](https://cli.github.com), then run `gh auth login`.
 
 Voice input, tokens, more accounts and other settings: [AFTER-INSTALL.md](AFTER-INSTALL.md).
 
@@ -136,4 +109,5 @@ tmux -L lazywhale kill-server        # ends every task session
 
 Your data stays until you delete it: `~/.local/state/lazywhale` (tasks, cards, conversations), `~/.config/lazywhale`
 (settings and tokens), `~/lazywhale-tasks` and `~/lazywhale-workspace` (the files tasks worked on: look for anything you
-still need first). Homebrew, Node, tmux and your agents are ordinary programs; other things may use them.
+still need first) and, if it is there, `~/.local/share/lazywhale-tools` (LazyWhale's own Node, tmux and git). What came
+from Homebrew, and your agents, are ordinary programs; other things may use them.

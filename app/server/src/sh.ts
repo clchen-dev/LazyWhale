@@ -14,7 +14,9 @@ export interface RunResult { code: number; stdout: string; stderr: string }
 /** PATH for child processes: Node 24, Homebrew and ~/bin first, so gh, tmux, claude and the stack CLI resolve under launchd too. */
 export const childPath = [
   dirname(process.execPath), '/opt/homebrew/bin', '/opt/homebrew/sbin',
-  `${homedir()}/bin`, `${homedir()}/.local/bin`, '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin',
+  `${homedir()}/bin`, `${homedir()}/.local/bin`, '/usr/local/bin',
+  `${homedir()}/.local/share/lazywhale-tools/bin`, // setup.sh's own Node, tmux and git, where there is no Homebrew
+  '/usr/bin', '/bin', '/usr/sbin', '/sbin',
 ].join(':');
 
 /**
