@@ -1,0 +1,53 @@
+name: Something is broken
+description: LazyWhale did something wrong, or did not do what it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public. Please leave out passwords, tokens, and the names of people and companies, also in logs and screenshots.
+        English or Chinese, both are fine. 中文也可以。
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: What you did, and what you saw.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to see it
+      description: The shortest way to make it happen again. Say so if it happened only once.
+      placeholder: |
+        1. Open …
+        2. Press …
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: The exact words of an error, a screenshot (drag it in here), or what you already found out.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        The lines around the moment it happened, if you have them. They are in `~/Library/Logs/lazywhale.log`; with the Mac app, in `~/.local/share/lazywhale-mac/server.log` and `app.log`.
+      render: text
+  - type: textarea
+    id: version
+    attributes:
+      label: Version and system
+      description: LazyWhale's version is under Settings → About.
+      placeholder: |
+        LazyWhale 20270101.1, the Mac app
+        macOS 15.5, Apple chip
+        Tasks run on Claude Code
+    validations:
+      required: true
