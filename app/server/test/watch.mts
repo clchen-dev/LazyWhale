@@ -22,7 +22,7 @@
  * 10. Warnings a working watcher has (Slack replies the token cannot read) show in its health's error line.
  * A written conversation summary tells the page at once (changed('signals')).
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<config with me.slackUserId U0ME, me.name Me Person, me.jiraAccountId me-1, signals.notify false, threadSummary false, inbox off> npx tsx app/server/test/watch.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<config with me.slackUserId U0ME, me.name Me Person, me.jiraAccountId me-1, signals.notify false, threadSummary false, inbox off> npx tsx server/test/watch.mts
  */
 import assert from 'node:assert/strict';
 

@@ -9,7 +9,7 @@
  * 6. Whisper's prompt stays within its budget with a long Chinese task title, starred terms first.
  * 7. whisper-cli gets --carry-initial-prompt and --vad only when its --help lists them (an older whisper.cpp stops on them).
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx app/server/test/voicerec.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx server/test/voicerec.mts
  * (The script writes its own LAZYWHALE_CONFIG and stand-ins.)
  */
 import assert from 'node:assert/strict';

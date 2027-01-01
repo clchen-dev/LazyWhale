@@ -13,7 +13,7 @@
  *    changes nothing. Running the rename again (as every start does) fixes rows an older build wrote after a rolled-back
  *    update, and changes nothing the second time.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<file with {}> npx tsx app/server/test/migrations.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<file with {}> npx tsx server/test/migrations.mts
  */
 import assert from 'node:assert/strict';
 import { mkdtempSync, utimesSync } from 'node:fs';

@@ -6,7 +6,7 @@
  * 2. Switching: after each pick, the stored setting and the look in use are that look at once, for every look, in
  *    both directions.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) npx tsx app/server/test/petsettings.mts   (writes its own LAZYWHALE_CONFIG)
+ *   LAZYWHALE_DATA=$(mktemp -d) npx tsx server/test/petsettings.mts   (writes its own LAZYWHALE_CONFIG)
  */
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';

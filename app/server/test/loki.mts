@@ -3,7 +3,7 @@
  * runs without a card; a push or delete of log lines, a Dapp write, and a command that also reaches another host are
  * still held. No curl runs, nothing is sent and no model is called.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-loki LAZYWHALE_CLAUDE=/usr/bin/false npx tsx app/server/test/loki.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-loki LAZYWHALE_CLAUDE=/usr/bin/false npx tsx server/test/loki.mts
  */
 import assert from 'node:assert/strict';
 import Fastify from 'fastify';

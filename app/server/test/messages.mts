@@ -9,7 +9,7 @@
  * 4. A notification waits for LazyWhale's read: none for a message it files as needing nothing, one for a note.
  * 5. A message passed to a running task leaves a line on that task's timeline.
  *
- *   LAZYWHALE_DATA=$D LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CONFIG=$D/c.json LAZYWHALE_CLAUDE=/usr/bin/false npx tsx app/server/test/messages.mts
+ *   LAZYWHALE_DATA=$D LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CONFIG=$D/c.json LAZYWHALE_CLAUDE=/usr/bin/false npx tsx server/test/messages.mts
  */
 import assert from 'node:assert/strict';
 

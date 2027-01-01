@@ -17,6 +17,7 @@ import { SideAlerts, SideHead } from '../components/Side';
 import { ChatBoxSwitch, LangSwitch, ThemeSwitch } from '../components/Shell';
 import { AutoPermit, AutoReply, AutoReview, DailyStatus, HINT, HeavyLimit, KeepUnfinished, MemoryAuto, ReviewLimit } from '../components/SettingsControls';
 import { TERM_THEME_HINT, TermThemeCards } from '../components/TermThemePicker';
+import { ProjectsFolder } from '../components/ProjectsFolder';
 import { UiThemePicker } from '../components/UiThemePicker';
 import { PetPicker, tomorrowMorning, usePets } from '../components/Pet';
 import { useUiThemes } from '../lib/uiTheme';
@@ -39,6 +40,7 @@ function General() {
       <Row label={tr('语言', 'Language')} hint={tr('页面的语言，也是 LazyWhale 和各个会话与你交流时使用的语言。发给他人的内容（PR 评审、Jira、Slack）仍使用对应场合的语言。', 'The language of the page, and the one LazyWhale and the sessions use with you. What goes out to other people (PR reviews, Jira, Slack) stays in that channel\'s language.')}>
         <LangSwitch />
       </Row>
+      <ProjectsFolder />
       <Row stacked label={tr('界面风格', 'UI style')} hint={<>{tr('整个页面和终端的外观，浅色和深色各一套。想添加自己的风格，请放到 ', 'How the whole page and the terminal look, in light and dark. Your own styles go in ')}<code>{themesDir}</code>{tr('，方法见 docs/THEMES.md。', '; see docs/THEMES.md.')}</>}>
         <UiThemePicker />
       </Row>

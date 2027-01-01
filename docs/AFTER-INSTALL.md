@@ -15,7 +15,7 @@ default is in `app/lazywhale.config.example.json`, and the layout is in [CONFIG.
 | `me.role` | One phrase the prompts use, for example `a backend engineer at Acme` |
 | `me.email`, `me.slackUserId`, `me.githubLogin`, `me.jiraAccountId` | Who you are in those apps, so a mention of you is recognised. Slack: your profile > ⋮ > Copy member ID. Jira: the last part of your profile's address |
 | `me.voiceFile` | A Markdown file that describes how you write; read before a message is drafted in your name |
-| `workspace.repo`, `workspace.base` | The git repo tasks work in, and what their copies are cut from (`origin/main`, or `main` without a remote). LazyWhale never edits your main checkout: it adds branches named `lazywhale/…` and worktrees, and removes them when a task ends |
+| `workspace.repo`, `workspace.base` | Only when one git repo of yours holds your instructions, skills and projects together: every task is then a worktree of it, cut from `workspace.base` (`origin/main` by default). Without it your projects are in the folder picked in Settings → General |
 | `workspace.taskRoot` | Where the task folders go (`~/lazywhale-tasks`) |
 | `limits.runningSessions` | How many tasks work at once; 4 is a safe start on a laptop |
 | `limits.tags.review` | How many code reviews run at once |

@@ -8,7 +8,7 @@
  * 4. Frames: only files the pet lists are served, with their type; names that leave the folder are refused.
  * 5. Settings: the pet id is checked.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) npx tsx app/server/test/pets.mts   (writes its own LAZYWHALE_CONFIG)
+ *   LAZYWHALE_DATA=$(mktemp -d) npx tsx server/test/pets.mts   (writes its own LAZYWHALE_CONFIG)
  */
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

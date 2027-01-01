@@ -17,7 +17,7 @@
  *    does, with "No, exit" listed first and selected, and quits on that answer.
  *
  *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-$$ LAZYWHALE_CLAUDE=<temp>/fake-claude \
- *     LAZYWHALE_CONFIG=<file with {"signals":{"notify":false},"update":{"enabled":false}}> npx tsx app/server/test/blank.mts
+ *     LAZYWHALE_CONFIG=<file with {"signals":{"notify":false},"update":{"enabled":false}}> npx tsx server/test/blank.mts
  *
  * The script writes the stand-in claude itself when LAZYWHALE_CLAUDE names a file that does not exist yet.
  */

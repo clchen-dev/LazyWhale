@@ -5,7 +5,7 @@
  * 3. A line longer than what is read at once does not stop it, and other agents' conversations read the same way.
  * 4. A day of the main chat; an id that is not there; the task's page gone. Nothing kept is changed by reading.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) npx tsx app/server/test/history.mts   (sets its own LAZYWHALE_CLAUDE_PROJECTS)
+ *   LAZYWHALE_DATA=$(mktemp -d) npx tsx server/test/history.mts   (sets its own LAZYWHALE_CLAUDE_PROJECTS)
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';

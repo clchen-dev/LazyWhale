@@ -3,7 +3,7 @@
  * page and a suggested task made only from it is dropped. A thread reply is never judged: it is in neither search.
  * Throwaway data folder, no network.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<file with {}> npx tsx app/server/test/gone.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<file with {}> npx tsx server/test/gone.mts
  */
 import assert from 'node:assert/strict';
 

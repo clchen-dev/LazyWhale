@@ -3,7 +3,7 @@
  * its source's approval, one that does not (changed lines differ), and a re-review. Reads real PRs with gh (read-only);
  * nothing is posted and no model is called.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx app/server/test/follow.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx server/test/follow.mts
  */
 import assert from 'node:assert/strict';
 import Fastify from 'fastify';

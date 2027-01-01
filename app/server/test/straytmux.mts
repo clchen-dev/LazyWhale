@@ -9,7 +9,7 @@
  *    leave, one pass ends them all and every pane survives. Prints how many the views left, so a tmux that no longer
  *    leaks shows up.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-$$ npx tsx app/server/test/straytmux.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-$$ npx tsx server/test/straytmux.mts
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

@@ -19,7 +19,7 @@
  * 13. A shortened note is no longer confirmed; an update to a note that was deleted meanwhile does not bring it back.
  * 14. 以后都这样 being written up is left alone when the mode is turned on, and never writes the card's text.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false LAZYWHALE_CONFIG=<file with {}> npx tsx app/server/test/memoryauto.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false LAZYWHALE_CONFIG=<file with {}> npx tsx server/test/memoryauto.mts
  */
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';

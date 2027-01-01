@@ -12,7 +12,7 @@
  *    "-eproperty p : (do shell script …) --" runs nothing (it did before `--`). Runs the real osascript with a line
  *    that returns the values instead of showing them; skipped where there is no osascript.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) npx tsx app/server/test/notify.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) npx tsx server/test/notify.mts
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

@@ -7,7 +7,7 @@
  *    counts, from the tool calls in its stream-json, is app/server/test/claudejson.mts.)
  * 3. The tmux server's global environment loses those variables, and keeps the rest.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-$$ LAZYWHALE_CONFIG=<file with {}> npx tsx app/server/test/readerenv.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-$$ LAZYWHALE_CONFIG=<file with {}> npx tsx server/test/readerenv.mts
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

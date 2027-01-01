@@ -6,7 +6,7 @@
  *
  *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_RUNNING=0 LAZYWHALE_CLAUDE=/usr/bin/false \
  *     LAZYWHALE_CONFIG=<file with {"workspace":{"repo":"/nonexistent/repo"},"signals":{"notify":false,"context":false}}> \
- *     npx tsx app/server/test/ask.mts
+ *     npx tsx server/test/ask.mts
  */
 import assert from 'node:assert/strict';
 

@@ -26,7 +26,7 @@ export interface LocalConfig {
     /** Optional: a Markdown file describing how you write; sessions read it before drafting a message in your name. */
     voiceFile?: string;
   };
-  /** The workspace repo every task works in (a git worktree of it per task). */
+  /** A git repo of yours that every task works in (a git worktree of it per task). Without it LazyWhale uses an empty one of its own. */
   workspace?: { repo?: string; base?: string; taskRoot?: string };
   claude?: { bin?: string; workModel?: string; dispatchModel?: string; chatModel?: string; /** chatModel by its old name. */ mossModel?: string; judgeModel?: string; skipPermissions?: boolean };
   limits?: {
@@ -116,6 +116,9 @@ const COMPANY = (() => {
   return /^(gmail|googlemail|outlook|hotmail|live|msn|icloud|me|mac|yahoo|qq|163|126|foxmail|proton|protonmail|pm|example)\./.test(domain) ? '' : domain.split('.')[0]!;
 })();
 
+/** The repo task folders are worktrees of: the user's, or an empty one of LazyWhale's own. */
+const WORKSPACE = expand(local.workspace?.repo ?? (process.env.LAZYWHALE_DATA || DEV ? join(DATA_DIR, 'workspace') : '~/.local/share/lazywhale-workspace'));
+
 export const config = {
   root: ROOT,
   /** The general settings file in use: ~/.config/lazywhale/lazywhale.json, or the older lazywhale.config.json (shown on the Settings page). */
@@ -150,9 +153,13 @@ export const config = {
   },
   workspace: {
     /** Main checkout of the workspace repo; each task gets `git worktree add` of it. */
-    repo: expand(local.workspace?.repo ?? '~/lazywhale-workspace'),
+    repo: WORKSPACE,
+    /** Not the user's: LazyWhale makes it when it is missing (workspace.ts). */
+    own: !local.workspace?.repo,
+    /** Where the user's projects are until they pick another folder in Settings (projects.ts). Not used with a repo of theirs. */
+    projects: process.env.LAZYWHALE_DATA || DEV ? join(DATA_DIR, 'projects') : join(HOME, 'lazywhale-workspace'),
     /** What task worktrees are cut from. */
-    base: local.workspace?.base ?? 'origin/main',
+    base: local.workspace?.repo ? local.workspace.base ?? 'origin/main' : 'main',
     /** Where task worktrees go. */
     // The dev server counts its own tasks from M-1: its folders and branches must never be the stable one's.
     taskRoot: expand(local.workspace?.taskRoot ?? '~/lazywhale-tasks') + (DEV ? '-dev' : ''),
@@ -304,7 +311,7 @@ export const config = {
   memory: {
     enabled: local.memory?.enabled ?? true,
     /** The notes: the Claude Code memory folder of the workspace repo, shared with every task session. */
-    dir: expand(process.env.LAZYWHALE_MEMORY ?? local.memory?.dir ?? join('~/.claude/projects', expand(local.workspace?.repo ?? '~/lazywhale-workspace').replace(/[^a-zA-Z0-9]/g, '-'), 'memory')),
+    dir: expand(process.env.LAZYWHALE_MEMORY ?? local.memory?.dir ?? join('~/.claude/projects', WORKSPACE.replace(/[^a-zA-Z0-9]/g, '-'), 'memory')),
     /** Local time of the daily consolidation, on weekdays. */
     at: local.memory?.at ?? '08:30',
     /** Notes given to one model call at most. */

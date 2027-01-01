@@ -11,7 +11,7 @@
  * 5. A review limit of 1 stored before this existed moves to the new default; one chosen after stays.
  *
  *   LAZYWHALE_DATA=$D LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-heavy LAZYWHALE_CONFIG=$D/c.json LAZYWHALE_CLAUDE=/usr/bin/false \
- *     npx tsx app/server/test/heavy.mts
+ *     npx tsx server/test/heavy.mts
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';

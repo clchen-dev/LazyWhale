@@ -10,7 +10,7 @@
  * 5. The terminal used to default to LazyWhale dark: that old default moves to "follow the UI style"; a later choice stays.
  * 6. The stamp in the page's link changes when a style file changes.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<file with {"signals":{"notify":false}}> npx tsx app/server/test/themes.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<file with {"signals":{"notify":false}}> npx tsx server/test/themes.mts
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

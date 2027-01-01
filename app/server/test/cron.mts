@@ -19,7 +19,7 @@
  *    with a dry run, cannot turn it on, and a change to an approved job's goal puts it back to draft; bad schedules
  *    are refused with the reason; a wrong secret is refused.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-cron LAZYWHALE_RUNNING=0 LAZYWHALE_CLAUDE=/usr/bin/false LAZYWHALE_CONFIG=<file with {"signals":{"notify":false}}> npx tsx app/server/test/cron.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-cron LAZYWHALE_RUNNING=0 LAZYWHALE_CLAUDE=/usr/bin/false LAZYWHALE_CONFIG=<file with {"signals":{"notify":false}}> npx tsx server/test/cron.mts
  */
 import assert from 'node:assert/strict';
 import Fastify from 'fastify';

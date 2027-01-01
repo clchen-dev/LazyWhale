@@ -9,7 +9,7 @@
  * 4. A long conversation comes through whole, a long step is cut in the page to read and whole in the JSON.
  * 5. A cancelled one leaves nothing; one at a time; an unknown one is refused; Downloads that cannot be written.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) npx tsx app/server/test/talkexport.mts   (sets its own HOME and LAZYWHALE_CLAUDE_PROJECTS)
+ *   LAZYWHALE_DATA=$(mktemp -d) npx tsx server/test/talkexport.mts   (sets its own HOME and LAZYWHALE_CLAUDE_PROJECTS)
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

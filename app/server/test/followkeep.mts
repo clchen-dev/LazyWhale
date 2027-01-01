@@ -6,7 +6,7 @@
  * 4. Build output: the target/ next to a pom.xml of a task idle long enough is deleted; one without a pom.xml, one in
  *    a task whose session was active lately, and the source stay.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-followkeep LAZYWHALE_CLAUDE=/usr/bin/false npx tsx app/server/test/followkeep.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-followkeep LAZYWHALE_CLAUDE=/usr/bin/false npx tsx server/test/followkeep.mts
  */
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';

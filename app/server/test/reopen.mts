@@ -8,7 +8,7 @@
  * 4. A pinned task that reported done and is talked to again leaves Closed for In progress (the 11-18 report).
  * 5. Keeping a done task awake reopens it; a dropped one cannot be kept awake.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-reopen LAZYWHALE_CLAUDE=/usr/bin/false npx tsx app/server/test/reopen.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-reopen LAZYWHALE_CLAUDE=/usr/bin/false npx tsx server/test/reopen.mts
  */
 import assert from 'node:assert/strict';
 import Fastify from 'fastify';

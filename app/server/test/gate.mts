@@ -22,7 +22,7 @@
  *    each gets its own repository's proposal, a changed call still replaces its own card, and an approved one goes
  *    through while the other still waits.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-gate LAZYWHALE_CONFIG=<file with {"signals":{"notify":false}}> npx tsx app/server/test/gate.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-gate LAZYWHALE_CONFIG=<file with {"signals":{"notify":false}}> npx tsx server/test/gate.mts
  */
 import assert from 'node:assert/strict';
 import Fastify from 'fastify';

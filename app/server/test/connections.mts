@@ -6,7 +6,7 @@
  * 3. A service without a check of its own (Atlassian read with an API token) still groups what is under it.
  * 4. A check that names no service stands alone, last; no check is lost.
  *
- *   npx tsx app/server/test/connections.mts
+ *   npx tsx server/test/connections.mts
  */
 import assert from 'node:assert/strict';
 import type { Connection, Health } from '@ws/shared';

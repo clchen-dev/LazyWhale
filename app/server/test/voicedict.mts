@@ -19,7 +19,7 @@
  *    stars show on the draft rows and are saved; star changes are add / remove, so one star never drops the others.
  * 9. A dictionary file that cannot be read is never saved over: the save says which file, learning stops.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx app/server/test/voicedict.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx server/test/voicedict.mts
  */
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';

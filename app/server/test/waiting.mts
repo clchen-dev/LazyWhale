@@ -5,7 +5,7 @@
  * 3. The two numbers: put-aside cards and cards whose move is someone else's are not waiting now; a task's numbers
  *    are the same rule on its own cards, so the whole is the sum of the tasks plus what belongs to no task.
  *
- *   npx tsx app/server/test/waiting.mts
+ *   npx tsx server/test/waiting.mts
  */
 import assert from 'node:assert/strict';
 import { inChinese, isDeferred, isParked, waitCounts, waitLevelOf, waitTypeOf, type QueueItem, type QueueKind } from '@ws/shared';

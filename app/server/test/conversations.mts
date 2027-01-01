@@ -7,7 +7,7 @@
  * 5. With the original gone the page still shows it, and it is put back for the session to go on with.
  * 6. The nightly clean-up, years later, deletes neither a conversation nor a line of the main one.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) npx tsx app/server/test/conversations.mts   (sets its own LAZYWHALE_CLAUDE_PROJECTS)
+ *   LAZYWHALE_DATA=$(mktemp -d) npx tsx server/test/conversations.mts   (sets its own LAZYWHALE_CLAUDE_PROJECTS)
  */
 import assert from 'node:assert/strict';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';

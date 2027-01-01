@@ -11,7 +11,7 @@
  * 6. Tasks that waited on the same thing for follow.staleDays are one card; "keep" asks again after that long.
  *
  *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-sleepers LAZYWHALE_CLAUDE=/usr/bin/false \
- *     LAZYWHALE_CONFIG=<file with {"me":{"short":"Sam"}}> npx tsx app/server/test/sleepers.mts
+ *     LAZYWHALE_CONFIG=<file with {"me":{"short":"Sam"}}> npx tsx server/test/sleepers.mts
  */
 import assert from 'node:assert/strict';
 

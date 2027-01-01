@@ -13,7 +13,7 @@
  * 5. Typed in the terminal: no card, and the earlier reply is read.
  * 6. A long reply is cut for the page and kept whole. 7. report_done: one card with its links; it outlives teardown.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-relay LAZYWHALE_CLAUDE=/usr/bin/false npx tsx app/server/test/relay.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-relay LAZYWHALE_CLAUDE=/usr/bin/false npx tsx server/test/relay.mts
  */
 import assert from 'node:assert/strict';
 import Fastify from 'fastify';

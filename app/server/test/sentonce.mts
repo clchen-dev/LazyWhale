@@ -4,7 +4,7 @@
  * 2. The browser drops the request: the page asks how it went; the words go in once and are not taken for unsent.
  * 3. Really not sent, or never arrived: that is said, so the words come back into the box.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-$$ npx tsx app/server/test/sentonce.mts   (writes its own stand-in session)
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-$$ npx tsx server/test/sentonce.mts   (writes its own stand-in session)
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

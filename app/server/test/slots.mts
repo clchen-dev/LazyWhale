@@ -13,7 +13,7 @@
  *
  *   D=$(mktemp -d); echo '{"signals":{"notify":false}}' > $D/c.json
  *   LAZYWHALE_DATA=$D LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-slots LAZYWHALE_CONFIG=$D/c.json LAZYWHALE_CLAUDE=/usr/bin/false \
- *     npx tsx app/server/test/slots.mts
+ *     npx tsx server/test/slots.mts
  */
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';

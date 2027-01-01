@@ -15,7 +15,7 @@
  * 10. Adaptive cadence: quiet looks lengthen the wait (up to the maximum); new messages or your own activity bring it
  *     back to the minimum; a failure leaves the quiet count alone; the count survives a restart.
  *
- *   npx tsx app/server/test/hub.mts   (no data folder needed: the hub touches nothing)
+ *   npx tsx server/test/hub.mts   (no data folder needed: the hub touches nothing)
  */
 import assert from 'node:assert/strict';
 import { WatchHub, BACKOFF_MS, WAIT_MAX_MS, inWorkHours, type LookContext } from '../src/plugins/watchers/hub.ts';

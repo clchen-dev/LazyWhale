@@ -6,7 +6,7 @@
  * 2. LazyWhale finds it without being told: its own read of a card (the brief) names an open question of the same task.
  * 3. Once the question is answered the card no longer waits on it; a question of another task is never taken.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-na LAZYWHALE_CLAUDE=/usr/bin/false npx tsx app/server/test/needsanswer.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-na LAZYWHALE_CLAUDE=/usr/bin/false npx tsx server/test/needsanswer.mts
  */
 import assert from 'node:assert/strict';
 

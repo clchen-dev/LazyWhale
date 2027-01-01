@@ -5,7 +5,7 @@
  * 2. A commit the task made itself is counted, and so is a changed file that is not committed.
  * 3. With the base on the remote (the usual origin/master), commits made on top of it count as before.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) npx tsx app/server/test/unsaved.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) npx tsx server/test/unsaved.mts
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

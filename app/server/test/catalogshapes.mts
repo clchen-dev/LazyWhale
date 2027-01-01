@@ -6,7 +6,7 @@
  *    that are not listed, something proposed and done by hand), `no_write` when no single command is a write.
  * 3. Two calls of the same kind have the same key; different kinds do not.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) npx tsx app/server/test/catalogshapes.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) npx tsx server/test/catalogshapes.mts
  */
 import assert from 'node:assert/strict';
 

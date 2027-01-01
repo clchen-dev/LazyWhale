@@ -9,7 +9,7 @@
  * 3. A classifier that asks for a new task with a known ticket in its title gets no new task: the message goes to the
  *    task on that ticket. A ticket no task is on still makes a new task.
  *
- *   LAZYWHALE_DATA=$D LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CONFIG=$D/c.json LAZYWHALE_CLAUDE=/usr/bin/false npx tsx app/server/test/route.mts
+ *   LAZYWHALE_DATA=$D LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CONFIG=$D/c.json LAZYWHALE_CLAUDE=/usr/bin/false npx tsx server/test/route.mts
  */
 import assert from 'node:assert/strict';
 

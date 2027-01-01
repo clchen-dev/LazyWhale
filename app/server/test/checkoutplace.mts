@@ -9,7 +9,7 @@
  * 4. A push from ports/<line>/<repo> whose branch belongs to another line is named; one that agrees, or a push from
  *    any other folder, is not.
  *
- *   npx tsx app/server/test/checkoutplace.mts
+ *   npx tsx server/test/checkoutplace.mts
  */
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';

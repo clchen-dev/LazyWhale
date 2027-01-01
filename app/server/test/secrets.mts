@@ -13,7 +13,7 @@
  *    becomes a card as usual.
  * 7. The refused action is recorded without the value.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx app/server/test/secrets.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx server/test/secrets.mts
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

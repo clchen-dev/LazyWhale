@@ -13,7 +13,7 @@
  * 6. Stored: a channel message is a note with its category, is not in the Messages list or its count, goes to no
  *    listener (no routing, no notification) and is on the bus; a mention in a watched channel gets the category too.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<config with me.slackUserId U0ME, signals.notify false> npx tsx app/server/test/channels.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<config with me.slackUserId U0ME, signals.notify false> npx tsx server/test/channels.mts
  */
 import assert from 'node:assert/strict';
 

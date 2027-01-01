@@ -5,7 +5,7 @@
  *: the snapshot sent on connect stays under its limit, and building it does not
  * hold the event loop for long.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<file with {}> npx tsx app/server/test/perf.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<file with {}> npx tsx server/test/perf.mts
  */
 import assert from 'node:assert/strict';
 

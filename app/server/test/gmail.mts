@@ -16,7 +16,7 @@
  *    Two checks of one connector at the same time share one `claude mcp get`.
  *
  * It writes its own config and stand-in claude into a temp folder (so any LAZYWHALE_CONFIG / LAZYWHALE_CLAUDE given is replaced):
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-gmail npx tsx app/server/test/gmail.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-gmail npx tsx server/test/gmail.mts
  */
 import assert from 'node:assert/strict';
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';

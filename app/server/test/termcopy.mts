@@ -8,7 +8,7 @@
  *    one (viewArgs: a grouped view session over a pty): Claude Code's `tmux load-buffer -w -`, and tmux's copy mode.
  *    The copy-mode copy pipes to `cat`, so the test never touches your clipboard.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-$$ npx tsx app/server/test/termcopy.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-$$ npx tsx server/test/termcopy.mts
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

@@ -6,7 +6,7 @@ elsewhere, in its data folder `~/.local/state/lazywhale/`.
 
 ```
 ~/.config/lazywhale/                 mode 700
-├── lazywhale.json                   general settings: who you are, the workspace repo, Claude, limits, the gate
+├── lazywhale.json                   general settings: who you are, Claude, limits, the gate
 ├── plugins/
 │   ├── signals.json            one file per plugin: its own settings, nothing else
 │   ├── voice.json

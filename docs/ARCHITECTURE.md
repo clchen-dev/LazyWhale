@@ -39,9 +39,10 @@ briefs, the daily status, memory drafts and voice cleanup; `git` and `gh`; `ffmp
 
 ## Repository map
 
-LazyWhale itself is in `app/`. `plugins/`, `docs/` and `scripts/` sit beside it. What is left at the top has to be there:
-npm reads `package.json`, `package-lock.json` and `.npmrc` from the root, and GitHub shows the README, licence and
-security policy from it.
+LazyWhale itself is in `app/`. `plugins/`, `docs/` and `scripts/` sit beside it. The npm
+workspace is `app/` too (`package.json`, the lock file, `node_modules`), so npm runs there; its postinstall links
+`plugins/node_modules` to `app/node_modules`, because a plugin finds its packages from its own folder up. The top holds only
+the README, `AGENTS.md` and the licence, which GitHub recognises only there.
 
 | Path | What is there |
 |------|---------------|
@@ -90,7 +91,7 @@ Grouped by concern. "Go here when" says which file to open for a kind of change.
 | Self-update | `update.ts` | Checking the followed branch, release notes, pulling and restarting. |
 | Notifications | `notify.ts` | Desktop notifications (page first, macOS otherwise). |
 | Machine status | `collectors/status.ts`, `core/budget.ts` (LazyWhale's own budgets), `core/llmSlots.ts` (the limit on background model calls), `core/retention.ts` (what is kept, nightly), `core/viewers.ts` (who is looking), `core/snapshot.ts` (what the page loads) | CPU, memory, disk, claude processes; the status strip's connections (workspace, WARP, GitHub, each claude.ai connector in use, each watcher); LazyWhale's own use against its budgets. |
-| Search, links, uploads, harness | `search.ts`, `taskLinks.ts`, `uploads.ts`, `harness.ts`, `workspace.ts` | The ⌘K palette, a task's tickets and PRs, pasted images, which harness drove a run, the workspace repo check. |
+| Search, links, uploads, harness | `search.ts`, `taskLinks.ts`, `uploads.ts`, `harness.ts`, `workspace.ts`, `projects.ts` | The ⌘K palette, a task's tickets and PRs, pasted images, which harness drove a run, the repo tasks are cut from and the folder of the user's projects. |
 | Shell helpers, i18n | `sh.ts` (`run`), `i18n.ts` (`L(zh, en)`), `bus.ts` (`broadcast`, `changed`, `onChanged`) | Running a command; text in both languages; publishing a change. |
 
 ## Data
@@ -105,7 +106,7 @@ and `hook-secret` (written at start, used by sessions); `sessions/` (role prompt
 recordings); `accounts/<id>/` (an added Claude account's own Claude Code profile); `agents/daily-status/<date>.json`; `models/` (whisper, Qwen3-ASR); `voice-qwen/`, `voice-qwen-uv/` (the Python of Qwen3-ASR); `app/themes/` (your own UI styles); `jira-token`
 (optional, mode 600, never copied anywhere; without it Jira is read through Claude Code's Atlassian connector).
 
-**Outside LazyWhale**: task worktrees under `taskRoot`; the workspace repo (`workspace.repo`); the user's Claude Code memory
+**Outside LazyWhale**: task worktrees under `taskRoot`; the folder of the user's projects (`projects.ts`, `~/lazywhale-workspace`), or their own workspace repo (`workspace.repo`) instead; LazyWhale's own empty repo that task folders are cut from without it (`~/.local/share/lazywhale-workspace`); the user's Claude Code memory
 folder (`memory.dir`), written only when the user confirms a note on the page.
 
 ## Main flows
@@ -198,14 +199,15 @@ Text on the page is always written twice, `tr('中文', 'English')`; the languag
 - Tests use a throwaway `LAZYWHALE_DATA` (and `LAZYWHALE_TMUX`, `LAZYWHALE_MEMORY` when they touch those). Never start a second
   server on a test folder: it would start that folder's tasks for real.
 - LazyWhale removes only what is in its own folders (`taskRoot`, `dataDir`); everything else gets a command for the user.
-- Every commit message is a release note, checked by `scripts/commit-msg.mjs` (CLAUDE.md).
+- Every commit message is a release note, checked by `scripts/commit-msg.mjs` (AGENTS.md).
 - A change to a component, a table, a flow or an extension point updates this file in the same commit.
 
 ## Testing
 
 ```sh
+cd app
 npm run typecheck
-LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<a temp file with {"signals":{"notify":false}}> npx tsx app/server/test/<name>.mts
+LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<a temp file with {"signals":{"notify":false}}> npx tsx server/test/<name>.mts
 ```
 
 Each test file says at the top what it covers and which variables it needs. The page is checked by hand in a browser

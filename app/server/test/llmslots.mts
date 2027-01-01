@@ -6,7 +6,7 @@
  * 3. A waiting call whose signal aborts leaves the line without starting, and answers with a failure.
  * 4. Other programs (not `claude -p`) never wait.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<file with {}> LAZYWHALE_CLAUDE=<set by this test> npx tsx app/server/test/llmslots.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<file with {}> LAZYWHALE_CLAUDE=<set by this test> npx tsx server/test/llmslots.mts
  */
 import assert from 'node:assert/strict';
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';

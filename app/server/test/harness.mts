@@ -3,7 +3,7 @@
  * a second run on the same harness adds a run but no new version, and a held action carries the task's version.
  * No session is started and no model is called.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx app/server/test/harness.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx server/test/harness.mts
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

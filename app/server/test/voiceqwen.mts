@@ -14,7 +14,7 @@
  *    An environment made from other packages, or half made, counts as missing.
  * 9. The Claude cleanup is off unless it is turned on.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx app/server/test/voiceqwen.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx server/test/voiceqwen.mts
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';

@@ -2,7 +2,7 @@
  * Files pasted into a text box (app/server/src/uploads.ts), on a throwaway data folder: images and any other file, what is saved and under which
  * type, what is refused, which [Image: …] lines count, and that a rewritten message keeps them. No model, no network.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false LAZYWHALE_CONFIG=<file with {}> npx tsx app/server/test/uploads.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false LAZYWHALE_CONFIG=<file with {}> npx tsx server/test/uploads.mts
  */
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';

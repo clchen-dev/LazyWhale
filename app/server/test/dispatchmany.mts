@@ -5,7 +5,7 @@
  * 2. Several: one task per item, each with its own source key; an item repeated in the list is opened once; an
  *    empty item is left out; a missing kind or priority is taken from the first; at most eight.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) npx tsx app/server/test/dispatchmany.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) npx tsx server/test/dispatchmany.mts
  */
 import assert from 'node:assert/strict';
 

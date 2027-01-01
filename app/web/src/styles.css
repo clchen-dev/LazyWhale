@@ -1006,6 +1006,9 @@ label.past-row { cursor: pointer; }
 .set-label { font-size: 14px; font-weight: 600; }
 .set-hint { color: var(--dim); font-size: 12.5px; margin-top: 3px; line-height: 1.5; }
 .set-hint code { font: 11.5px var(--mono); overflow-wrap: anywhere; }
+.projects-folder { display: flex; flex-direction: column; gap: 8px; width: min(360px, 100%); }
+.projects-folder .input { width: 100%; }
+.projects-do { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .set-c { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; max-width: 50%; }
 .set-c .switch { margin-right: 0; }
 .acct-on { min-width: 52px; font-size: 12px; color: var(--dim); }

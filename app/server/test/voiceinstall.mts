@@ -8,7 +8,7 @@
  * 5. Other packages: the environment is made again. An install of them that fails leaves no environment.
  * 6. Offline it fails, with curl's reason as the last line.
  *
- *   npx tsx app/server/test/voiceinstall.mts
+ *   npx tsx server/test/voiceinstall.mts
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';

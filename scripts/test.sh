@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs the tests in app/server/test, each on its own throwaway data folder, memory folder and tmux socket, with the
-# environment its file header asks for. Never touches the real data: see CLAUDE.md, "Tests".
+# environment its file header asks for. Never touches the real data: see AGENTS.md, "Tests".
 #
 #   scripts/test.sh              every test
 #   scripts/test.sh gate slots   only these
@@ -35,7 +35,7 @@ for t in "${tests[@]}"; do
   echo "$conf" > "$T/config.json"
   # No test may run longer than four minutes.
   out=$(env -u CLAUDE_CONFIG_DIR -u ANTHROPIC_CONFIG_DIR LAZYWHALE_DATA="$T/data" LAZYWHALE_MEMORY="$T/memory" LAZYWHALE_TMUX="$sock" LAZYWHALE_CONFIG="$T/config.json" LAZYWHALE_CLAUDE="$claude" "${extra[@]}" \
-    perl -e 'alarm 240; exec @ARGV' node node_modules/tsx/dist/cli.mjs "app/server/test/$t.mts" 2>&1)
+    perl -e 'alarm 240; exec @ARGV' node app/node_modules/tsx/dist/cli.mjs "app/server/test/$t.mts" 2>&1)
   code=$?
   tmux -L "$sock" kill-server 2>/dev/null
   rm -rf "$T"

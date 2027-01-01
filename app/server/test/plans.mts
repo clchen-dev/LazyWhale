@@ -11,7 +11,7 @@
  * 5. A new message pauses an approved plan: its calls wait with no card until you continue; cancelled, they are cards.
  * 6. A plan runs out, ends with its task, is withdrawn, is replaced by the same title; with gate.plans off there is none.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx app/server/test/plans.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx server/test/plans.mts
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

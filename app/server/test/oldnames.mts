@@ -8,7 +8,7 @@
  * 4. A session that was running during the update calls LazyWhale's tools by their old names: the gate knows them.
  * 5. An old tag, tool server and file format are recognised.
  *
- *   MOSS_DATA=$(mktemp -d) MOSS_CONFIG=<file with {"signals":{"notify":false}}> npx tsx app/server/test/oldnames.mts
+ *   MOSS_DATA=$(mktemp -d) MOSS_CONFIG=<file with {"signals":{"notify":false}}> npx tsx server/test/oldnames.mts
  */
 import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';

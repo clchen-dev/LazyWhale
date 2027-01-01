@@ -72,7 +72,7 @@ export function specOf(r: ExecRow): SessionSpec {
   return {
     ...refOf(r), instructions: existsSync(role) ? readFileSync(role, 'utf8') : '',
     mcp: {
-      name: 'lazywhale', command: process.execPath, args: [join(config.root, 'node_modules/tsx/dist/cli.mjs'), join(config.root, 'app/server/src/mcp-stdio.ts')],
+      name: 'lazywhale', command: process.execPath, args: [join(config.root, 'app/node_modules/tsx/dist/cli.mjs'), join(config.root, 'app/server/src/mcp-stdio.ts')],
       env: { LAZYWHALE_DATA: config.dataDir, LAZYWHALE_URL: `http://127.0.0.1:${config.port}`, LAZYWHALE_ME: ME, LAZYWHALE_SESSION: r.id, ...(r.task ? { LAZYWHALE_TASK: r.task } : {}) },
     },
   };

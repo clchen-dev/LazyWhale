@@ -132,7 +132,7 @@ export async function applyUpdate(from: 'branch' | 'main' = 'branch'): Promise<{
     if ((await head()) !== old) await git(['reset', '--hard', old]);
     const where = config.root.replace(config.home, '~');
     return fail(files.length
-      ? L(`将 ${MAIN} 合并到 ${branch} 时有冲突，已撤销合并，没有任何改动。冲突的文件：${files.slice(0, 6).join('、')}${files.length > 6 ? ` 等 ${files.length} 个` : ''}。请在 ${where} 中手动运行 git merge origin/${MAIN}，解决冲突后运行 npm run build 并重启 LazyWhale`, `Merging ${MAIN} into ${branch} hit conflicts; the merge was undone and nothing changed. Conflicting files: ${files.slice(0, 6).join(', ')}${files.length > 6 ? ` and ${files.length - 6} more` : ''}. Run git merge origin/${MAIN} by hand in ${where}, resolve them, then npm run build and restart LazyWhale`)
+      ? L(`将 ${MAIN} 合并到 ${branch} 时有冲突，已撤销合并，没有任何改动。冲突的文件：${files.slice(0, 6).join('、')}${files.length > 6 ? ` 等 ${files.length} 个` : ''}。请在 ${where} 中手动运行 git merge origin/${MAIN}，解决冲突后运行 cd app && npm run build 并重启 LazyWhale`, `Merging ${MAIN} into ${branch} hit conflicts; the merge was undone and nothing changed. Conflicting files: ${files.slice(0, 6).join(', ')}${files.length > 6 ? ` and ${files.length - 6} more` : ''}. Run git merge origin/${MAIN} by hand in ${where}, resolve them, then cd app && npm run build and restart LazyWhale`)
       : L(`将 ${MAIN} 合并到 ${branch} 失败，没有任何改动：${(m.stderr || m.stdout).trim().split('\n').pop()?.slice(0, 160)}`, `Merging ${MAIN} into ${branch} failed; nothing changed: ${(m.stderr || m.stdout).trim().split('\n').pop()?.slice(0, 160)}`));
   }
   if (m.code !== 0) return fail(L(`本地与远程已分叉，无法直接更新：${(m.stderr || m.stdout).trim().split('\n').pop()?.slice(0, 160)}`, `Local and remote have diverged, cannot update directly: ${(m.stderr || m.stdout).trim().split('\n').pop()?.slice(0, 160)}`));
@@ -140,10 +140,10 @@ export async function applyUpdate(from: 'branch' | 'main' = 'branch'): Promise<{
   if (now === old) { set(merge ? { state: 'idle', mainBehind: 0 } : { state: 'idle', behind: 0, commits: [] }); return { ok: false, error: L('已是最新版本', 'Already up to date') }; }
   const back = async (why: string) => { await git(['reset', '--hard', old]); return fail(L(`${why}，已退回 ${old.slice(0, 7)}`, `${why}; rolled back to ${old.slice(0, 7)}`)); };
   // New packages only when the lock file moved.
-  if ((await git(['diff', '--quiet', old, now, '--', 'package-lock.json'])).code !== 0) {
+  if ((await git(['diff', '--quiet', old, now, '--', 'app/package-lock.json'])).code !== 0) {
     // --include=dev: the server runs with NODE_ENV=production, under which npm leaves out (and removes) the dev
     // packages; tsx (how the server starts), typescript and vite (the build) are dev packages.
-    const i = await run('npm', ['install', '--include=dev', '--no-audit', '--no-fund'], { cwd: config.root, timeoutMs: 15 * 60_000 });
+    const i = await run('npm', ['install', '--include=dev', '--no-audit', '--no-fund'], { cwd: join(config.root, 'app'), timeoutMs: 15 * 60_000 });
     if (i.code !== 0) return back(L(`安装依赖失败：${i.stderr.trim().split('\n').pop()?.slice(0, 160)}`, `Installing dependencies failed: ${i.stderr.trim().split('\n').pop()?.slice(0, 160)}`));
   }
   // Built beside the live page and swapped in (scripts/build-page.sh): a build that fails leaves the page as it was.

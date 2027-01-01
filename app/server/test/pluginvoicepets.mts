@@ -11,7 +11,7 @@
  * 6. The dictionary: a wrong save is refused with why, a good one is used.
  * 7. A command about a file is not reached as one without, nor the other way round.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) npx tsx app/server/test/pluginvoicepets.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) npx tsx server/test/pluginvoicepets.mts
  * (The script writes its own LAZYWHALE_CONFIG and stand-ins.)
  */
 import assert from 'node:assert/strict';

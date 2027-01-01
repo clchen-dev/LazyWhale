@@ -16,7 +16,7 @@
  *    size limit closes the socket.
  * 7. Terminal sizes stay within bounds.
  *
- *   npx tsx app/server/test/websec.mts   (no data folder needed: nothing of LazyWhale's own state is touched)
+ *   npx tsx server/test/websec.mts   (no data folder needed: nothing of LazyWhale's own state is touched)
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';

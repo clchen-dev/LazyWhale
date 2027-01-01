@@ -2,7 +2,7 @@
  * Release notes from commit messages (scripts/commit-msg.mjs): reading a message into sections, and the check the
  * commit-msg hook runs. No data folder, no git.
  *
- *   npx tsx app/server/test/notes.mts
+ *   npx tsx server/test/notes.mts
  */
 import assert from 'node:assert/strict';
 import { lint, parseNote } from '../../../scripts/commit-msg.mjs';

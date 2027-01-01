@@ -14,7 +14,7 @@
  * 4. Hooks: a PreToolUse with no session id is denied; the hook secret check takes only the exact value.
  *
  *   T=$(mktemp -d); echo '{"signals":{"notify":false},"workspace":{"repo":"/nonexistent/repo","taskRoot":"'$T'/tasks"}}' > $T/c.json
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_RUNNING=0 LAZYWHALE_CLAUDE=/usr/bin/false LAZYWHALE_CONFIG=$T/c.json npx tsx app/server/test/ownership.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_RUNNING=0 LAZYWHALE_CLAUDE=/usr/bin/false LAZYWHALE_CONFIG=$T/c.json npx tsx server/test/ownership.mts
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -178,7 +178,7 @@ step('a PreToolUse with no session id is denied; the secret check takes only the
 // 5. The data folder is private (S18): a folder made before as 0755 is 0700 after a start.
 const open = mkdtempSync(join(tmpdir(), 'lazywhale-open-data-'));
 chmodSync(open, 0o755);
-execFileSync(process.execPath, [join(import.meta.dirname, '..', '..', '..', 'node_modules', 'tsx', 'dist', 'cli.mjs'), '-e', "import('./app/server/src/db.ts')"],
+execFileSync(process.execPath, [join(import.meta.dirname, '..', '..', 'node_modules', 'tsx', 'dist', 'cli.mjs'), '-e', "import('./app/server/src/db.ts')"],
   { cwd: join(import.meta.dirname, '..', '..', '..'), env: { ...process.env, LAZYWHALE_DATA: open }, stdio: 'pipe' });
 assert.equal(statSync(open).mode & 0o777, 0o700, 'the data folder is 0700 after a start');
 assert.equal(statSync(config.dataDir).mode & 0o777, 0o700);

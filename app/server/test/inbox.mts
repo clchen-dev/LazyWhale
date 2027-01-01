@@ -3,7 +3,7 @@
  * model calls are replaced), nothing is posted. The gate is exercised through its hook endpoint: an allowed call and
  * a held one.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false LAZYWHALE_CONFIG=<file with {}> npx tsx app/server/test/inbox.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false LAZYWHALE_CONFIG=<file with {}> npx tsx server/test/inbox.mts
  */
 import assert from 'node:assert/strict';
 import Fastify from 'fastify';

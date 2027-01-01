@@ -1,9 +1,10 @@
 /*
- * The workspace repo check on a throwaway data folder and throwaway folders: a missing folder, a folder that is not a
+ * Without a repo of the user's, LazyWhale makes an empty one of its own and says nothing about it. Then the
+ * workspace repo check on a throwaway data folder and throwaway folders: a missing folder, a folder that is not a
  * git checkout, a checkout without the base, and a usable one (with warnings for what the prompts name and it lacks).
  * A start asked for while it is not usable fails with what to fix and leaves the task queued. No session is started.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx app/server/test/workspace.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx server/test/workspace.mts
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -19,6 +20,19 @@ const tasks = await import('../src/tasks.ts');
 
 const root = mkdtempSync(join(tmpdir(), 'lazywhale-ws-'));
 config.workspace.taskRoot = join(root, 'tasks');
+
+// 0. None set: an empty repo of LazyWhale's own, made once, that a task folder can be cut from; also when a first try was cut off.
+assert.equal(config.workspace.own, true); assert.equal(config.workspace.base, 'main');
+assert.equal(config.workspace.repo, join(config.dataDir, 'workspace'));
+mkdirSync(config.workspace.repo, { recursive: true });
+execFileSync('git', ['init', '-q', '-b', 'main', config.workspace.repo]);
+const both = await Promise.all([ws.checkWorkspace(true), ws.checkWorkspace(true)]);
+for (const x of both) assert.deepEqual([x.ok, x.problem, x.warnings], [true, null, []]);
+const head = () => execFileSync('git', ['-C', config.workspace.repo, 'rev-list', '--all'], { encoding: 'utf8' }).trim();
+const first = head(); assert.match(first, /^[0-9a-f]{40}$/);
+assert.equal((await ws.checkWorkspace(true)).ok, true); assert.equal(head(), first);
+execFileSync('git', ['-C', config.workspace.repo, 'worktree', 'add', '-q', '-b', 'x', join(root, 'cut'), config.workspace.base]);
+config.workspace.own = false;
 
 // 1. No folder.
 config.workspace.repo = join(root, 'nope');

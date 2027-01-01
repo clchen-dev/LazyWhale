@@ -7,7 +7,7 @@
  * 3. The migration splits an older file into lazywhale.json and plugin files (mode 600), copies the Jira token without
  *    printing it, refuses to overwrite, and its plugin list equals config.ts's.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) npx tsx app/server/test/config.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) npx tsx server/test/config.mts
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -25,7 +25,7 @@ function load(env: Record<string, string | undefined>): Record<string, unknown> 
 console.log(JSON.stringify({ configFile: config.configFile, configHome: config.configHome, secretsDir: config.secretsDir, pluginFiles: config.pluginFiles, notify: config.signals.notify, slackMin: config.signals.cadence.slack.workMin, name: config.me.name, voiceKeep: config.voice.keep }));`;
   const clean = Object.fromEntries(Object.entries({ ...process.env, ...env }).filter(([k, v]) => v !== undefined && !(k in env && env[k] === undefined))) as Record<string, string>;
   for (const k of Object.keys(env)) if (env[k] === undefined) delete clean[k];
-  return JSON.parse(execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', code], { cwd: ROOT, env: clean, encoding: 'utf8' }).trim().split('\n').at(-1)!);
+  return JSON.parse(execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', code], { cwd: join(ROOT, 'app'), env: clean, encoding: 'utf8' }).trim().split('\n').at(-1)!);
 }
 
 // 1.

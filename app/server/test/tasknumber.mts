@@ -4,7 +4,7 @@
  * 2. The search puts that task first, a cleaned-up one too, before the tasks that only have the number in their text.
  *
  *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false LAZYWHALE_CONFIG=<file with {"signals":{"notify":false}}> \
- *     npx tsx app/server/test/tasknumber.mts
+ *     npx tsx server/test/tasknumber.mts
  */
 import assert from 'node:assert/strict';
 import { taskOfWords } from '../../shared/src/index.ts';

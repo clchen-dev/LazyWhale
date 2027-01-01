@@ -9,7 +9,7 @@
  * 6. The session could not be told: nothing is withdrawn.
  * 7. Without `withdraw` (the page's check of every card) cards stay where they are, as before.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) npx tsx app/server/test/recheck.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) npx tsx server/test/recheck.mts
  */
 import assert from 'node:assert/strict';
 

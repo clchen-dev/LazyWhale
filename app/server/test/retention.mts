@@ -8,7 +8,7 @@
  *    after the start; a live session's files stay.
  * 4. A resident task is not renewed while its transcript is under the limit or its session is busy.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<file with {}> npx tsx app/server/test/retention.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<file with {}> npx tsx server/test/retention.mts
  */
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';

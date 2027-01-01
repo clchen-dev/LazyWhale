@@ -1,7 +1,7 @@
 /*
  * Message text shortened with its links kept (app/server/src/core/clip.ts). No data folder is touched.
  *
- *   npx tsx app/server/test/clip.mts
+ *   npx tsx server/test/clip.mts
  */
 import assert from 'node:assert/strict';
 import { clip, plainLinks } from '../src/core/clip.ts';

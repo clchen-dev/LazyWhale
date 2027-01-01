@@ -5,7 +5,7 @@
  * 3. The talk key held alone: only the right-hand ones, and not together with another key.
  * 4. Settings: the defaults, a change kept, a bad one left out, off, and an older LazyWhale's settings without them.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) npx tsx app/server/test/shortcuts.mts   (writes its own LAZYWHALE_CONFIG)
+ *   LAZYWHALE_DATA=$(mktemp -d) npx tsx server/test/shortcuts.mts   (writes its own LAZYWHALE_CONFIG)
  */
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';

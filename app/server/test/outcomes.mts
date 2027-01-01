@@ -9,7 +9,7 @@
  * 4. Your own mark on a write turns its rule off; a write that waited for you cannot be marked.
  * 5. The daily look: once a day from 09:00, a few of the last day's writes that went out alone; seen, it is gone.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx app/server/test/outcomes.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx server/test/outcomes.mts
  */
 import assert from 'node:assert/strict';
 

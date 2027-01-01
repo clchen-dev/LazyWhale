@@ -1,0 +1,32 @@
+{
+  "name": "lazywhale",
+  "description": "A generic, highly customizable, plugin-based agent harness",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "server",
+    "web",
+    "shared",
+    "packages/*",
+    "../plugins/*"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "npm run build && LAZYWHALE_DEV=1 npm run start -w @ws/server",
+    "dev:server": "LAZYWHALE_DEV=1 npm run dev -w @ws/server",
+    "dev:web": "npm run dev -w @ws/web",
+    "build": "npm run build -w @ws/web",
+    "start": "npm run start -w @ws/server",
+    "typecheck": "npm run typecheck -w @ws/server && tsc -p tsconfig.plugins.json && npm run typecheck -w @ws/web",
+    "postinstall": "chmod +x node_modules/node-pty/prebuilds/*/spawn-helper 2>/dev/null; ln -sfn ../app/node_modules ../plugins/node_modules; [ -e ../.git ] && [ -z \"$(git config --get core.hooksPath)\" ] && git config core.hooksPath scripts/hooks; true",
+    "test": "bash ../scripts/test.sh"
+  },
+  "allowScripts": {
+    "better-sqlite3@13.0.3": false,
+    "esbuild@0.28.2": true,
+    "node-pty@1.2.0-beta.18": true
+  }
+}

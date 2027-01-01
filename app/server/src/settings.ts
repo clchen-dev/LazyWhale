@@ -14,7 +14,7 @@ const KEY = 'settings';
 export const CHANNELS = ['slack', 'gmail', 'mygmail', 'qqmail', 'github', 'jira', 'confluence'];
 /** Which apps are read before anyone touched their switch: what the config file says. The switch on the Connections page wins over it. A config file that turned the whole watchers plugin off meant: none of them. */
 const FROM_CONFIG: Settings['channels'] = Object.fromEntries(CHANNELS.map((c) => [c, config.plugins.watchers !== false && config.signals[c as SignalSource]]));
-const DEFAULTS: Settings = { lang: config.ui.lang, autoReview: false, autoPermit: false, keepUnfinished: true, autoReply: true, memoryAuto: true, channels: FROM_CONFIG, reviewLimit: config.limits.tags.review ?? 4, heavyLimit: 1, termTheme: 'ui', dailyStatus: true, dailyStatusAt: 8, uiTheme: 'lazywhale', plugins: {}, pluginSettings: {}, pet: 'lazywhale', petWhere: 'page', petScale: 100, petSpeech: 'normal', petMotion: true, petHiddenUntil: null, voiceEngine: 'qwen', shortcuts: { ...SHORTCUTS }, accounts: { mode: 'auto', manual: '', strategy: 'save-primary', off: [], switchAt: 80, pauseAt: 95 } };
+const DEFAULTS: Settings = { lang: config.ui.lang, projects: '', autoReview: false, autoPermit: false, keepUnfinished: true, autoReply: true, memoryAuto: true, channels: FROM_CONFIG, reviewLimit: config.limits.tags.review ?? 4, heavyLimit: 1, termTheme: 'ui', dailyStatus: true, dailyStatusAt: 8, uiTheme: 'lazywhale', plugins: {}, pluginSettings: {}, pet: 'lazywhale', petWhere: 'page', petScale: 100, petSpeech: 'normal', petMotion: true, petHiddenUntil: null, voiceEngine: 'qwen', shortcuts: { ...SHORTCUTS }, accounts: { mode: 'auto', manual: '', strategy: 'save-primary', off: [], switchAt: 80, pauseAt: 95 } };
 export const REVIEW_LIMIT_MAX = 6;
 export const HEAVY_LIMIT_MAX = 4;
 
@@ -90,6 +90,8 @@ export function setSettings(patch: Partial<Settings>): Settings {
   if (patch.accounts && typeof patch.accounts === 'object') next.accounts = accountSettings(next.accounts, patch.accounts);
   return save(next);
 }
+/** Only projects.ts calls it, after looking at the folder. */
+export const keepProjects = (projects: string) => { save({ ...getSettings(), projects }); };
 function save(next: Settings): Settings {
   kv.set(KEY, next);
   cache = next;

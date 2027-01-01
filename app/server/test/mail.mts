@@ -12,7 +12,7 @@
  * 7. The Connections page's rows, before and after.
  * 8. Plain text out of HTML and quotes, in time that goes with the length.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-mail npx tsx app/server/test/mail.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-mail npx tsx server/test/mail.mts
  */
 import assert from 'node:assert/strict';
 import { fakeImap, type FakeBox, type FakeMail, type Who } from './lib/fakeimap.ts';

@@ -7,7 +7,7 @@
  * 3. A checkout in the scratch folder of the task's sessions is found too.
  * 4. A checkout of another task is not this task's.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) npx tsx app/server/test/nested.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) npx tsx server/test/nested.mts
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -33,6 +33,7 @@ make(main, join(root, 'main.git'));
 make(code, join(root, 'code.git'));
 (config.workspace as { repo: string; base: string }).repo = main;
 (config.workspace as { base: string }).base = 'origin/master';
+(config.workspace as { own: boolean }).own = false;
 
 const task = join(root, 'tasks', 'M-1'), other = join(root, 'tasks', 'M-2');
 mkdirSync(join(root, 'tasks'));
@@ -50,6 +51,16 @@ attach(join(other, 'code'), 'L1.other');
 assert.deepEqual(await paths(task), ['tasks/M-1/.task/wt/code-L3', 'tasks/M-1/code', 'tasks/M-1/ports/L2/code']);
 assert.ok((await nestedWorktrees(task)).every((w) => w.repo === code), 'each one names the clone it is a worktree of');
 step('checkouts at the repo path, under ports/ and in a hidden folder are found');
+
+// The same with no repo named: the clones are then in the folder for the user's projects (projects.ts).
+const ws = config.workspace as { own: boolean; projects: string; repo: string };
+const was = ws.projects;
+ws.own = true; ws.projects = main; ws.repo = join(root, 'hidden');
+await settle();
+assert.ok((await paths(task)).includes('tasks/M-1/.task/wt/code-L3'));
+ws.own = false; ws.projects = was; ws.repo = main;
+await settle();
+step('so are those of a project in the projects folder');
 
 // 2. Unsaved work in the hidden one.
 assert.deepEqual(await teardownBlockers(task), []);

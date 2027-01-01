@@ -1,12 +1,13 @@
 <div align="center">
 
-**English** | [简体中文](README.zh.md)
+**English** | [简体中文](docs/README.zh.md)
 
 # LazyWhale
 
-**A personal task cockpit for Claude Code and Codex**
+**A generic, highly customizable, plugin-based agent harness**
 
-One local page for everything your coding agents are doing, and everything that waits on you.
+You hand it tasks. It manages each one from start to finish, and holds every outward action for your approval.
+It runs on top of the coding agents you already have.
 
 ![Node 24](https://img.shields.io/badge/node-24-339933?logo=node.js&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
@@ -14,7 +15,7 @@ One local page for everything your coding agents are doing, and everything that 
 ![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57?logo=sqlite&logoColor=white)
 ![Runs locally](https://img.shields.io/badge/runs-127.0.0.1%20only-555)
 
-[Install](#how-to-install) · [Config](docs/CONFIG.md) · [Architecture](docs/ARCHITECTURE.md) · [Plugins](docs/PLUGINS.md) · [UI styles](docs/THEMES.md) · [Pets](docs/PETS.md) · [Security](SECURITY.md)
+[Install](#how-to-install) · [Config](docs/CONFIG.md) · [Architecture](docs/ARCHITECTURE.md) · [Plugins](docs/PLUGINS.md) · [UI styles](docs/THEMES.md) · [Pets](docs/PETS.md) · [Security](docs/SECURITY.md)
 
 </div>
 
@@ -56,16 +57,27 @@ curl -fsSL https://raw.githubusercontent.com/clchen-dev/LazyWhale/main/scripts/s
 
 What gets installed, first steps, updating and removing: [docs/INSTALL.md](docs/INSTALL.md).
 
-## Why LazyWhale
+## What LazyWhale is
 
-Running several coding agents at once is fast. Keeping track of them is the hard part: which one is waiting
-on you, which one is about to post in Slack, which worktree is left over. LazyWhale is the one place for all of it.
+LazyWhale is a harness for AI agents: the layer around an agent that gives it work, keeps it on track, and decides what it
+may do on its own. It runs on your Mac and is built for everyday work.
+
+- **Tasks, managed through their whole life.** Every piece of work is a task. LazyWhale starts it, gives it an agent and a
+  copy of the project to work in, puts it to sleep and wakes it, follows up, and cleans up after it.
+- **One approval gate for every action.** A message, a comment, a push or a pull request waits in one place until you
+  approve, edit or reject it, whichever agent wrote it.
+- **On top of the agents you have.** Tasks run on Claude Code or Codex, with your own subscription. You can also add models
+  through an API with your own key; running tasks on those comes next.
+- **Made of plugins.** Agents, connected apps, voice, automations and the pet are plugins. Turn on what you need, or write
+  your own: [docs/PLUGINS.md](docs/PLUGINS.md).
+
+## What it does
 
 | | |
 |---|---|
-| **A task per piece of work** | Say what you want in the LazyWhale chat, or press **+** for an empty task. The dispatcher turns a message into a task from a template (PR review, fix, reply, report …) or hands it to a task that already exists. Each task gets its own agent session in its own git worktree. |
+| **A task per piece of work** | Say what you want in the LazyWhale chat, or press **+** for an empty task. LazyWhale makes a task from a template (PR review, fix, reply, report …) or hands your message to a task that already exists. Each task has its own agent session in its own git worktree. |
 | **Nothing goes out without you** | Anything a session wants to send (Slack, Jira, Confluence, GitHub comments and reviews, `git push`) is held by the **action gate** as a card. Each card shows the session's confidence and the claims behind it. You approve, edit or reject. Questions come the same way. |
-| **One board** | Tasks sit under state tabs (Needs you, In progress, Suggested, Asleep, Closed), with labels, pins and keep-awake. Each task page has its timeline, actions, resources and a live terminal on the session. |
+| **One list** | Tasks sit under state tabs (Needs you, In progress, Suggested, Asleep, Closed), with labels, pins and keep-awake. Each task page has its timeline, actions, resources and a live terminal on the session. |
 | **It watches for you** | Slack, GitHub, Jira and Confluence are watched on their own cadence, which speeds up when messages come and slows down when it is quiet; Slack is checked most often. Each new message is stored once and grouped with its conversation. It is then routed to the right task, suggested as a new one, or shown to you, with a desktop notification when someone waits. |
 | **It cleans up** | When a task ends, LazyWhale releases what it took: the process, the tmux window, the worktree and the branch. Unpushed work stops the cleanup, and LazyWhale asks first. |
 | **A pet to talk to** | LazyWhale as a small character on your desktop, above every app, or in a corner of the page. Click it to talk to LazyWhale by typing or voice. It mostly stays in place, breathing and blinking: it shows what LazyWhale is doing, makes a small move now and then or when you point at it, and says a word now and then. You can add your own look: [docs/PETS.md](docs/PETS.md). |
@@ -208,7 +220,7 @@ thread already on the page is notified like the first message. Details:
 | macOS 13 or newer | The only system it has been tested on. LazyWhale uses launchd, the Keychain and macOS notifications, so Windows and Linux do not work yet. |
 | Node 24 | Runs the server and builds the page. |
 | Claude Code or Codex | Your own sign-in. The chat, the summaries and the message watchers need Claude Code; tasks run on either. |
-| A workspace repo | The git repo task worktrees are cut from. Setup makes an empty one if you have none. |
+| A folder for your projects | `~/lazywhale-workspace`, which LazyWhale makes. Pick another one in Settings → General. |
 | Optional | `gh` for GitHub; your claude.ai connectors for Slack, Gmail, Jira and Confluence; ffmpeg for voice input. |
 
 Everything you can add later is in [docs/AFTER-INSTALL.md](docs/AFTER-INSTALL.md).
@@ -216,12 +228,14 @@ Everything you can add later is in [docs/AFTER-INSTALL.md](docs/AFTER-INSTALL.md
 ## Develop
 
 ```sh
-npm run dev          # server with reload on :8861, page with hot reload
-npm run typecheck    # before every commit
-scripts/test.sh <name>   # one test from app/server/test, on throwaway data; without a name, all of them
+cd app
+npm install
+npm run dev              # server with reload on :8861, page with hot reload
+npm run typecheck        # before every commit
+npm test -- <name>       # one test from app/server/test, on throwaway data; without a name, all of them
 ```
 
-- Read [CLAUDE.md](CLAUDE.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first. Together they cover:
+- Read [AGENTS.md](AGENTS.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first. Together they cover:
   - the rules (the gate, secrets, tests on throwaway data);
   - where each concern lives;
   - how to add a source, a setting or a UI style.
@@ -230,7 +244,7 @@ scripts/test.sh <name>   # one test from app/server/test, on throwaway data; wit
 
 ### Layout
 
-Four folders: the app itself, and the three things you may want to open on their own.
+Four folders: the app itself, and the three you may want to open on their own.
 
 ```
 app/                 LazyWhale itself

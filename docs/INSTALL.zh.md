@@ -57,8 +57,10 @@ cd ~/lazywhale
 scripts/setup.sh
 ```
 
-如果中途停下，重新运行即可，脚本只做还没完成的部分。`scripts/setup.sh --help` 会列出全部选项，例如用 `--workspace`
-让任务在你已有的 git 仓库中工作。
+如果中途停下，重新运行即可，脚本只做还没完成的部分。`scripts/setup.sh --help` 会列出全部选项。
+
+你的项目放在 `~/lazywhale-workspace`，这个文件夹由懒鲸自动创建。如果想用已有的文件夹，可以在「设置 → 通用」中更换。任务只在项目的
+独立副本（git worktree）中工作，不会直接改动原项目。
 
 如果 Claude Code 从未启动过，安装脚本会替你跳过它首次启动时的问题（配色），否则任务会停在那里。之后随时可以在 Claude Code
 中用 `/theme` 更改。
@@ -82,7 +84,7 @@ scripts/setup.sh
 | 提示 8860 端口被占用 | 用 `lsof -nP -iTCP:8860` 查看是哪个程序，退出后重新运行安装脚本 |
 | Claude Code 显示未登录 | 在终端运行 `claude auth login`，用已订阅的账号登录 |
 | 提示尚未测试过某个 Codex 版本 | 运行 `scripts/setup.sh --agent codex`，会为懒鲸安装经过测试的版本 |
-| 任务无法启动，工作区显示为红色 | `workspace.repo` 指向的文件夹不存在，或不是 git 仓库；请在 `~/.config/lazywhale/lazywhale.json` 中修改 |
+| 任务无法启动，「工作区仓库」显示为红色 | 只有在 `workspace.repo` 中指定了自己的仓库时才会出现：该文件夹不存在，或不是 git 仓库；请在 `~/.config/lazywhale/lazywhale.json` 中修改或删除 |
 | 提示 `Host … is not allowed` | 请用 http://localhost:8860 打开 |
 
 ## 更新
@@ -104,5 +106,6 @@ tmux -L lazywhale kill-server        # 结束所有任务会话
 ```
 
 你的数据会保留，直到你自己删除：`~/.local/state/lazywhale`（任务、卡片、对话）、`~/.config/lazywhale`（设置和令牌）、
-`~/lazywhale-tasks` 和 `~/lazywhale-workspace`（任务处理过的文件，删除前请确认没有还需要的内容），以及
+`~/lazywhale-tasks`（任务处理过的文件，删除前请确认没有还需要的内容）、`~/lazywhale-workspace`（你的项目，请保留）、
+`~/.local/share/lazywhale-workspace`，以及
 `~/.local/share/lazywhale-tools`（如果有，是懒鲸自己的 Node、tmux 和 git）。通过 Homebrew 安装的程序和编程助手都是普通程序，其他软件可能也在使用。

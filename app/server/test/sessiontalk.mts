@@ -7,7 +7,7 @@
  * 3. While followed, each new line is sent once, a half-written one when it is complete, with the number a later read gives.
  * 4. Another file: the page is told to ask again. Nobody looking for a minute: not followed any more.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) npx tsx app/server/test/sessiontalk.mts   (writes its own LAZYWHALE_CONFIG)
+ *   LAZYWHALE_DATA=$(mktemp -d) npx tsx server/test/sessiontalk.mts   (writes its own LAZYWHALE_CONFIG)
  */
 import assert from 'node:assert/strict';
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';

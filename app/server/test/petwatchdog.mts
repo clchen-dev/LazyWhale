@@ -10,7 +10,7 @@
  * 7. Loads: at most one pending; a failed load is retried once; a load we cancelled (ERR_ABORTED) or a frame's
  *    failure is not retried. While LazyWhale is down for a minute the loads stay one every 5 s, not doubling.
  *
- *   npx tsx app/server/test/petwatchdog.mts
+ *   npx tsx server/test/petwatchdog.mts
  */
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';

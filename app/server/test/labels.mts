@@ -2,7 +2,7 @@
  * `system:` (once `lazywhale:`) is reserved for LazyWhale's labels (computed on the page from the task's fields, never stored): a task's own
  * tags never keep one, whether they come from the tag editor or from a template's tags.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx app/server/test/labels.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx server/test/labels.mts
  */
 import assert from 'node:assert/strict';
 

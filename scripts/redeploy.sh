@@ -36,7 +36,7 @@ restart() {
     for p in $(lsof -nP -tiTCP:$PORT -sTCP:LISTEN 2>/dev/null); do kill $p 2>/dev/null; done
     for _ in {1..20}; do lsof -nP -tiTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1 || break; sleep 0.5; done
     for p in $(lsof -nP -tiTCP:$PORT -sTCP:LISTEN 2>/dev/null); do kill -9 $p 2>/dev/null; done
-    NODE_ENV=production nohup node $ROOT/node_modules/tsx/dist/cli.mjs $ROOT/app/server/src/index.ts >> $LOG 2>&1 &
+    NODE_ENV=production nohup node $ROOT/app/node_modules/tsx/dist/cli.mjs $ROOT/app/server/src/index.ts >> $LOG 2>&1 &
     disown
   fi
 }
@@ -56,7 +56,7 @@ if [[ ${1:-} == --check ]]; then
   echo "LazyWhale is NOT serving at $BASE; last log lines:"; tail -n 30 $LOG; exit 1
 fi
 
-echo "== typecheck"; npm run -s typecheck || { echo "Typecheck failed: nothing was restarted."; exit 1; }
+echo "== typecheck"; npm run -s typecheck --prefix app || { echo "Typecheck failed: nothing was restarted."; exit 1; }
 echo "== build"; scripts/build-page.sh || { echo "Build failed: nothing was restarted, the live page is unchanged."; exit 1; }
 echo "== restart"; restart
 if healthy; then

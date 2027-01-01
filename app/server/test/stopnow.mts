@@ -5,7 +5,7 @@
  * 2. It goes on (a message that waited starts the next turn): still working.
  * 3. It asks something: still working, left to the usual look.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-$$ npx tsx app/server/test/stopnow.mts   (writes its own stand-in session)
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-$$ npx tsx server/test/stopnow.mts   (writes its own stand-in session)
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

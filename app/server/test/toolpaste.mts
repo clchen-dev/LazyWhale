@@ -5,7 +5,7 @@
  * 2. A key never stays in the address or the arguments: it becomes a key of its own; a stand-in value is left empty.
  * 3. What only a shell can do, a plain http link and a login in a link are refused.
  *
- *   npx tsx app/server/test/toolpaste.mts
+ *   npx tsx server/test/toolpaste.mts
  */
 import assert from 'node:assert/strict';
 import { readPaste, words } from '../src/core/toolPaste.ts';

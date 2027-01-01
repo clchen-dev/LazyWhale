@@ -8,7 +8,7 @@
  * 3. A stand-in whose helper spins (`yes`): the check ends the window and the helper, and the supervisor starts a
  *    fresh window after its backoff. A calm stand-in is left alone.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<file with {}> npx tsx app/server/test/petspin.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<file with {}> npx tsx server/test/petspin.mts
  */
 import assert from 'node:assert/strict';
 import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';

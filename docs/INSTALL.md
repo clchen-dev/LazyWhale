@@ -61,8 +61,10 @@ cd ~/lazywhale
 scripts/setup.sh
 ```
 
-If it stops, run it again: it does only what is still missing. `scripts/setup.sh --help` lists its options, for example
-`--workspace` to have tasks work in a git repo you already have.
+If it stops, run it again: it does only what is still missing. `scripts/setup.sh --help` lists its options.
+
+Your projects go in `~/lazywhale-workspace`, which LazyWhale makes. To use a folder you already have, pick it in Settings →
+General. A task works on its own copy of a project (a git worktree), so the project itself stays as it is.
 
 The setup also answers the question Claude Code asks at its first start (the colours), when it was never started before:
 a task would stand still there. `/theme` in Claude Code changes them at any time.
@@ -86,7 +88,7 @@ Voice input, tokens, more accounts and other settings: [AFTER-INSTALL.md](AFTER-
 | "Another program uses port 8860" | `lsof -nP -iTCP:8860` shows which one; quit it and run the setup again |
 | Claude Code: "not signed in" | `claude auth login` in Terminal, with the account that has the subscription |
 | "Codex … has not been tested" | `scripts/setup.sh --agent codex` installs the tested version for LazyWhale |
-| No task starts, and the workspace is shown in red | The folder in `workspace.repo` is gone or is not a git repo. Fix it in `~/.config/lazywhale/lazywhale.json` |
+| No task starts, and "Workspace repo" is shown in red | Only when you named a repo of your own in `workspace.repo`: it is gone or is not a git repo. Fix or remove it in `~/.config/lazywhale/lazywhale.json` |
 | `Host … is not allowed` | Open it at http://localhost:8860 |
 
 ## Updating
@@ -108,6 +110,6 @@ tmux -L lazywhale kill-server        # ends every task session
 ```
 
 Your data stays until you delete it: `~/.local/state/lazywhale` (tasks, cards, conversations), `~/.config/lazywhale`
-(settings and tokens), `~/lazywhale-tasks` and `~/lazywhale-workspace` (the files tasks worked on: look for anything you
-still need first) and, if it is there, `~/.local/share/lazywhale-tools` (LazyWhale's own Node, tmux and git). What came
+(settings and tokens), `~/lazywhale-tasks` (the files tasks worked on: look for anything you still need first), `~/lazywhale-workspace` (your
+projects: keep it), `~/.local/share/lazywhale-workspace` and, if it is there, `~/.local/share/lazywhale-tools` (LazyWhale's own Node, tmux and git). What came
 from Homebrew, and your agents, are ordinary programs; other things may use them.

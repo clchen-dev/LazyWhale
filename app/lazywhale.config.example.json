@@ -10,8 +10,6 @@
     "voiceFile": ""
   },
   "workspace": {
-    "repo": "~/lazywhale-workspace",
-    "base": "main",
     "taskRoot": "~/lazywhale-tasks"
   },
   "claude": {

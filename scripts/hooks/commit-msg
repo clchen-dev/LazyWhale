@@ -1,4 +1,4 @@
 #!/bin/sh
-# Checks the commit message against the release-note format (scripts/commit-msg.mjs; CLAUDE.md, "Commit messages").
+# Checks the commit message against the release-note format (scripts/commit-msg.mjs; AGENTS.md, "Commit messages").
 # Installed by `npm install` and by the LazyWhale server at start: git config core.hooksPath scripts/hooks
 exec node "$(git rev-parse --show-toplevel)/scripts/commit-msg.mjs" "$1"

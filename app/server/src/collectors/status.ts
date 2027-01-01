@@ -68,9 +68,9 @@ async function network(): Promise<Health> {
 async function access(): Promise<Status['access']> {
   const [net, gh] = await Promise.all([network(), run('gh', ['api', 'user', '--jq', '.login'], { timeoutMs: 10_000 })]);
   const out: Status['access'] = [{ name: L('网络', 'Network'), of: 'network', own: true, health: net }];
-  // The workspace repo: without it no task can start (workspace.ts).
+  // The repo tasks are cut from is named only when no task can start because of it (workspace.ts).
   const ws = await checkWorkspace();
-  out.push({ name: L('工作区仓库', 'Workspace repo'), of: 'github', health: ws.problem ? { state: 'bad', text: ws.problem } : { state: 'ok', text: [`${ws.repo.replace(config.home, '~')} @ ${ws.base}`, ...ws.warnings].join('\n') } });
+  if (ws.problem) out.push({ name: L('工作区仓库', 'Workspace repo'), of: 'github', health: { state: 'bad', text: ws.problem } });
   if (gh.code === 0) rememberAccount('github', 'gh', gh.stdout.trim());
   out.push({ name: 'GitHub', of: 'github', own: true, health: gh.code === 0 ? { state: 'ok', text: gh.stdout.trim() } : { state: watchHealth().some((h) => h.source === 'github' && h.state !== 'off') ? 'bad' : 'unknown', text: L('未登录。需要用到 GitHub 时，请在终端运行 gh auth login', 'Not signed in. To work with GitHub, run gh auth login in a terminal') } });
   return out;

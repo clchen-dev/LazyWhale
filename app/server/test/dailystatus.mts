@@ -12,7 +12,7 @@
  *    index; a file from a newer LazyWhale or a broken one is skipped and never overwritten; an empty day costs no call.
  * 7. Settings: dailyStatusAt is 8 by default; the old evening key is dropped.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false LAZYWHALE_CONFIG=<file with {"signals":{"notify":false}}> npx tsx app/server/test/dailystatus.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false LAZYWHALE_CONFIG=<file with {"signals":{"notify":false}}> npx tsx server/test/dailystatus.mts
  */
 import assert from 'node:assert/strict';
 import { readFileSync, statSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';

@@ -8,7 +8,7 @@
  * 5. Cards made before the mark existed are sorted once from the task's timeline, and so is a waiting card that
  *    replaced one of them.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) npx tsx app/server/test/followup.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) npx tsx server/test/followup.mts
  */
 import assert from 'node:assert/strict';
 

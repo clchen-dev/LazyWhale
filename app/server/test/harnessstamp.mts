@@ -5,7 +5,7 @@
  * nothing reaches GitHub: every review below is either refused by the rule or held as a card.
  *
  *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false \
- *     LAZYWHALE_CONFIG=<temp file with {"signals":{"notify":false}}> npx tsx app/server/test/harnessstamp.mts
+ *     LAZYWHALE_CONFIG=<temp file with {"signals":{"notify":false}}> npx tsx server/test/harnessstamp.mts
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

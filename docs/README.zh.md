@@ -1,12 +1,13 @@
 <div align="center">
 
-[English](README.md) | **简体中文**
+[English](../README.md) | **简体中文**
 
 # 懒鲸 LazyWhale
 
-**Claude Code 与 Codex 的个人任务工作台**
+**通用、高度可定制、插件化的 Agent Harness**
 
-在一个本地页面上，查看所有编程助手正在做什么，以及有哪些事情在等你处理。
+把任务交给它，它会从头到尾管理每个任务，并在执行任何对外操作之前先请你批准。
+它运行在你已有的编程助手之上。
 
 ![Node 24](https://img.shields.io/badge/node-24-339933?logo=node.js&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
@@ -14,7 +15,7 @@
 ![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57?logo=sqlite&logoColor=white)
 ![仅在本机运行](https://img.shields.io/badge/runs-127.0.0.1%20only-555)
 
-[安装](#怎么安装) · [配置](docs/CONFIG.md) · [架构](docs/ARCHITECTURE.md) · [插件](docs/PLUGINS.md) · [界面风格](docs/THEMES.md) · [宠物](docs/PETS.md) · [安全](SECURITY.md)
+[安装](#怎么安装) · [配置](CONFIG.md) · [架构](ARCHITECTURE.md) · [插件](PLUGINS.md) · [界面风格](THEMES.md) · [宠物](PETS.md) · [安全](SECURITY.md)
 
 <sub>除安装指南外，以上文档目前只有英文版。</sub>
 
@@ -54,21 +55,30 @@ curl -fsSL https://raw.githubusercontent.com/clchen-dev/LazyWhale/main/scripts/s
 
 </details>
 
-安装了哪些东西、如何上手、更新和卸载，见[安装指南](docs/INSTALL.zh.md)。
+安装了哪些东西、如何上手、更新和卸载，见[安装指南](INSTALL.zh.md)。
 
-## 为什么用懒鲸
+## 懒鲸是什么
 
-同时运行几个编程助手，效率很高，难的是顾得过来：哪个在等你回复，哪个正要往 Slack 发消息，哪个工作目录用完了还没清理。
-懒鲸把这些都放在一个地方。
+懒鲸是 AI Agent 的 harness，也就是 Agent 外面的那一层：给它分配工作，让它不偏离目标，并决定哪些事它可以自己做。懒鲸运行在你的 Mac 上，
+为日常工作而设计。
+
+- **以任务为中心，管理完整的生命周期。** 每件工作都是一个任务。懒鲸负责启动任务，为它分配 Agent 和项目的独立副本，让它休眠和唤醒，
+  持续跟进，并在结束后清理。
+- **所有操作，统一审批。** 发消息、写评论、推送代码、创建 PR，不论由哪个 Agent 发起，都会在同一个地方等你批准、修改或拒绝。
+- **运行在已有的 Agent 之上。** 任务由 Claude Code 或 Codex 执行，使用你自己的订阅。你也可以用自己的密钥通过 API 添加模型；
+  用这些模型执行任务的功能即将推出。
+- **由插件组成。** Agent、应用连接、语音、自动执行和宠物都是插件。你可以只开启需要的，也可以自己编写：[docs/PLUGINS.md](PLUGINS.md)（英文）。
+
+## 主要功能
 
 | | |
 |---|---|
-| **一件事，一个任务** | 在对话框里说出要做的事，或者按 **+** 新建一个空任务。懒鲸会按模板（审查 PR、修复问题、回复消息、写报告等）建立任务，或转给已有的任务。每个任务都有独立的助手会话和独立的 git 工作目录。 |
+| **一件事，一个任务** | 在对话框里说出要做的事，或者按 **+** 新建一个空任务。懒鲸会按模板（审查 PR、修复问题、回复消息、写报告等）建立任务，或转给已有的任务。每个任务都有独立的 Agent 会话和独立的 git 工作目录。 |
 | **未经同意，不会对外发送** | 凡是对外的操作（Slack、Jira、Confluence、GitHub 评论和审查、`git push`），都会先被**操作闸门**拦下，变成一张卡片。卡片上写明助手有多大把握、依据是什么，由你批准、修改或拒绝。需要你拿主意的问题也用同样的方式提出。 |
 | **一页看全** | 任务按状态分类：待处理、进行中、建议、休眠、已结束，还可以加标签、置顶、保持唤醒。每个任务都有时间线、操作记录、占用的资源，以及连接到会话的实时终端。 |
 | **帮你留意消息** | 懒鲸按各自的频率查看 Slack、GitHub、Jira 和 Confluence：有新消息时查得勤一些，安静时放慢，其中 Slack 查得最勤。每条新消息只保存一次，并归入所属的对话，然后转给对应的任务、建议你新建任务，或直接显示给你；有人在等你时会发出桌面通知。 |
 | **用完即清理** | 任务结束后，自动清理它的进程、tmux 窗口、工作目录和分支。如果还有未推送的改动，会停下来先问你。 |
-| **可以聊天的宠物** | 懒鲸也可以是桌面上的小家伙，浮在所有应用之上，或待在页面一角。点一下就能打字或用语音和它说话。它平时安静地呼吸、眨眼，用动作告诉你懒鲸在忙什么，偶尔说上一句。你还可以换上自己的形象，见 [docs/PETS.md](docs/PETS.md)。 |
+| **可以聊天的宠物** | 懒鲸也可以是桌面上的小家伙，浮在所有应用之上，或待在页面一角。点一下就能打字或用语音和它说话。它平时安静地呼吸、眨眼，用动作告诉你懒鲸在忙什么，偶尔说上一句。你还可以换上自己的形象，见 [docs/PETS.md](PETS.md)。 |
 | **还有** | 从你的纠正中积累的记忆；每日动态，展示今天的进展和以往每天完成的事；在本机运行的语音输入（Qwen3-ASR 或 Whisper），支持自定义词汇；定时自动执行；导出全部对话；浅色和深色外观；附带更新说明的自动更新。 |
 
 ## 工作原理
@@ -201,7 +211,7 @@ flowchart LR
 - **按编号只存一次。** 每条消息按自己的编号只保存一次。
 
 每个对话都保留较早消息的摘要，以及最近三条消息的原文。页面上已有的讨论串收到新回复时，会和第一条消息一样通知你。
-详情见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（英文）。
+详情见 [docs/ARCHITECTURE.md](ARCHITECTURE.md)（英文）。
 
 ## 运行环境
 
@@ -212,20 +222,22 @@ flowchart LR
 | macOS 13 或更高版本 | 目前唯一测试过的系统。懒鲸用到了 launchd、钥匙串和 macOS 通知，因此暂时无法在 Windows 和 Linux 上运行。 |
 | Node 24 | 运行服务、构建页面。 |
 | Claude Code 或 Codex | 使用你自己的登录。对话、摘要和消息监听需要 Claude Code；任务用两者之一即可运行。 |
-| 工作区仓库 | 任务的工作目录从这个 git 仓库创建。如果你没有，安装脚本会新建一个空仓库。 |
+| 存放项目的文件夹 | 默认是 `~/lazywhale-workspace`，由懒鲸自动创建，可以在「设置 → 通用」中更换。 |
 | 可选 | `gh` 用于 GitHub；claude.ai 的连接器用于 Slack、Gmail、Jira 和 Confluence；ffmpeg 用于语音输入。 |
 
-安装之后还可以添加的内容，见 [docs/AFTER-INSTALL.md](docs/AFTER-INSTALL.md)（英文）。
+安装之后还可以添加的内容，见 [docs/AFTER-INSTALL.md](AFTER-INSTALL.md)（英文）。
 
 ## 开发
 
 ```sh
-npm run dev          # 服务运行在 :8861，改动后自动重新加载；页面支持热更新
-npm run typecheck    # 每次提交之前运行
-scripts/test.sh <name>   # 运行 app/server/test 中的一个测试，使用临时数据；不写名称则运行全部
+cd app
+npm install
+npm run dev              # 服务运行在 :8861，改动后自动重新加载；页面支持热更新
+npm run typecheck        # 每次提交之前运行
+npm test -- <name>       # 运行 app/server/test 中的一个测试，使用临时数据；不写名称则运行全部
 ```
 
-- 请先阅读 [CLAUDE.md](CLAUDE.md) 和 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（均为英文），其中说明了：
+- 请先阅读 [AGENTS.md](../AGENTS.md) 和 [docs/ARCHITECTURE.md](ARCHITECTURE.md)（均为英文），其中说明了：
   - 必须遵守的规则（闸门、密钥、只用临时数据测试）；
   - 每部分功能的代码在哪里；
   - 如何添加消息来源、设置项或界面风格。
@@ -267,7 +279,7 @@ scripts/             安装、检查、后台服务、更新、测试、提交�
 
 ## 许可证
 
-[MIT](LICENSE)。下面提到的字体和价格表沿用各自的许可证。
+[MIT](../LICENSE)。下面提到的字体和价格表沿用各自的许可证。
 
 ## 致谢
 

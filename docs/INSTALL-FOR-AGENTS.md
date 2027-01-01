@@ -39,8 +39,8 @@ the summaries and the connections to Slack, Gmail and Jira need Claude), or both
 Claude Code nor Codex, look for them (`command -v claude codex`, the Claude or ChatGPT app in `/Applications`). Only when
 that does not tell, ask which subscription they have.
 
-To have tasks work in a git repo they already have, add `--workspace /path/to/repo`. Without it the script makes an
-empty one, `~/lazywhale-workspace`.
+Their projects go in `~/lazywhale-workspace`, which LazyWhale makes. Tell them where it is at the end, and that they can
+pick another folder in Settings → General, for example one that already holds their projects.
 
 The script downloads LazyWhale to `~/lazywhale`, adds what is missing (Node 24, tmux, git, the command-line program of
 Claude Code or Codex), writes the settings, opens the browser when a sign-in is needed, starts LazyWhale and opens its

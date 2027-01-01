@@ -7,7 +7,7 @@
  *    request" link and another task's actions are not.
  *
  *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false LAZYWHALE_CONFIG=<file with {"signals":{"notify":false}}> \
- *     npx tsx app/server/test/tasklinks.mts
+ *     npx tsx server/test/tasklinks.mts
  */
 import assert from 'node:assert/strict';
 

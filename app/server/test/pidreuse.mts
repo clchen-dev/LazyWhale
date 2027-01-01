@@ -6,7 +6,7 @@
  * 4. A pid that is gone is dropped; a handle that is not a pid is ignored.
  * 5. releaseAll kills a task's real process and leaves a process that only reuses a registered pid running.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<file with {}> npx tsx app/server/test/pidreuse.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<file with {}> npx tsx server/test/pidreuse.mts
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';

@@ -5,7 +5,7 @@
  * already waiting for the same tool is closed by the allowed call, a card of another tool is not. Nothing is sent and
  * no model is called.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx app/server/test/artifactpublish.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx server/test/artifactpublish.mts
  */
 import assert from 'node:assert/strict';
 import Fastify from 'fastify';

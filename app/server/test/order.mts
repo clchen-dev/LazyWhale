@@ -15,7 +15,7 @@
  * 8. "Approve all" (gate.approveAll): the cards are approved at once, in the order given; the sessions are told after.
  *
  *   LAZYWHALE_DATA=$D LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-order LAZYWHALE_CONFIG=$D/c.json LAZYWHALE_CLAUDE=/usr/bin/false \
- *     npx tsx app/server/test/order.mts
+ *     npx tsx server/test/order.mts
  */
 import assert from 'node:assert/strict';
 

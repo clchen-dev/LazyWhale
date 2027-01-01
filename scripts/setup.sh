@@ -8,7 +8,6 @@
 # Options:
 #   --agent claude|codex|both           which coding agent to set up (default: the one that runs this, else
 #                                       the one you have, else claude)
-#   --workspace DIR                     the git repo tasks work in (default ~/lazywhale-workspace, made when missing)
 #   --no-start                          do not start LazyWhale at the end
 # Exit codes: 0 done, 1 something failed, 2 --check found something missing, 10 a person has to do the step it printed.
 # The guides are in docs/INSTALL.md and docs/INSTALL.zh.md. Written for macOS' own bash 3.2.
@@ -18,7 +17,7 @@ set -u
 main() {
 REPO_URL=https://github.com/clchen-dev/LazyWhale.git
 PAGE=http://localhost:8860
-YES='' CHECK='' AGENT='' WORK='' START=1 WINDOW='' ARGS=''
+YES='' CHECK='' AGENT='' START=1 WINDOW='' ARGS=''
 ALL=$([ $# = 0 ] || printf '%q ' "$@")
 while [ $# -gt 0 ]; do
   case $1 in
@@ -27,7 +26,6 @@ while [ $# -gt 0 ]; do
     --window) WINDOW=1 ;;
     --no-start) START='' ;;
     --agent) AGENT=${2:-}; shift ;;
-    --workspace) WORK=${2:-}; shift ;;
     -h|--help) sed -n '2,15s/^# \{0,1\}//p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1 (see --help)"; exit 1 ;;
   esac
@@ -89,8 +87,6 @@ CONF=${LAZYWHALE_HOME:-$HOME/.config/lazywhale}
 CFG=$CONF/lazywhale.json
 CODEX_DIR=$DATA/plugins/lazywhale.codex/cli    # LazyWhale's own Codex, in a version it was tested with
 CODEX_LOGIN=$DATA/executors/codex              # and its own sign-in
-WORK=${WORK:-$HOME/lazywhale-workspace}
-case $WORK in '~'/*) WORK=$HOME/${WORK#'~'/} ;; /*) ;; *) WORK=$PWD/$WORK ;; esac
 
 TOOLS=$HOME/.local/share/lazywhale-tools       # Node, tmux and git of LazyWhale's own, where there is no Homebrew
 
@@ -154,8 +150,7 @@ claude_begun() { grep -q '"hasCompletedOnboarding": *true' "$HOME/.claude.json" 
 tested() { sed -n "s/^export const TESTED = \['\([0-9.]*\)'.*/\1/p" "$ROOT/plugins/codex/src/settings.ts"; }
 codex_ok() { [ -x "$CODEX_DIR/codex" ] && "$CODEX_DIR/codex" --version 2>/dev/null | grep -qF " $(tested)"; }
 codex_in() { [ -d "$CODEX_LOGIN" ] && clean CODEX_HOME="$CODEX_LOGIN" "$CODEX_DIR/codex" login status >/dev/null 2>&1; }
-work_ok() { git -C "$WORK" rev-parse --verify -q HEAD >/dev/null 2>&1; }
-built() { [ -f "$ROOT/app/web/dist/index.html" ] && [ -d "$ROOT/node_modules" ] && [ ! "$ROOT/package-lock.json" -nt "$ROOT/node_modules/.package-lock.json" ] &&
+built() { [ -f "$ROOT/app/web/dist/index.html" ] && [ -d "$ROOT/app/node_modules" ] && [ ! "$ROOT/app/package-lock.json" -nt "$ROOT/app/node_modules/.package-lock.json" ] &&
   [ -z "$(cd "$ROOT" && find app/web/src app/web/index.html app/shared/src app/themes app/pets -type f -newer app/web/dist/index.html 2>/dev/null | head -1)" ]; }
 answers() { curl -fs --max-time 3 http://127.0.0.1:8860/api/version 2>/dev/null | grep -q '"lazywhale"'; }
 busy() { lsof -nP -iTCP:8860 -sTCP:LISTEN >/dev/null 2>&1; }
@@ -179,7 +174,6 @@ if [ -n "$ROOT" ]; then
   if [ -f "$CFG" ]; then ok "Settings: $CFG" "设置文件：$CFG"
   else
     miss "Settings: $CFG" "设置文件：$CFG"
-    if work_ok; then ok "Workspace: $WORK" "工作区：$WORK"; else miss "Workspace, a git repo for tasks: $WORK" "工作区（任务使用的 git 仓库）：$WORK"; fi
   fi
   if built; then ok 'LazyWhale is built' '懒鲸已构建'; else miss 'LazyWhale is not built yet' '懒鲸尚未构建'; fi
 else miss 'LazyWhale itself' '懒鲸本身'; fi
@@ -245,33 +239,21 @@ if [ -z "$ROOT" ]; then
   [ -n "$YES" ] && ARGS=--yes
   [ -n "$START" ] || ARGS="$ARGS --no-start"
   # shellcheck disable=SC2086
-  exec bash "$ROOT/scripts/setup.sh" --agent "$AGENT" --workspace "$WORK" $ARGS
+  exec bash "$ROOT/scripts/setup.sh" --agent "$AGENT" $ARGS
 fi
 
-# ----- where tasks work, and the settings -----
+# ----- the settings -----
 
 if [ ! -f "$CFG" ]; then
-  if ! work_ok; then
-    step "Workspace: $WORK" "工作区：$WORK"
-    if [ -d "$WORK" ] && [ -n "$(ls -A "$WORK")" ] && [ ! -d "$WORK/.git" ]; then
-      die "$WORK has files but is not a git repo. Name another folder with --workspace, or run git init there and commit." "$WORK 中已有文件，但它不是 git 仓库。请用 --workspace 指定其他文件夹，或在其中运行 git init 并提交。"
-    fi
-    mkdir -p "$WORK" && { [ -d "$WORK/.git" ] || git -C "$WORK" init -q -b main; } || die 'It could not be made.' '无法创建。'
-    [ -f "$WORK/README.md" ] || printf '# Workspace\n\nLazyWhale starts each task in its own copy (a git worktree) of this repo.\nAdd an AGENTS.md or CLAUDE.md with what every task should know.\n' > "$WORK/README.md"
-    git -C "$WORK" add README.md && git -C "$WORK" -c user.name=LazyWhale -c user.email=lazywhale@localhost commit -q --no-verify -m 'Start the workspace' || die 'The first commit failed.' '首次提交失败。'
-    ok 'made' '已创建'
-  fi
   step 'Settings' '设置'
-  BASE=$(git -C "$WORK" symbolic-ref -q --short refs/remotes/origin/HEAD || git -C "$WORK" symbolic-ref -q --short HEAD || echo HEAD)
   NAME=$(git config --global user.name 2>/dev/null || id -F 2>/dev/null || true)
   GITHUB=false; command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1 && GITHUB=true
   mkdir -p "$CONF/plugins" "$CONF/secrets" && chmod 700 "$CONF" "$CONF/secrets"
   # The apps start turned off: each is turned on, and connected, on the Connections page.
-  W_NAME=$NAME W_WORK=$WORK W_BASE=$BASE W_CLAUDE=${CLAUDE:-$HOME/.local/bin/claude} W_GITHUB=$GITHUB "$NODE" -e '
+  W_NAME=$NAME W_CLAUDE=${CLAUDE:-$HOME/.local/bin/claude} W_GITHUB=$GITHUB "$NODE" -e '
     const e = process.env, off = { slack: false, gmail: false, jira: false, confluence: false };
     require("fs").writeFileSync(process.argv[1], JSON.stringify({
       me: { name: e.W_NAME, short: e.W_NAME.split(" ")[0] },
-      workspace: { repo: e.W_WORK, base: e.W_BASE, taskRoot: "~/lazywhale-tasks" },
       claude: { bin: e.W_CLAUDE },
       signals: { github: e.W_GITHUB === "true", ...off },
     }, null, 2) + "\n", { mode: 0o600, flag: "wx" });' "$CFG" || die 'The settings could not be written.' '无法写入设置。'
@@ -284,7 +266,7 @@ if ! built; then
   step 'Building LazyWhale (a few minutes the first time)' '正在构建懒鲸（首次需要几分钟）'
   # Not npm's "production" mode, which would leave out what the build needs.
   # The packages bring their programs ready made; their own install scripts would compile them again, which needs Xcode's tools.
-  (cd "$ROOT" && export NODE_ENV=development && npm ci --include=dev --ignore-scripts --no-audit --no-fund && npm run -s postinstall && npm run -s build) || die 'The build failed; see above.' '构建失败，原因见上。'
+  (cd "$ROOT/app" && export NODE_ENV=development && npm ci --include=dev --ignore-scripts --no-audit --no-fund && npm run -s postinstall && npm run -s build) || die 'The build failed; see above.' '构建失败，原因见上。'
 fi
 
 # ----- the agents -----

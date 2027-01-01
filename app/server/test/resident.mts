@@ -9,7 +9,7 @@
  *    switched on.
  *
  *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-$$ LAZYWHALE_CONFIG=<file with {"me":{"slackUserId":"U0ME"},"signals":{"notify":false}}> \
- *     npx tsx app/server/test/resident.mts
+ *     npx tsx server/test/resident.mts
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

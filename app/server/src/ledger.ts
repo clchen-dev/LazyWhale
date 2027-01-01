@@ -8,6 +8,7 @@ import { changed } from './bus.ts';
 import { ask as busAsk } from './core/bus.ts';
 import { keptWhole } from './core/conversations.ts';
 import { openReports } from './core/reportHelper.ts';
+import { projectsDir } from './projects.ts';
 import { run } from './sh.ts';
 import { tmux } from './tmux.ts';
 
@@ -315,11 +316,14 @@ export interface Blocker { path: string; reason: string }
 export async function teardownBlockers(workdir: string | null): Promise<Blocker[]> {
   if (!workdir || !existsSync(workdir)) return [];
   const out: Blocker[] = [];
-  const checkouts = [...new Set([...checkoutsIn(workdir).map((c) => real(c) ?? c), ...(await nestedWorktrees(workdir)).map((w) => w.path)])];
+  const nested = new Map((await nestedWorktrees(workdir)).map((w) => [w.path, w.repo]));
+  const checkouts = [...new Set([...checkoutsIn(workdir).map((c) => real(c) ?? c), ...nested.keys()])];
   for (const c of checkouts) {
     const st = await run('git', ['-C', c, 'status', '--porcelain', '--untracked-files=no']);
     const dirty = st.stdout.split('\n').filter(Boolean).length;
     if (dirty) out.push({ path: c, reason: L(`${dirty} 个文件有改动未提交`, `${dirty} changed file(s) not committed`) });
+    // A project that is only on this Mac has nowhere to push to: what is committed on a branch stays in the project.
+    if (nested.has(c) && !(await run('git', ['-C', c, 'remote'])).stdout.trim() && (await run('git', ['-C', c, 'symbolic-ref', '--quiet', 'HEAD'])).code === 0) continue;
     // The base only counts in a checkout that has it (a repo attached inside the task's folder has other branches).
     const base = (await run('git', ['-C', c, 'rev-parse', '--verify', '--quiet', `${config.workspace.base}^{commit}`])).code === 0 ? [config.workspace.base] : [];
     const ahead = await run('git', ['-C', c, 'rev-list', '--count', 'HEAD', '--not', '--remotes', ...base]);
@@ -333,7 +337,7 @@ export async function teardownBlockers(workdir: string | null): Promise<Blocker[
 
 /** The repo clones of the main checkout (its top-level folders that are git repos): what a session attaches worktrees of. */
 function codeRepos(): string[] {
-  const root = config.workspace.repo;
+  const root = config.workspace.own ? projectsDir() : config.workspace.repo;
   try { return readdirSync(root).map((e) => join(root, e)).filter((p) => { try { return statSync(join(p, '.git')).isDirectory(); } catch { return false; } }); } catch { return []; }
 }
 

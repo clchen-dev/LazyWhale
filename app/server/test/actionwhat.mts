@@ -2,7 +2,7 @@
  * A card's first line, "verb · object" (app/server/src/core/actionWhat.ts): one fixed verb per act and an object a person
  * reads, for every kind of action the gate holds. No data folder is needed: the function only reads what it is given.
  *
- *   npx tsx app/server/test/actionwhat.mts
+ *   npx tsx server/test/actionwhat.mts
  */
 import assert from 'node:assert/strict';
 import { ACTION_VERBS } from '@ws/shared';

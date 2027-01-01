@@ -1102,6 +1102,9 @@ export interface TaskDetail {
 }
 
 /** Switches on the page. autoReview: a review request starts its review task on its own (queued by the review limit). */
+/** The folder the user's projects are in, as Settings shows it. `fixed`: the config file names a repo instead. `first`: the one LazyWhale starts with. */
+export interface Projects { path: string; first: string; fixed: boolean; problem: string | null }
+
 export interface Settings {
   /** The language of the page and of everything LazyWhale and its Claude calls write to you. English by default. */
   lang: 'en' | 'zh';
@@ -1110,6 +1113,8 @@ export interface Settings {
   reviewLimit: number;
   /** How many builds and test runs of task sessions go at once; the rest wait in line (scripts/lazywhale-heavy). */
   heavyLimit: number;
+  /** The folder the user's projects are in; '' is the first one (server/src/projects.ts). Changed with /api/projects, which checks it. */
+  projects: string;
   /** A permission prompt from a session is read by a model first; a safe one is allowed without asking. */
   autoPermit: boolean;
   /** report_done with something left (`left`) keeps the task open: it sleeps when idle instead of being cleaned up. */

@@ -1,7 +1,7 @@
 /*
  * The words of a task's chat for its steps, its notices and what it is doing (app/web/src/lib/steps.ts), in English and Chinese.
  *
- *   npx tsx app/server/test/chatsteps.mts
+ *   npx tsx server/test/chatsteps.mts
  */
 import assert from 'node:assert/strict';
 import type { SessionMessage } from '../../shared/src/index.ts';

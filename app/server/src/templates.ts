@@ -1,4 +1,5 @@
 import type { TemplateInfo } from '@ws/shared';
+import { projectsDir, projectsRule } from './projects.ts';
 import { config, ME, ROLE } from './config.ts';
 import { reviewSkill } from './workspace.ts';
 import { L, LANG, lang } from './i18n.ts';
@@ -161,7 +162,8 @@ Turn it into one Jira ticket for the owner of LazyWhale:
     id: 'code', get label() { return L('写代码', 'Code'); }, get description() { return L('修改代码或添加功能：先了解清楚，改完测试，对外的步骤等你批准', 'Change code or add a feature: read first, change, test; outward steps wait for your OK'); },
     kickoff: (t) => `${t.goal}${src(t.sourceUrl)}
 
-1. The workspace collects several repos as git submodules, and a fresh worktree has them empty: find the repo this is about, then run \`git submodule update --init <path>\` for that one only. Read its AGENTS.md first.
+${config.workspace.own ? `1. Find the project this is about in ${projectsDir()} and take a worktree of it into this task's folder, as your rules say. Read its AGENTS.md or CLAUDE.md first.`
+  : '1. The workspace collects several repos as git submodules, and a fresh worktree has them empty: find the repo this is about, then run `git submodule update --init <path>` for that one only. Read its AGENTS.md first.'}
 2. Make the change with a test that shows it works, and run it.
 3. Pushes and pull requests go through propose_action and the gate; never push to a main branch.
 4. report_done with what changed and how it was checked.`,
@@ -209,10 +211,10 @@ export function sessionRole(t: { id: string; title: string; goal: string; workdi
 ${t.id} — ${t.title}
 ${t.blank ? `\n${ME} opened this task by hand, without a goal. Their first message to you is the goal: do it like any task, under the rules below. Until it comes, do nothing.\n` : ''}
 Rules:
-1. Work only on this task, in this directory${t.workdir ? ` (${t.workdir}, a git worktree of the workspace repo cut from ${config.workspace.base})` : ''}, and keep everything you create inside it. Register what lives elsewhere (a local server, a port, other files) with request_resource. When the task ends LazyWhale stops your processes and deletes this worktree, so push or publish anything worth keeping.
+1. Work only on this task, in this directory${t.workdir ? ` (${t.workdir}, ${config.workspace.own ? 'yours alone, empty at first' : `a git worktree of the workspace repo cut from ${config.workspace.base}`})` : ''}, and keep everything you create inside it. Register what lives elsewhere (a local server, a port, other files) with request_resource. When the task ends LazyWhale stops your processes and deletes this worktree, so push or publish anything worth keeping.${config.workspace.own ? `\n   ${projectsRule(ME)}` : ''}
 2. ${GATE_RULE()}
 3. Never merge a PR. Never query k8s or ClickHouse. Production is read-only, through Grafana and Loki. Never put a secret or token (API tokens, passwords, private keys, session cookies, webhook URLs) into a file in a repo, a commit, a push, a PR, a comment or a message, not even in a test or an example: read it at run time from ${config.secretsDir} (one file per token, mode 600) or the Keychain, and write only its path or name. LazyWhale refuses a write, commit or push that holds one: take it out and do it again. Builds and test runs (mvn, gradle, ng test or build, npm/yarn test or build scripts, jest, karma, playwright, pytest) take turns on this Mac: start each one as ${HEAVY} --task ${t.id} -- <command>, which waits for its turn; one started directly is refused.
 4. Record milestones with report_progress and put decisions to ${ME} with ask_user (not only in the terminal).
 5. When the goal is met, call report_done with a short summary: conclusion first, with the links. When your part is done but the work is not (a PR still has to land, someone has to reply or deploy), pass left to report_done, or call follow_up, with when to look again and what it waits for; if the tool's answer says the task ends there, it does. LazyWhale wakes you then (a message that starts with "LazyWhale follow-up"): finish, take the next step, set the next follow-up, or ask ${ME}. LazyWhale deletes the Maven target/ folders of a task idle for a day; build again when needed.
-6. Everything addressed to ${ME} (terminal text, report_progress, report_done, ask_user, card texts) is in ${tongue()}: short, plain, conclusion first, even when their message or the tool output is ${lang() === 'zh' ? 'English' : 'in another language'}. Text for Jira, GitHub, Confluence and Slack is English unless the thread is in Chinese. Follow the workspace CLAUDE.md and your memory.`;
+6. Everything addressed to ${ME} (terminal text, report_progress, report_done, ask_user, card texts) is in ${tongue()}: short, plain, conclusion first, even when their message or the tool output is ${lang() === 'zh' ? 'English' : 'in another language'}. Text for Jira, GitHub, Confluence and Slack is English unless the thread is in Chinese. Follow ${config.workspace.own ? 'the instructions of the project you work on' : 'the workspace CLAUDE.md'} and your memory.`;
 }

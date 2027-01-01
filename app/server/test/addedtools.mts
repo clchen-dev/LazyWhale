@@ -11,7 +11,7 @@
  * 7. A link: the key goes in the header to that address only, never along to another host.
  * 8. The keys in the Keychain are out of a session's reach (guardWhale).
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-tools LAZYWHALE_CLAUDE=/usr/bin/false LAZYWHALE_CONFIG=<file with {"signals":{"notify":false}}> npx tsx app/server/test/addedtools.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-tools LAZYWHALE_CLAUDE=/usr/bin/false LAZYWHALE_CONFIG=<file with {"signals":{"notify":false}}> npx tsx server/test/addedtools.mts
  */
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -73,7 +73,7 @@ step('added; the key is in the Keychain only, and in no message');
 
 // 2
 const mcp = new Client({ name: 't', version: '1' }, { capabilities: {} });
-await mcp.connect(new StdioClientTransport({ command: process.execPath, args: [join(HERE, '../../../node_modules/tsx/dist/cli.mjs'), join(HERE, '../src/mcp-stdio.ts')], env: { ...process.env as Record<string, string>, LAZYWHALE_URL: url, LAZYWHALE_TASK: 'M-1', LAZYWHALE_SESSION: S } }));
+await mcp.connect(new StdioClientTransport({ command: process.execPath, args: [join(HERE, '../../node_modules/tsx/dist/cli.mjs'), join(HERE, '../src/mcp-stdio.ts')], env: { ...process.env as Record<string, string>, LAZYWHALE_URL: url, LAZYWHALE_TASK: 'M-1', LAZYWHALE_SESSION: S } }));
 const offered = (await mcp.listTools()).tools;
 const read = offered.find((t) => t.name === 'added__my-pages__read')!;
 assert.deepEqual(read.inputSchema, READ.inputSchema);

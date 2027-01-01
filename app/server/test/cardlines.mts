@@ -5,7 +5,7 @@
  *    text after it, or a short description; yes when it is a text of its own that says something else.
  *
  *   LAZYWHALE_DATA=$D LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-cardlines LAZYWHALE_CONFIG=$D/c.json LAZYWHALE_CLAUDE=/usr/bin/false \
- *     npx tsx app/server/test/cardlines.mts
+ *     npx tsx server/test/cardlines.mts
  */
 import assert from 'node:assert/strict';
 

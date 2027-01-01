@@ -13,7 +13,7 @@
  *    card and is kept under the rule's name.
  * 4. The page: what a rule would have let through beside what you decided, and when it could be turned on.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx app/server/test/autorules.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx server/test/autorules.mts
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

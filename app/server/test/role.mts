@@ -2,7 +2,7 @@
  * The standing role every task session carries on every turn (templates.ts sessionRole): it stays under ROLE_MAX and
  * keeps each safety rule.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<file with {}> npx tsx app/server/test/role.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<file with {}> npx tsx server/test/role.mts
  */
 import assert from 'node:assert/strict';
 

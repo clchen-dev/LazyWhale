@@ -6,7 +6,7 @@
  * 2. "You've hit your limit" and a login that ran out come back as a plain sentence, and while one stands a
  *    background call is not started; a call someone waits on still runs, and a good call lifts the hold.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=<temp>/fake-claude npx tsx app/server/test/llmlog.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=<temp>/fake-claude npx tsx server/test/llmlog.mts
  */
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';

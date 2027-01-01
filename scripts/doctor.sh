@@ -60,13 +60,16 @@ v=$(get me.name); [[ -n $v && $v != Your* ]] && ok "me.name = $v" || warn "me.na
 [[ $(get signals.jira) == false || -n $(get me.jiraAccountId) ]] || warn "me.jiraAccountId is empty: Jira mentions of you are not recognised"
 VOICE=$(get me.voiceFile); [[ -z $VOICE || -f $(expand $VOICE) ]] || bad "me.voiceFile points at a missing file: $VOICE"
 
-REPO=$(expand ${$(get workspace.repo):-~/lazywhale-workspace})
+# Without one of yours LazyWhale keeps an empty one itself, and your projects are in the folder picked in Settings → General.
+if [[ -n $(get workspace.repo) ]]; then
+REPO=$(expand $(get workspace.repo))
 BASE=${$(get workspace.base):-origin/main}
 if git -C $REPO rev-parse --git-dir >/dev/null 2>&1; then
   ok "workspace repo $REPO"
   if git -C $REPO rev-parse --verify --quiet "$BASE^{commit}" >/dev/null; then ok "workspace.base $BASE"
   else bad "workspace.base: $REPO has no $BASE (git fetch there, or change workspace.base)"; fi
-else bad "workspace.repo: no git checkout at $REPO (required: every task runs in a worktree of it)"; fi
+else bad "workspace.repo: no git checkout at $REPO (every task runs in a worktree of it)"; fi
+fi
 
 if [[ $(get signals.jira) != false ]]; then
   KC=${$(get signals.jiraKeychain):-lazywhale-jira}
@@ -98,8 +101,8 @@ if [[ $(get voice.enabled) != false ]]; then
   elif [[ $(uname -m) == arm64 ]]; then ok "voice input: $FB; LazyWhale downloads its speech model (2.7 GB) the first time you use a mic"
   else warn "voice input is off until these are there: brew install whisper-cpp, and the model at $VM (docs/AFTER-INSTALL.md)"; fi
 fi
-[[ -d $ROOT/node_modules ]] && ok "npm install done" || bad "npm install"
-[[ -d $ROOT/app/web/dist ]] && ok "page built" || bad "npm run build"
-if lsof -ti tcp:${LAZYWHALE_PORT:-8860} -sTCP:LISTEN >/dev/null 2>&1; then ok "server listening on :${LAZYWHALE_PORT:-8860}"; else warn "server not running (npm start, or scripts/service.sh install)"; fi
+[[ -d $ROOT/app/node_modules ]] && ok "npm install done" || bad "cd app && npm install"
+[[ -d $ROOT/app/web/dist ]] && ok "page built" || bad "cd app && npm run build"
+if lsof -ti tcp:${LAZYWHALE_PORT:-8860} -sTCP:LISTEN >/dev/null 2>&1; then ok "server listening on :${LAZYWHALE_PORT:-8860}"; else warn "server not running (scripts/service.sh install)"; fi
 [[ $(get signals.slack) == false ]] || print "Slack: LazyWhale reads it through your claude.ai Slack connector. Check it once with: $CLAUDE -p 'list my 3 latest Slack DMs' --allowedTools mcp__claude_ai_Slack__slack_search_public_and_private"
 exit $FAIL

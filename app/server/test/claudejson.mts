@@ -8,7 +8,7 @@
  * 4. A run given no tools (a summary) needs no read.
  * 5. readStream counts the calls and the reads, and finds the result.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=<temp>/fake-claude npx tsx app/server/test/claudejson.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=<temp>/fake-claude npx tsx server/test/claudejson.mts
  */
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, writeFileSync } from 'node:fs';

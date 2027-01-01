@@ -7,7 +7,7 @@
  * session works in a throwaway git repo, so the secret check can read what a push would send; a push from a folder that
  * is not a repo is held (the check could not read it). Nothing is sent and no model is called.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx app/server/test/ownbranch.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx server/test/ownbranch.mts
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

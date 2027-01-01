@@ -16,6 +16,7 @@ import { executorUsage, listExecutors } from './core/executors.ts';
 import { once, outcomeOf } from './core/onceSent.ts';
 import * as sessions from './sessions.ts';
 import * as mcp from './mcpApi.ts';
+import * as projects from './projects.ts';
 import * as tasks from './tasks.ts';
 import * as gate from './gate.ts';
 import * as ledger from './ledger.ts';
@@ -66,7 +67,7 @@ installWebGuard(app, () => ({ allowedHosts: config.allowedHosts, observe: config
 const pageHtml = new Map<string, { mtimeMs: number; html: string }>();
 function sendIndex(reply: import('fastify').FastifyReply, page: 'index.html' | 'pet.html' = 'index.html') {
   const file = join(config.webDist, page);
-  if (!existsSync(file)) return reply.code(503).send({ error: 'The page is not built yet: npm run build' });
+  if (!existsSync(file)) return reply.code(503).send({ error: 'The page is not built yet: cd app && npm run build' });
   const mtimeMs = statSync(file).mtimeMs;
   let cached = pageHtml.get(page);
   if (!cached || cached.mtimeMs !== mtimeMs) { cached = { mtimeMs, html: readFileSync(file, 'utf8') }; pageHtml.set(page, cached); }
@@ -383,6 +384,11 @@ app.post('/api/accounts/:id/primary', async (req) => {
 // Its sessions leave it before its login is deleted.
 app.post('/api/accounts/:id/remove', async (req) => accounts.removeAccount((req.params as { id: string }).id, sessions.leaveAccount));
 app.post('/api/accounts/:id/tasks', async (req) => accounts.useForTasks((req.params as { id: string }).id, body(req).on === true));
+app.get('/api/projects', async () => projects.projects());
+app.post('/api/projects', async (req, reply) => {
+  try { const r = projects.setProjects(String(body(req).path ?? '')); tasks.refreshRoles(); return r; }
+  catch (e) { return reply.code(400).send({ error: (e as Error).message }); }
+});
 app.post('/api/settings', async (req) => {
   const before = getSettings();
   const next = setSettings(body(req) as Partial<Settings>);
@@ -583,6 +589,8 @@ setTimeout(() => void autoRules.backfill().catch((e) => console.warn('auto rules
 // A card left under no task by a conversation that branched from a task's session finds its task again.
 try { sessions.adoptStrays(); } catch (e) { app.log.warn(e); }
 // The workspace repo is required (workspace.ts): say so at once when it is not usable, and what is missing from it.
+// The folder for the user's projects is there from the first start (projects.ts).
+if (!config.observe) projects.projects();
 void import('./workspace.ts').then(async (w) => {
   const c = await w.checkWorkspace(true);
   if (c.problem) app.log.error(`WORKSPACE REPO: ${c.problem} No task can start until this is fixed.`);

@@ -9,7 +9,7 @@
  * 3. The built-in plugins all start, and every request in core/contracts.ts has an owner among them.
  * 4. The boundary: no core file imports a plugin (only index.ts reads plugins/index.ts), and no plugin imports another.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<file with {}> npx tsx app/server/test/plugins.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CONFIG=<file with {}> npx tsx server/test/plugins.mts
  */
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';

@@ -134,7 +134,7 @@ printf '%s' "$out"
   { file: mcpFile, mode: 0o600, text: JSON.stringify({ mcpServers: { lazywhale: {
     type: 'stdio',
     command: process.execPath,
-    args: [join(config.root, 'node_modules/tsx/dist/cli.mjs'), join(config.root, 'app/server/src/mcp-stdio.ts')],
+    args: [join(config.root, 'app/node_modules/tsx/dist/cli.mjs'), join(config.root, 'app/server/src/mcp-stdio.ts')],
     env: { LAZYWHALE_DATA: config.dataDir, LAZYWHALE_URL: `http://127.0.0.1:${config.port}` },
   } } }, null, 2) },
 ];

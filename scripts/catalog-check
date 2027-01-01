@@ -5,4 +5,4 @@
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 D="$(mktemp -d)"
 trap 'rm -rf "$D"' EXIT
-LAZYWHALE_DATA="$D" LAZYWHALE_MEMORY="$D" "$ROOT/node_modules/.bin/tsx" "$ROOT/app/server/src/catalogCheck.ts" "$@"
+LAZYWHALE_DATA="$D" LAZYWHALE_MEMORY="$D" "$ROOT/app/node_modules/.bin/tsx" "$ROOT/app/server/src/catalogCheck.ts" "$@"

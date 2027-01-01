@@ -4,7 +4,7 @@
  *    in a longer line; the reason names the `gh pr review` command for that PR, repo and event.
  * 2. Not refused: `gh pr review`, a draft review (no event), reading reviews, other API writes, a mention in text.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) npx tsx app/server/test/reviewform.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) npx tsx server/test/reviewform.mts
  */
 import assert from 'node:assert/strict';
 

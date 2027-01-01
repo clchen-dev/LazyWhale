@@ -8,7 +8,7 @@
  * 6. On a branch of your own, master's commits it has not merged are counted apart (mainBehind) and listed apart; a
  *    merge of master that conflicts is undone, names the file, and leaves the checkout as it was.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx app/server/test/update.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx server/test/update.mts
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

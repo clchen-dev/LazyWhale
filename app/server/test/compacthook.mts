@@ -2,7 +2,7 @@
  * A compaction in the middle of a turn: Claude Code starts the session again (SessionStart, source "compact") and the
  * same turn goes on, so the session still works. Any other start leaves it idle.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-$$ npx tsx app/server/test/compacthook.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-$$ npx tsx server/test/compacthook.mts
  */
 import assert from 'node:assert/strict';
 

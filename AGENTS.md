@@ -1,5 +1,7 @@
 # Working on LazyWhale
 
+For every coding agent. Claude Code reads it through `.claude/CLAUDE.md`, which only points here.
+
 - Read `docs/ARCHITECTURE.md` first (what runs, where each concern lives, the main flows, how to extend LazyWhale), and
   keep it current: a new module, table, flow or extension point updates it in the same commit. The docs map is in
   `README.md`.
@@ -14,7 +16,7 @@
 - The Jira API token is optional (without it, Jira is read through Claude Code's Atlassian connector,
   `signals.jiraVia`). When there is one, it lives outside the repo, in `~/.config/lazywhale/secrets/jira-token` (mode 600) or the Keychain item `lazywhale-jira`; `app/server/src/signals/jira.ts` reads it. Never copy it into the repo, a log, a test, a
   prompt or a card. Read tickets through `ticketFacts` / `priorities`, which work both ways, not `api`.
-- Node 24 or newer. `npm run typecheck` before committing; `npm run build` rebuilds the page.
+- Node 24 or newer. npm runs in `app/` (`cd app`): `npm run typecheck` before committing; `npm run build` rebuilds the page.
 - The LazyWhale you use runs on port 8860, tmux socket `lazywhale`, data folder `~/.local/state/lazywhale`, launchd label
   `local.lazywhale`. Work on the code never touches it; the dev server (`npm run dev`) has its own port, 8861.
 - The gate (`app/server/src/gate.ts`) is the safety line. A change there needs a test through the hook endpoint

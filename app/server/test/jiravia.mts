@@ -13,7 +13,7 @@
  *    so a later update in an overlapping window is not a second assignment.
  * 7. With 'auto', a token file that is there but cannot be read falls back to the connector and says why (once).
  *
- *   LAZYWHALE_DATA=$(mktemp -d) npx tsx app/server/test/jiravia.mts   (writes its own LAZYWHALE_CONFIG and stand-in claude)
+ *   LAZYWHALE_DATA=$(mktemp -d) npx tsx server/test/jiravia.mts   (writes its own LAZYWHALE_CONFIG and stand-in claude)
  */
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

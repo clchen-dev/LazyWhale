@@ -12,7 +12,7 @@
  *    starts later. A question to the model needs its permission. A call given up on, by the caller or for its time,
  *    is told so, and so is the server when it works for a process that is gone. An error's data reaches the caller.
  *
- *   npx tsx app/server/test/extensions.mts
+ *   npx tsx server/test/extensions.mts
  */
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';

@@ -12,7 +12,7 @@
  * 7. What an older LazyWhale stored: `pets` is dropped (off by default now), `voicePolish` becomes voice's own setting;
  *    a config file with the message plugin off means no channel is read until its switch says so.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) npx tsx app/server/test/pluginswitch.mts   (writes its own LAZYWHALE_CONFIG)
+ *   LAZYWHALE_DATA=$(mktemp -d) npx tsx server/test/pluginswitch.mts   (writes its own LAZYWHALE_CONFIG)
  */
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

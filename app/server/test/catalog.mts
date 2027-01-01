@@ -9,7 +9,7 @@
  *    command, a pipe, a substitution, an unknown flag, a protected branch or a Jira field that is not listed is custom.
  * 3. Where it is read: the merged ref, never the working copy; a ref that moves relabels the actions.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx app/server/test/catalog.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_CLAUDE=/usr/bin/false npx tsx server/test/catalog.mts
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

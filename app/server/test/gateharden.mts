@@ -20,7 +20,7 @@
  *    that names the hook files or disableAllHooks without writing them. A 200 000-character URL is read in time.
  * 5. ensureHookFiles puts back a changed, re-moded or replaced (symlink) hook file, the terminal's look too; hooksOffIn finds disableAllHooks.
  *
- *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-harden LAZYWHALE_CLAUDE=/usr/bin/false LAZYWHALE_CONFIG=<file with {"signals":{"notify":false}}> npx tsx app/server/test/gateharden.mts
+ *   LAZYWHALE_DATA=$(mktemp -d) LAZYWHALE_MEMORY=$(mktemp -d) LAZYWHALE_TMUX=lazywhale-test-harden LAZYWHALE_CLAUDE=/usr/bin/false LAZYWHALE_CONFIG=<file with {"signals":{"notify":false}}> npx tsx server/test/gateharden.mts
  */
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
