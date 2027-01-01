@@ -27,6 +27,7 @@ import { DictReview } from '../components/DictReview';
 import { AutoRules } from './AutoRules';
 import { AutopilotPage, AutopilotSwitch, useAutopilot } from '../components/Autopilot';
 import { askNotePermission, notePermission, type NotePermission } from '../lib/notify';
+import { ShortcutsPage, TalkKey } from '../components/Shortcuts';
 import { Accounts } from '../components/Accounts';
 import { Models, modelsWords } from './Models';
 import { History, PastTalkView } from './History';
@@ -88,7 +89,7 @@ function Terminal() {
       <Row label={tr('换行', 'New line')} hint={tr('在终端里 Shift+Enter 换行，Enter 发送。', 'In the terminal, Shift+Enter starts a new line and Enter sends.')}>
         <span className="small"><kbd className="key">Shift</kbd>+<kbd className="key">Enter</kbd></span>
       </Row>
-      <Row label={tr('语音输入', 'Voice input')} hint={tr('任务页切换到终端时，点右上角的「语音」按钮，或按住右侧的 ⌥ Option 说话。文字插入后停在输入行，不会自动发送。', 'The Voice button at the top right while a task shows its terminal, or hold the right ⌥ Option. It lands on the input line and is not sent.')}>
+      <Row label={tr('语音输入', 'Voice input')} hint={tr('任务页切换到终端时，点右上角的「语音」按钮，或按住说话键。文字插入后停在输入行，不会自动发送。', 'The Voice button at the top right while a task shows its terminal, or hold the talk key. It lands on the input line and is not sent.')}>
         <Link to="/settings/$section" params={{ section: 'voice' }} className="linky small">{tr('语音设置 →', 'Voice settings →')}</Link>
       </Row>
     </>
@@ -277,8 +278,8 @@ function Voice() {
         <span className={`chip ${!v.enabled ? 'off' : v.ready ? 'ok' : 'bad'}`}>{!v.enabled ? tr('已关闭', 'Off') : v.ready ? tr('可以使用', 'Ready') : tr('缺少组件', 'Not ready')}</span>
       </Row>
       <VoiceEngineRow v={v} />
-      <Row label={tr('快捷键', 'Shortcuts')} hint={tr('按住右侧的 ⌥ Option 说话，松开结束；结果出来后再次按住，会插入文字并继续录音。与其他键组合时照常使用。Esc 取消，Enter 插入。', 'Hold the right ⌥ Option to talk and let go to stop; on a result, holding it again inserts it and records more. With another key it works as usual. Esc cancels, Enter inserts.')}>
-        <span className="small"><kbd className="key">{tr('右 ⌥ Option', 'Right ⌥ Option')}</kbd></span>
+      <Row label={tr('按住说话', 'Hold to talk')} hint={tr('按住说话，松开结束；结果出来后再次按住，会插入文字并继续录音。Esc 取消，Enter 插入。', 'Hold it to talk and let go to stop; on a result, holding it again inserts it and records more. Esc cancels, Enter inserts.')}>
+        <TalkKey /><Link to="/settings/$section" params={{ section: 'shortcuts' }} className="linky small">{tr('更改 →', 'Change →')}</Link>
       </Row>
       <Row label={tr('识别语言', 'Speech language')} hint={<InConfig keyName="voice.lang" />}><Value text={VOICE_LANG[v.lang]?.() ?? v.lang} /></Row>
       <Row label={tr('Whisper 模型', 'Whisper model')} hint={<>{v.better
@@ -535,6 +536,7 @@ const SECTIONS: Section[] = [
   { id: 'auto', label: () => tr('自动规则', 'Auto rules'), intro: () => tr('哪些对外操作无需批准、直接执行。每条规则单独开关，旁边显示它最近会放行什么，以及与你的决定有哪些不同。', 'Which outward writes go out with no card. One switch per rule, with what it would have let through lately and where that differs from what you decided.'), Body: AutoRules, under: 'autopilot', bare: true },
   { id: 'accounts', label: () => tr('Claude 账号', 'Claude accounts'), intro: () => tr('用多个 Claude 账号运行任务。消息、连接器和 claude.ai 报告都使用主账号；如果没有另外选择，就是这台 Mac 登录的账号。', 'Run tasks on several Claude accounts. Messages, connectors and claude.ai reports use the primary, which is this Mac\'s own login unless you choose another.'), Body: Accounts, under: 'models', bare: true },
   { id: 'notifications', label: () => tr('通知', 'Notifications'), intro: () => tr('桌面通知由谁显示，点击后去哪里。', 'Who shows desktop notifications, and where a click takes you.'), Body: Notifications },
+  { id: 'shortcuts', label: () => tr('快捷键', 'Shortcuts'), intro: () => tr('LazyWhale 中所有的快捷键。点击按键即可录入新的组合。', 'Every key that does something in LazyWhale. Click the keys to record new ones.'), Body: ShortcutsPage, bare: true, words: () => tr('键盘 按键 热键 录入 语音 搜索 Option Command Control', 'keyboard keys hotkey record voice search option command control') },
   { id: 'terminal', label: () => tr('终端', 'Terminal'), intro: () => tr('任务页的终端：直接连接任务的 Claude 会话。', "The task page's terminal: the task's Claude session itself."), Body: Terminal, tool: true },
   { id: 'updates', label: () => tr('更新', 'Updates'), intro: () => tr('查看新版本的内容，并更新 LazyWhale。', 'What is new, and updating LazyWhale.'), Body: Updates, bare: true },
   { id: 'about', label: () => tr('关于', 'About'), intro: () => tr('版本，以及配置文件和数据的位置。', 'Version, and where the config and data live.'), Body: About },

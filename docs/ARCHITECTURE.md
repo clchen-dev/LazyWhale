@@ -48,6 +48,7 @@ security policy from it.
 | `app/server/src/` | The server: one module per concern (table below). Entry point `index.ts`. |
 | `app/server/test/*.mts` | Tests, one file per feature, run through the modules on a throwaway data folder. No test runner: each file is a script that asserts and prints "all passed". |
 | `app/shared/src/index.ts` | Types and constants shared by server and page: task states, `Settings`, `ServerEvent`, the daily status and UI style shapes. Change a shape here first. |
+| `app/shared/src/shortcuts.ts` | The keyboard shortcuts: the first keys, matching a press, and which keys are refused. The page listens through `app/web/src/lib/shortcuts.ts`; the page to change them is `app/web/src/components/Shortcuts.tsx`. |
 | `app/web/src/` | The page: React 19, TanStack Router and Query, xterm.js, one stylesheet `styles.css`. |
 | `app/themes/` | The built-in UI style (`lazywhale`): `theme.json` plus `theme.css`. Format: `docs/THEMES.md`. |
 | `app/pets/` | The built-in look of LazyWhale's pet (the logo's whale, `lazywhale`): `pet.json` plus frames, drawn by `scripts/pets.py`. Format: `docs/PETS.md`. |

@@ -62,6 +62,7 @@ export function ReplyBox({ draft, placeholder, onSend, sendLabel = tr('发送', 
     o.observe(el);
     return () => o.disconnect();
   }, []);
+  const talk = TALK_KEY();
   const voice = useVoice('chat', draft, box, (add) => {
     const { next, caret } = insertAt(ref.current, getDraft(draft) ?? '', add);
     setText(next);
@@ -87,7 +88,7 @@ export function ReplyBox({ draft, placeholder, onSend, sendLabel = tr('发送', 
       <VoicePanel c={voice} />
       <AttachRow a={att} />
       {chat && <AttachButton a={att} />}
-      <textarea id={id} ref={ref} value={text} autoFocus={autoFocus} aria-label={placeholder} title={tr(`Enter 发送，Shift+Enter 换行，按住${TALK_KEY()}说话`, `Enter to send, Shift+Enter for a new line, hold ${TALK_KEY()} to talk`)} placeholder={placeholder}
+      <textarea id={id} ref={ref} value={text} autoFocus={autoFocus} aria-label={placeholder} title={tr('Enter 发送，Shift+Enter 换行', 'Enter to send, Shift+Enter for a new line') + (talk && tr(`，按住${talk}说话`, `, hold ${talk} to talk`))} placeholder={placeholder}
         rows={minRows}
         onChange={(e) => setText(e.target.value)} onPaste={att.onPaste}
         onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />

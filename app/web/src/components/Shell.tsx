@@ -2,6 +2,7 @@ import { taskWords } from '../lib/taskWords';
 import { setChatBox, useChatBox, type ChatBox } from '../lib/chatBox';
 import { useUiStyleLink } from '../lib/uiTheme';
 import { useNewPage } from '../lib/newPage';
+import { useShortcutSync } from '../lib/shortcuts';
 import { useEffect } from 'react';
 import { Link, Outlet, useRouterState } from '@tanstack/react-router';
 import { setTheme, useTheme, type Theme } from '../lib/theme';
@@ -99,6 +100,7 @@ export function Shell() {
   // The server's setting wins (another tab may have switched it).
   const saved = data?.settings?.lang;
   useEffect(() => { if (saved) setLang(saved); }, [saved]);
+  useShortcutSync(data?.settings?.shortcuts);
   // In the settings their own list takes the place of the tasks; "Back" returns to where you were.
   const path = useRouterState({ select: (s) => s.location.pathname });
   const inSettings = /^\/settings(\/|$)/.test(path);

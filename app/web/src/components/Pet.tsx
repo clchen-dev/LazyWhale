@@ -22,6 +22,7 @@ import { useWaitCounts } from './Board';
 import { toast } from '../store';
 import { pageOf } from '../lib/pages';
 import { withBase } from '../lib/base';
+import { useShortcutSync } from '../lib/shortcuts';
 import { tr, useLang } from '../lib/i18n';
 import { useAway } from '../lib/menus';
 import { anyVoiceRecording, subscribeAnyVoice } from '../lib/voice';
@@ -132,6 +133,8 @@ function useLines(pet: PetInfo | null, lang: string) {
 
 export function Pet({ mode = 'page' }: { mode?: 'page' | 'desktop' }) {
   const { data } = useSnapshot();
+  // Its window has no Shell.
+  useShortcutSync(data?.settings?.shortcuts);
   const state = usePluginState('lazywhale.pets');
   const q = usePets(state === 'running');
   const lang = useLang();

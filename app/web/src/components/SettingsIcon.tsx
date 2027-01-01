@@ -4,6 +4,7 @@
 const ICONS: Record<string, [tone: string, path: string]> = {
   general: ['blue', 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.8v4.4M9 14.8v4.4'],
   notifications: ['blue', 'M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5h4'],
+  shortcuts: ['grey', 'M3.5 6.5h17v11h-17zM7 10h.2M10.300 10h.2M13.600 10h.2M16.900 10h.2M8 14h8'],
   terminal: ['blue', 'M3.5 5h17v14h-17zM7 9.5l3 2.5-3 2.5M12.5 15H17'],
   updates: ['grey', 'M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14'],
   machine: ['grey', 'M4 5h16v11H4zM9 20h6M12 16v4'],

@@ -11,6 +11,8 @@ export * from './login.ts';
 export * from './waiting.ts';
 export * from './taskNo.ts';
 export * from './branches.ts';
+export * from './shortcuts.ts';
+import type { Shortcuts } from './shortcuts.ts';
 
 /** Where a task is in its life. */
 export type TaskState =
@@ -1144,6 +1146,8 @@ export interface Settings {
   petHiddenUntil: string | null;
   /** Which speech recognizer voice input uses: Qwen3-ASR with whisper.cpp as its fallback (the default), or whisper.cpp alone. Without Apple silicon it is always whisper.cpp. */
   voiceEngine: VoiceEngine;
+  /** The keyboard shortcuts you can change (Settings → Shortcuts; app/shared/src/shortcuts.ts). '' = off. */
+  shortcuts: Shortcuts;
   /** Several Claude accounts (app/server/src/core/accounts.ts, Settings → Accounts). With one account nothing here is used. */
   accounts: AccountSettings;
 }

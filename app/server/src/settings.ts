@@ -1,4 +1,4 @@
-import { type SignalSource, TERM_THEMES, type Settings, type TermTheme } from '@ws/shared';
+import { refusal, SHORTCUTS, type ShortcutId, type SignalSource, TERM_THEMES, type Settings, type TermTheme } from '@ws/shared';
 import { kv } from './db.ts';
 import { changed } from './bus.ts';
 import { config } from './config.ts';
@@ -14,7 +14,7 @@ const KEY = 'settings';
 export const CHANNELS = ['slack', 'gmail', 'mygmail', 'qqmail', 'github', 'jira', 'confluence'];
 /** Which apps are read before anyone touched their switch: what the config file says. The switch on the Connections page wins over it. A config file that turned the whole watchers plugin off meant: none of them. */
 const FROM_CONFIG: Settings['channels'] = Object.fromEntries(CHANNELS.map((c) => [c, config.plugins.watchers !== false && config.signals[c as SignalSource]]));
-const DEFAULTS: Settings = { lang: config.ui.lang, autoReview: false, autoPermit: false, keepUnfinished: true, autoReply: true, memoryAuto: true, channels: FROM_CONFIG, reviewLimit: config.limits.tags.review ?? 4, heavyLimit: 1, termTheme: 'ui', dailyStatus: true, dailyStatusAt: 8, uiTheme: 'lazywhale', plugins: {}, pluginSettings: {}, pet: 'lazywhale', petWhere: 'page', petScale: 100, petSpeech: 'normal', petMotion: true, petHiddenUntil: null, voiceEngine: 'qwen', accounts: { mode: 'auto', manual: '', strategy: 'save-primary', off: [], switchAt: 80, pauseAt: 95 } };
+const DEFAULTS: Settings = { lang: config.ui.lang, autoReview: false, autoPermit: false, keepUnfinished: true, autoReply: true, memoryAuto: true, channels: FROM_CONFIG, reviewLimit: config.limits.tags.review ?? 4, heavyLimit: 1, termTheme: 'ui', dailyStatus: true, dailyStatusAt: 8, uiTheme: 'lazywhale', plugins: {}, pluginSettings: {}, pet: 'lazywhale', petWhere: 'page', petScale: 100, petSpeech: 'normal', petMotion: true, petHiddenUntil: null, voiceEngine: 'qwen', shortcuts: { ...SHORTCUTS }, accounts: { mode: 'auto', manual: '', strategy: 'save-primary', off: [], switchAt: 80, pauseAt: 95 } };
 export const REVIEW_LIMIT_MAX = 6;
 export const HEAVY_LIMIT_MAX = 4;
 
@@ -37,6 +37,8 @@ function migrate(stored: Partial<Settings>): Partial<Settings> {
   // Cleanup of what was heard is a setting of the voice plugin now.
   const polish = (s as { voicePolish?: unknown }).voicePolish;
   if (typeof polish === 'boolean' && s.pluginSettings?.['lazywhale.voice']?.polish === undefined) s = { ...s, pluginSettings: { ...s.pluginSettings, 'lazywhale.voice': { ...s.pluginSettings?.['lazywhale.voice'], polish } } };
+  // A shortcut added later gets its default keys.
+  if (s.shortcuts) s = { ...s, shortcuts: { ...DEFAULTS.shortcuts, ...s.shortcuts } };
   if (s.channels) s = { ...s, channels: { ...DEFAULTS.channels, ...s.channels } };
   // A part of it added later (the strategy) gets its default.
   if (s.accounts) s = { ...s, accounts: { ...DEFAULTS.accounts, ...s.accounts } };
@@ -80,6 +82,11 @@ export function setSettings(patch: Partial<Settings>): Settings {
   if (patch.petHiddenUntil === null || (typeof patch.petHiddenUntil === 'string' && !Number.isNaN(Date.parse(patch.petHiddenUntil)))) next.petHiddenUntil = patch.petHiddenUntil ? new Date(patch.petHiddenUntil).toISOString() : null;
   if (patch.voiceEngine === 'whisper' || patch.voiceEngine === 'qwen') next.voiceEngine = patch.voiceEngine;
   if (typeof patch.dailyStatusAt === 'number' && Number.isInteger(patch.dailyStatusAt) && patch.dailyStatusAt >= 0 && patch.dailyStatusAt <= 23) next.dailyStatusAt = patch.dailyStatusAt;
+  // The page says why keys are refused (the same rule); here they are only left out.
+  if (patch.shortcuts && typeof patch.shortcuts === 'object') for (const id of Object.keys(SHORTCUTS) as ShortcutId[]) {
+    const keys: unknown = patch.shortcuts[id];
+    if (typeof keys === 'string' && refusal(id, keys, next.shortcuts, true) === null) next.shortcuts = { ...next.shortcuts, [id]: keys };
+  }
   if (patch.accounts && typeof patch.accounts === 'object') next.accounts = accountSettings(next.accounts, patch.accounts);
   return save(next);
 }

@@ -7,6 +7,7 @@ import { api } from '../api';
 import { usePluginState } from '../queries';
 import { tr } from '../lib/i18n';
 import { TALK_KEY, changedParts, insertAt, useVoice, useVoiceSnap, type VoiceController } from '../lib/voice';
+import { shortcuts, signs } from '../lib/shortcuts';
 
 const MicIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -26,9 +27,11 @@ export function VoiceButton({ c, label = false }: { c: VoiceController; label?: 
   const missing = status && !status.ready && !status.downloads ? status.missing : null;
   const live = s.state === 'recording' || s.state === 'starting';
   const busy = s.state === 'transcribing' || s.state === 'polishing';
+  const talk = TALK_KEY();
   const title = missing ? tr(`语音输入还缺少：${missing.join('；')}`, `Voice input is missing: ${missing.join('; ')}`)
-    : live ? tr(`结束录音（松开${TALK_KEY()}，或点一下）`, `Stop recording (let go of ${TALK_KEY()}, or click)`)
-    : tr(`语音输入（按住${TALK_KEY()}说话、松开结束，或点这个按钮）`, `Voice input (hold ${TALK_KEY()} to talk and let go to stop, or click this button)`);
+    : live ? (talk ? tr(`结束录音（松开${talk}，或点一下）`, `Stop recording (let go of ${talk}, or click)`) : tr('结束录音', 'Stop recording'))
+    : !talk ? tr('语音输入（点这个按钮开始和结束）', 'Voice input (click to start and to stop)')
+    : tr(`语音输入（按住${talk}说话、松开结束，或点这个按钮）`, `Voice input (hold ${talk} to talk and let go to stop, or click this button)`);
   return (
     <button type="button" className={`btn mic ${live ? 'rec' : ''} ${label ? 'labelled' : ''}`} title={title} aria-label={title} aria-pressed={live}
       disabled={!!missing || busy} onClick={() => c.toggle()}>
@@ -72,7 +75,7 @@ export function VoicePanel({ c, overlay = false, hint }: { c: VoiceController; o
           <span className="mono">{mmss(s.seconds)}</span>
           <span className="wave" aria-hidden>{s.levels.map((l, i) => <i key={i} style={{ height: `${Math.round(3 + l * 19)}px` }} />)}</span>
           <span className="grow" />
-          <button type="button" className="btn sm you" onClick={() => void c.stop()}>{tr('说完了', 'Done')}<kbd>⌥</kbd></button>
+          <button type="button" className="btn sm you" onClick={() => void c.stop()}>{tr('说完了', 'Done')}{signs(shortcuts().talk).length > 0 && <kbd>{signs(shortcuts().talk).join(' ')}</kbd>}</button>
           {cancel}
         </>
       )}

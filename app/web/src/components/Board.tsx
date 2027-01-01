@@ -10,6 +10,7 @@ import { openDrawer, toast, useUi } from '../store';
 import { useExecutors, useNow, useSnapshot } from '../queries';
 import { fmtAgo, fmtIn, fmtTime, STATE_LABEL, short } from '../lib/format';
 import { tr } from '../lib/i18n';
+import { isShortcut, keyWords, useShortcuts } from '../lib/shortcuts';
 import { CUP, labelsOf, systemLabel, type SystemLabelKey } from '../lib/labels';
 
 /** A stable hue per tag name: fixed for the template tags so they stay far apart, hashed for the rest. */
@@ -396,6 +397,8 @@ export function Board() {
   const urgentCount = tagged.filter((t) => t.priority === 'now').length;
   const shown = tagged.filter((t) => inView(t, view));
   const [pal, setPal] = useState(false);
+  useShortcuts();
+  const findKey = keyWords('search');
   const drawer = useUi((s) => s.drawer);
   const nav = useRef<HTMLElement>(null);
   useEffect(() => { openDrawer(false); }, [path]);
@@ -408,10 +411,9 @@ export function Board() {
   }, [drawer]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement;
-      const typing = ['INPUT', 'TEXTAREA'].includes(el.tagName) || el.isContentEditable;
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); e.stopPropagation(); setPal((v) => !v); }
-      else if (e.key === '/' && !typing && !el.closest('.xterm')) { e.preventDefault(); setPal(true); }
+      if (!isShortcut(e, 'search')) return;
+      e.preventDefault(); e.stopPropagation();
+      if (!e.repeat) setPal((v) => !v);
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
@@ -463,9 +465,9 @@ export function Board() {
       <SideHead />
       <div className="board-top">
         {/* Navigation first, as plain rows; then the tasks, whose one standing control is the row of state tabs. */}
-        <button type="button" className="board-search" onClick={() => setPal(true)} title={tr('搜索或跳转（⌘K 或 /）', 'Search or jump to (⌘K or /)')}>
+        <button type="button" className="board-search" onClick={() => setPal(true)} title={findKey ? tr(`搜索或跳转（${findKey}）`, `Search or jump to (${findKey})`) : tr('搜索或跳转', 'Search or jump to')}>
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M10.5 10.5 14 14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
-          <span>{tr('搜索', 'Search')}</span><kbd aria-hidden>⌘K</kbd>
+          <span>{tr('搜索', 'Search')}</span>{findKey && <kbd aria-hidden>{findKey}</kbd>}
         </button>
         <NavRows path={path} />
         <div className="board-h">

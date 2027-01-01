@@ -75,7 +75,7 @@ The others wait 0.7 s and do not replace a state shown less than 3 s ago, so a q
 **What you can do with it**
 
 - **Click** it to open a small box. The box shows LazyWhale's last answer and has a text box with the paperclip and the
-  microphone (or hold the right Option key). Below that are buttons to Your call, Messages and the full chat. What you type goes to the
+  microphone (or hold the talk key, the right Option key unless you changed it). Below that are buttons to Your call, Messages and the full chat. What you type goes to the
   same LazyWhale chat as on the LazyWhale page.
 - **Drag** it to move it. Your browser remembers the spot in the page; the desktop window remembers its own spot.
   On the desktop it goes anywhere on a screen, right up to the menu bar, and always stays fully on one. Dropped near

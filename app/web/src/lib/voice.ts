@@ -1,7 +1,7 @@
 // Voice input for the chat and reply boxes, the action card's edit box, and the terminal. One controller per input: record in the browser, the server turns
 // it into text (Qwen3-ASR or whisper.cpp on this Mac), and one short Claude call cleans it up when that is on in Settings
 // (plugins/voice/src/voice.ts). Nothing is
-// typed for the user until they press 插入 / Enter. Holding the right Option works anywhere; the mic button starts and
+// typed for the user until they press 插入 / Enter. Holding the talk key (Settings → Shortcuts) works anywhere; the mic button starts and
 // stops with a click. Only one recording runs at a time.
 //
 // A controller belongs to its box's key (lib/drafts.ts), not to the component on screen, so it outlives a tab switch,
@@ -10,11 +10,12 @@
 // ready, goes into the box's draft, where the box shows it when it comes back. Only Cancel throws a recording away.
 import { taskOfPath } from './taskPath';
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore, type RefObject } from 'react';
-import type { VoiceStatus, VoiceTarget } from '@ws/shared';
+import { keyOf, type VoiceStatus, type VoiceTarget } from '@ws/shared';
 import { api, ApiError, errorText } from '../api';
 import { toast } from '../store';
 import { getDraft, setDraft } from './drafts';
 import { tr } from './i18n';
+import { isLetGo, isShortcut, keyWords } from './shortcuts';
 
 export type VoiceState = 'idle' | 'starting' | 'recording' | 'transcribing' | 'polishing' | 'ready' | 'error';
 export interface VoiceSnap {
@@ -383,23 +384,25 @@ function pick(): VoiceController | null {
   return list.sort((a, b) => b.focusedAt - a.focusedAt)[0]?.c ?? null;
 }
 
-/** The key held to talk, as it is called on the page. */
-export const TALK_KEY = () => tr('右侧的 ⌥ Option', 'the right ⌥ Option');
+/** The key held to talk, as it is called on the page. '' when it is off. */
+export const TALK_KEY = () => keyWords('talk');
 
 let keysOn = false;
 function installKeys() {
   if (keysOn) return;
   keysOn = true;
-  // The right Option alone, held: nothing on the page uses that, and Option with another key (a special character) is left
-  // alone. The left one never talks. It was Control once: too close to Ctrl+C, and macOS uses it to switch input sources.
+  // By default the right Option alone, held: nothing on the page uses that, and Option with another key (a special
+  // character) is left alone. It was Control once: too close to Ctrl+C, and macOS uses it to switch input sources.
   const HOLD_MS = 350;
   let wait: ReturnType<typeof setTimeout> | undefined;
   /** The one that talks while the key is down. */
   let held: VoiceController | null = null;
-  const alone = (e: KeyboardEvent) => e.code === 'AltRight' && !e.ctrlKey && !e.metaKey && !e.shiftKey;
+  /** The talk key is down. */
+  let down = false;
   /** Another key or a click while the key is down: it was a shortcut, not talk. */
-  const notTalk = () => { clearTimeout(wait); if (held) { held.cancel(); held = null; } };
+  const notTalk = () => { down = false; clearTimeout(wait); if (held) { held.cancel(); held = null; } };
   const letGo = () => {
+    down = false;
     clearTimeout(wait);
     const c = held;
     held = null;
@@ -408,8 +411,11 @@ function installKeys() {
   // Capture phase, so the terminal never sees the Esc / Enter meant for the voice panel (Esc would interrupt Claude).
   void readStatus();
   window.addEventListener('keydown', (e) => {
-    if (alone(e)) {
+    if (isShortcut(e, 'talk')) {
+      // Keys that type something (⌥ Space) type nothing here.
+      if (keyOf(e)) { e.preventDefault(); e.stopPropagation(); }
       if (e.repeat || status?.enabled === false) return;
+      down = true;
       clearTimeout(wait);
       wait = setTimeout(() => {
         const c = pick();
@@ -420,7 +426,7 @@ function installKeys() {
       }, HOLD_MS);
       return;
     }
-    if (e.altKey) notTalk();
+    if (down) notTalk();
     const c = active;
     // A box that is not on screen (another tab) leaves Esc and Enter alone: its recognition runs on into its draft.
     if (!c || !c.shown() || c.get().state === 'idle' || (e.key !== 'Escape' && e.key !== 'Enter')) return;
@@ -439,9 +445,9 @@ function installKeys() {
       c.insert();
     }
   }, true);
-  window.addEventListener('keyup', (e) => { if (e.code === 'AltRight') letGo(); }, true);
-  window.addEventListener('mousedown', (e) => { if (e.altKey) notTalk(); }, true);
-  window.addEventListener('wheel', (e) => { if (e.altKey) clearTimeout(wait); }, { capture: true, passive: true });
+  window.addEventListener('keyup', (e) => { if (down && isLetGo(e, 'talk')) letGo(); }, true);
+  window.addEventListener('mousedown', () => { if (down) notTalk(); }, true);
+  window.addEventListener('wheel', () => { if (down) clearTimeout(wait); }, { capture: true, passive: true });
   // The key let go in another window is never heard here.
   window.addEventListener('blur', letGo);
 }
