@@ -1,5 +1,6 @@
 # Builds the Mac app and puts it into GitHub Releases. Only main does: every merge builds both chips and becomes the
-# latest release, which installed apps update to. A pull request builds and publishes nothing (its checks: checks.yml).
+# latest release, which installed apps update to. A pull request builds and publishes nothing; it is
+# checked before the merge (checks.yml).
 # A version is the day (UTC) and a number that starts at 1 each day: v20270101.1.
 # "Run workflow" (Actions -> Mac app) makes the release of main again, when one failed for a passing reason.
 name: Mac app
@@ -17,15 +18,6 @@ concurrency:
   group: mac-app
 
 jobs:
-  checks:
-    if: github.ref == 'refs/heads/main'
-    uses: ./.github/workflows/checks.yml
-    # What checks.yml asks for when it answers "/ci"; here those jobs do not run.
-    permissions:
-      contents: read
-      pull-requests: read
-      statuses: write
-
   plan:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -43,8 +35,7 @@ jobs:
           echo "version=$DAY.$((${LAST:-0} + 1))" >> "$GITHUB_OUTPUT"
 
   build:
-    needs: [checks, plan]
-    if: ${{ !cancelled() && needs.checks.result == 'success' && needs.plan.result == 'success' }}
+    needs: plan
     strategy:
       matrix:
         runner: [macos-15, macos-15-intel]
@@ -83,7 +74,6 @@ jobs:
 
   release:
     needs: [plan, build]
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

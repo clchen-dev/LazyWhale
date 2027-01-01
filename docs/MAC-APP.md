@@ -32,8 +32,8 @@ Tasks need Claude Code or Codex on this Mac, signed in. The app does not install
 | When | What happens |
 |---|---|
 | A push to a pull request | Nothing |
-| A comment `/ci` on a pull request, by someone with write access | Typecheck, page build and tests (`checks.yml`, `scripts/ci.sh`); the result shows as `checks` on the pull request |
-| A merge to `main` | The same checks, then a release for both chips; installed apps update to it |
+| A comment `/ci` on a pull request, by someone with write access | Typecheck, page build and tests (`checks.yml`, `scripts/ci.sh`); the result shows as `checks` on the commit that was tested. Ask for it when the pull request is ready: a later push needs a new `/ci` |
+| A merge to `main` | A release for both chips, by itself; installed apps update to it |
 
 A version is the day (UTC) and which build of that day it is: `20270101.1`, then `20270101.2`. A file is
 named `LazyWhale-<version>-<system>-<chip>`, such as `LazyWhale-20270101.1-macos-arm64.dmg`; only macOS is built so far. The app

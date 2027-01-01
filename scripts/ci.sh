@@ -1,5 +1,5 @@
 #!/bin/bash
-# What GitHub runs for "/ci" on a pull request and before a release (.github/workflows/checks.yml), on Linux, where
+# What GitHub runs for "/ci" on a pull request, before it is merged (.github/workflows/checks.yml), on Linux, where
 # more jobs may run at once than on its Macs: typecheck, page build, and the tests in four parts at the same time.
 # The tests below need a Mac (its tmux, processes, Keychain or sandbox) or a real pull request (follow): run them with
 # scripts/test.sh on your own.
