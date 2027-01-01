@@ -19,7 +19,8 @@ It shows you what is missing, asks before it installs, and opens a window for th
 
 ## What you need
 
-- A Mac with macOS 13 or newer.
+- A Mac with macOS 13 or newer. LazyWhale has been tested on macOS only; Windows, Ubuntu and other systems have not been
+  tested and are not supported yet.
 - A subscription with a coding agent: **Claude** (Pro, Max, Team, Enterprise; the free plan has no Claude Code), or
   **ChatGPT** with Codex. With Claude everything works. With ChatGPT only, tasks run on Codex, but the chat, the
   summaries and the connections (Slack, Gmail, Jira) do not: they need Claude.

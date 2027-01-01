@@ -1,12 +1,12 @@
 <div align="center">
 
+**English** | [简体中文](README.zh.md)
+
 # LazyWhale
 
 **A personal task cockpit for Claude Code and Codex**
 
 One local page for everything your coding agents are doing, and everything that waits on you.
-
-English · [中文](README.zh.md)
 
 ![Node 24](https://img.shields.io/badge/node-24-339933?logo=node.js&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
@@ -21,6 +21,10 @@ English · [中文](README.zh.md)
 ---
 
 ## Install
+
+> [!NOTE]
+> **Tested on macOS only.** LazyWhale has not been tested on Windows, Ubuntu or any other system, and does not support
+> them yet. Support for more systems may come later.
 
 **Let your coding agent do it.** Paste this into Claude Code, Codex, the Code tab of the Claude app, or Codex in the
 ChatGPT app:
@@ -187,7 +191,7 @@ thread already on the page is notified like the first message. Details:
 
 | | |
 |---|---|
-| macOS 13 or newer | LazyWhale uses tmux, launchd, the Keychain and macOS notifications. |
+| macOS 13 or newer | The only system it has been tested on. LazyWhale uses launchd, the Keychain and macOS notifications, so Windows and Linux do not work yet. |
 | Node 24 | Runs the server and builds the page. |
 | Claude Code or Codex | Your own sign-in. The chat, the summaries and the message watchers need Claude Code; tasks run on either. |
 | A workspace repo | The git repo task worktrees are cut from. Setup makes an empty one if you have none. |

@@ -7,6 +7,9 @@ Follow it in order. Speak to the person in their language, in plain words: they 
 LazyWhale is a local page for running coding agents on tasks. It needs macOS 13 or newer, Node 24, tmux, and the
 command-line program of Claude Code or Codex, signed in. One script does all of it: `scripts/setup.sh`.
 
+It has been tested on macOS only. On Windows, Ubuntu or any other system, stop here and tell the person that it is not
+supported yet.
+
 ## Rules
 
 - **Say what will be installed and get a yes before you install anything.** Step 2 gives you the list.

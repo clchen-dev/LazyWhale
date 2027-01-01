@@ -19,7 +19,7 @@
 
 ## 需要准备什么
 
-- 一台 Mac，系统为 macOS 13 或更高版本。
+- 一台 Mac，系统为 macOS 13 或更高版本。目前只在 macOS 上测试过，Windows、Ubuntu 等其他系统尚未测试，暂不支持。
 - 一个包含编程助手的订阅：**Claude**（Pro、Max、Team、Enterprise；免费版不包含 Claude Code），或者包含 Codex 的
   **ChatGPT**。使用 Claude 时，全部功能可用。只有 ChatGPT 时，任务由 Codex 执行，但对话、摘要和连接（Slack、Gmail、Jira）
   无法使用，这些功能需要 Claude。
