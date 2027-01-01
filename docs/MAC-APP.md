@@ -29,17 +29,17 @@ Tasks need Claude Code or Codex on this Mac, signed in. The app does not install
 
 `.github/workflows/mac-app.yml` builds it on GitHub's own Macs:
 
-| What starts it | What comes out |
+| When | What happens |
 |---|---|
-| A push to `main` (a merged pull request) | A release for both chips; installed apps update to it |
-| Actions → Mac app → **Run workflow**, on any branch | A test build, marked as a pre-release |
-| `[build app]` in the message of the last commit pushed | The same, for Apple chips; `[build app all]` adds Intel |
+| A push to a pull request | Nothing |
+| A comment `/ci` on a pull request, by someone with write access | Typecheck, page build and tests (`checks.yml`, `scripts/ci.sh`); the result shows as `checks` on the pull request |
+| A merge to `main` | The same checks, then a release for both chips; installed apps update to it |
 
-A version is the day (UTC) and which build of that day it is: `20270101.1`, then `20270101.2`. Test builds count along. A file is
+A version is the day (UTC) and which build of that day it is: `20270101.1`, then `20270101.2`. A file is
 named `LazyWhale-<version>-<system>-<chip>`, such as `LazyWhale-20270101.1-macos-arm64.dmg`; only macOS is built so far. The app
 updates itself from the same `.dmg`, checked against the checksum GitHub lists for it.
 
-The **Run workflow** button appears once the workflow is on `main`. On your own Mac, with Rust installed:
+To try the app from a branch, build it on your own Mac, with Rust installed:
 
 ```sh
 cd app && npm ci && npm run build && cd ..

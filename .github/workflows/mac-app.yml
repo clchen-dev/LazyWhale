@@ -1,55 +1,53 @@
-# Builds the Mac app and puts it into GitHub Releases.
-#   main          every push builds both chips and becomes the latest release; installed apps update to it.
-#   by hand       Actions → Mac app → Run workflow: a test build of any branch (a pre-release; no app updates to it).
-#   by a commit   "[build app]" in a commit message: a test build for Apple chips. "[build app all]": Intel too.
-# A version is the day (UTC) and a number that starts at 1 each day: v20270101.1. Test builds count along.
-# GitHub offers the "Run workflow" button only once this file is on main.
+# Builds the Mac app and puts it into GitHub Releases. Only main does: every merge builds both chips and becomes the
+# latest release, which installed apps update to. A pull request builds and publishes nothing (its checks: checks.yml).
+# A version is the day (UTC) and a number that starts at 1 each day: v20270101.1.
+# "Run workflow" (Actions -> Mac app) makes the release of main again, when one failed for a passing reason.
 name: Mac app
 
 on:
   push:
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      intel:
-        description: Also for Intel Macs
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  # Releases from main one after the other, so the newest ends up as the latest; test builds do not wait for each other.
-  group: mac-app-${{ github.ref == 'refs/heads/main' && 'main' || github.run_id }}
+  # One after the other, so the newest ends up as the latest.
+  group: mac-app
 
 jobs:
+  checks:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/checks.yml
+    # What checks.yml asks for when it answers "/ci"; here those jobs do not run.
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+
   plan:
-    # A push elsewhere that asks for nothing ends here, before any runner starts.
-    if: >-
-      github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' ||
-      (github.ref_type == 'branch' && contains(github.event.head_commit.message, '[build app'))
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
-      runners: ${{ steps.plan.outputs.runners }}
       version: ${{ steps.plan.outputs.version }}
     steps:
       - id: plan
         env:
-          BOTH: ${{ github.ref == 'refs/heads/main' || inputs.intel || contains(github.event.head_commit.message, '[build app all]') }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          if [ "$BOTH" = true ]; then echo 'runners=["macos-15","macos-15-intel"]'; else echo 'runners=["macos-15"]'; fi >> "$GITHUB_OUTPUT"
           DAY=$(date -u +%Y%m%d)
           TAGS=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v$DAY." --jq '.[].ref')
           LAST=$(sed 's/.*\.//' <<< "$TAGS" | sort -n | tail -1)
           echo "version=$DAY.$((${LAST:-0} + 1))" >> "$GITHUB_OUTPUT"
 
   build:
-    needs: plan
+    needs: [checks, plan]
+    if: ${{ !cancelled() && needs.checks.result == 'success' && needs.plan.result == 'success' }}
     strategy:
       matrix:
-        runner: ${{ fromJSON(needs.plan.outputs.runners) }}
+        runner: [macos-15, macos-15-intel]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
@@ -67,11 +65,10 @@ jobs:
             ~/.cargo/registry
             app/mac/target
           key: mac-app-${{ matrix.runner }}-${{ hashFiles('app/mac/Cargo.lock') }}
-      - name: Install, check and build the page
+      - name: Install and build the page
         working-directory: app
         run: |
           npm ci --no-audit --no-fund
-          npm run typecheck
           npm run build
       - name: Build the app
         env:
@@ -86,6 +83,7 @@ jobs:
 
   release:
     needs: [plan, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -99,8 +97,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.plan.outputs.version }}
-          MAIN: ${{ github.ref == 'refs/heads/main' }}
-          BRANCH: ${{ github.ref_name }}
         run: |
           cd out
           # An installed app reads this release from GitHub and updates itself from the same .dmg (app/mac/src/main.rs).
@@ -114,9 +110,4 @@ jobs:
 
           GitHub adds the "Source code" files to every release; the app does not need them.
           EOF
-          if [ "$MAIN" = true ]; then
-            gh release create "v$VERSION" --target "$GITHUB_SHA" --title "LazyWhale $VERSION" --notes-file notes.md --latest ./*.dmg
-          else
-            printf '\nA test build of `%s`. Installed apps do not update to it.\n' "$BRANCH" >> notes.md
-            gh release create "v$VERSION" --target "$GITHUB_SHA" --title "LazyWhale $VERSION (test build)" --notes-file notes.md --prerelease ./*.dmg
-          fi
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "LazyWhale $VERSION" --notes-file notes.md --latest ./*.dmg

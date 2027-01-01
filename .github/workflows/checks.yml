@@ -1,0 +1,76 @@
+# Typecheck, page build and tests. Nothing is published here.
+#   on a pull request   only when someone with write access comments "/ci"; a push starts nothing.
+#   on main             by itself, before the release (mac-app.yml calls it).
+# GitHub reads "/ci" only once this file is on main.
+name: Checks
+
+on:
+  issue_comment:
+    types: [created]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A second "/ci" on a pull request ends the first. Any other comment has a group of its own, so it ends nothing.
+  group: checks-${{ github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/ci') && github.event.issue.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  start:
+    if: >-
+      github.event_name == 'issue_comment' && github.event.issue.pull_request && startsWith(github.event.comment.body, '/ci') &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+      statuses: write
+    outputs:
+      sha: ${{ steps.pr.outputs.sha }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR: ${{ github.event.issue.number }}
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - id: pr
+        run: |
+          SHA=$(gh api "repos/$GH_REPO/pulls/$PR" --jq .head.sha)
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          gh api "repos/$GH_REPO/statuses/$SHA" -f state=pending -f context=checks -f description="Running" -f target_url="$RUN" > /dev/null
+
+  # Runs the pull request's own code: it may only read, and it shares no cache with the release.
+  checks:
+    needs: start
+    if: ${{ !cancelled() && (needs.start.result == 'success' || github.event_name != 'issue_comment') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.start.outputs.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq tmux
+      - run: npm ci --no-audit --no-fund
+        working-directory: app
+      - run: scripts/ci.sh
+
+  result:
+    needs: [start, checks]
+    if: ${{ always() && needs.start.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ needs.start.outputs.sha }}
+          STATE: ${{ needs.checks.result == 'success' && 'success' || 'failure' }}
+          SAID: ${{ needs.checks.result }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: gh api "repos/$GH_REPO/statuses/$SHA" -f state="$STATE" -f context=checks -f description="$SAID" -f target_url="$RUN" > /dev/null

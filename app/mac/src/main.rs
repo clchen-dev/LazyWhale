@@ -39,7 +39,7 @@ struct Engine(Mutex<Option<Child>>);
 #[derive(Default)]
 struct Guest(AtomicBool);
 
-/// The newest release (never a test build), as GitHub describes it: its tag, its files and their checksums.
+/// The newest release, as GitHub describes it: its tag, its files and their checksums.
 const FEED: &str = "https://api.github.com/repos/clchen-dev/LazyWhale/releases/latest";
 const FILES: &str = "https://github.com/clchen-dev/LazyWhale/releases/download/";
 /// As in the name of a release's file: LazyWhale-<version>-<platform>.dmg.
