@@ -1,0 +1,168 @@
+{
+  "name": "@lazywhale/cron",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.0"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*",
+    "@lazywhale/cron-contract": "*"
+  },
+  "lazywhale": {
+    "id": "lazywhale.cron",
+    "displayName": {
+      "en": "Automations",
+      "zh": "自动任务"
+    },
+    "description": {
+      "en": "Starts work on a schedule: each run is a fresh task whose writes wait for you; it starts as a draft and runs only after you turn it on.",
+      "zh": "按时间表自动开始工作。每次运行都是一个新任务，对外发送的内容仍需你批准。新建后先是草稿，开启后才会按时运行。"
+    },
+    "activationEvents": [
+      "onStartup"
+    ],
+    "permissions": [
+      "tasks.read",
+      "tasks.create",
+      "tasks.note"
+    ],
+    "contributes": {
+      "commands": [
+        "view",
+        "create",
+        "edit",
+        "op"
+      ],
+      "schedules": [
+        {
+          "id": "tick",
+          "everyMs": 15000,
+          "firstMs": 15000
+        },
+        {
+          "id": "tidy",
+          "everyMs": 60000,
+          "firstMs": 30000
+        }
+      ],
+      "cards": [
+        "cron"
+      ],
+      "tools": [
+        {
+          "name": "cron_create",
+          "title": "Draft an automation",
+          "description": "Draft a LazyWhale automation: work LazyWhale starts on a schedule, each run as a fresh task with its own session (so the goal must stand on its own: what to read, what to produce, where the output goes). Every outward write of a run waits for {{me}} on a card like any task's. It starts as a draft and, by default, a dry run starts at once: it does the job but sends nothing and reports what it would have sent. Only {{me}} turns it on, from the Automations tab, usually after checking the dry run. Use this instead of CronCreate, /loop or a resident session whenever something should happen on a schedule.",
+          "instruction": "cron_create / cron_update: when {{me}} wants something done on a schedule (every weekday at 8, each Monday), set it up as a LazyWhale automation instead of scheduling it yourself (never CronCreate or /loop for that): it starts as a draft with a dry run, and {{me}} turns it on. cron_list shows the jobs.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Short name for the job, a few words (e.g. \"Daily status\")."
+              },
+              "schedule": {
+                "type": "string",
+                "description": "Cron expression in this Mac's local time: minute hour day-of-month month day-of-week, e.g. \"0 8 * * 1-5\" for weekdays at 08:00, \"30 9 * * 1\" for Mondays at 09:30. @daily, @hourly, @weekly work too."
+              },
+              "goal": {
+                "type": "string",
+                "description": "What each run does and what it produces, as the goal of a fresh task that knows nothing else: sources to read, the output, where it goes (channel, ticket, page), and the rules it must follow."
+              },
+              "template": {
+                "type": "string",
+                "description": "Kind of task each run is (a LazyWhale template id such as generic, report, reply); default generic."
+              },
+              "overlap": {
+                "type": "string",
+                "description": "When a run is due while the previous one is still open: run (start anyway, the default), skip (skip this one), replace (drop the previous run and start).",
+                "enum": [
+                  "run",
+                  "skip",
+                  "replace"
+                ]
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Board tags for every run (cron is always added)."
+              },
+              "dry_run": {
+                "type": "boolean",
+                "description": "Start a dry run now (default true)."
+              }
+            },
+            "required": [
+              "name",
+              "schedule",
+              "goal"
+            ]
+          }
+        },
+        {
+          "name": "cron_update",
+          "title": "Change an automation",
+          "description": "Change a LazyWhale automation (cron_list shows them): its name, schedule, goal, kind, overlap or tags. A change to what a run does (goal, kind, tags) puts a job that is on back to draft until {{me}} turns it on again. Pass dry_run to start a new dry run after the change.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The job id, e.g. C-3."
+              },
+              "name": {
+                "type": "string"
+              },
+              "schedule": {
+                "type": "string",
+                "description": "Cron expression in this Mac's local time."
+              },
+              "goal": {
+                "type": "string"
+              },
+              "template": {
+                "type": "string"
+              },
+              "overlap": {
+                "type": "string",
+                "enum": [
+                  "run",
+                  "skip",
+                  "replace"
+                ]
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "dry_run": {
+                "type": "boolean",
+                "description": "Start a new dry run after the change."
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
+        },
+        {
+          "name": "cron_list",
+          "title": "The automations",
+          "description": "The LazyWhale automations: each one's state (draft, on, paused), schedule, next run, goal and latest runs with their tasks.",
+          "readOnly": true,
+          "inputSchema": {
+            "type": "object",
+            "properties": {}
+          }
+        }
+      ]
+    }
+  }
+}

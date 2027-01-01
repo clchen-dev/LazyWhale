@@ -1,0 +1,155 @@
+{
+  "me": {
+    "name": "Your Name",
+    "short": "Your first name, as sessions should call you",
+    "role": "a software engineer",
+    "email": "you@example.com",
+    "slackUserId": "",
+    "githubLogin": "",
+    "jiraAccountId": "",
+    "voiceFile": ""
+  },
+  "workspace": {
+    "repo": "~/lazywhale-workspace",
+    "base": "main",
+    "taskRoot": "~/lazywhale-tasks"
+  },
+  "claude": {
+    "bin": "~/.local/bin/claude",
+    "workModel": "opus",
+    "dispatchModel": "sonnet",
+    "judgeModel": "opus",
+    "skipPermissions": true
+  },
+  "limits": {
+    "runningSessions": 4,
+    "graceMin": 10,
+    "transcriptDays": 7,
+    "tags": {
+      "review": 4
+    },
+    "llmSlots": 2,
+    "autoCompactTokens": 200000,
+    "retention": {
+      "eventsDays": 90,
+      "signalsDays": 30,
+      "actionPayloadDays": 30,
+      "chatDays": 90,
+      "harnessDays": 180,
+      "residentTranscriptMb": 50
+    }
+  },
+  "gate": {
+    "mode": "shadow",
+    "classifier": "legacy",
+    "promoteL2": 10,
+    "promoteL3": 20,
+    "undoMin": 10,
+    "ownBranches": [],
+    "ownRemotes": [
+      "origin"
+    ],
+    "requireHarnessStamp": false
+  },
+  "inbox": {
+    "enabled": true,
+    "quietSec": 60,
+    "maxWaitSec": 180,
+    "cards": "suggest"
+  },
+  "follow": {
+    "enabled": true,
+    "hours": [
+      9,
+      19
+    ],
+    "delaysH": [
+      24,
+      48,
+      96
+    ],
+    "maxTries": 3,
+    "backlogPerDay": 10
+  },
+  "memory": {
+    "enabled": true,
+    "at": "08:30",
+    "max": 8,
+    "staleDays": 90,
+    "suggest": true,
+    "indexKb": 15,
+    "noteKb": 8
+  },
+  "signals": {
+    "slackChannels": [],
+    "github": true,
+    "jira": true,
+    "slack": true,
+    "confluence": true,
+    "gmail": true,
+    "gmailModel": "haiku",
+    "connectorCheckHours": 24,
+    "cadence": {
+      "slack": {
+        "workMin": 2,
+        "workMax": 10,
+        "offMin": 5,
+        "offMax": 30
+      },
+      "github": {
+        "workMin": 5,
+        "workMax": 30,
+        "offMin": 15,
+        "offMax": 60
+      },
+      "jira": {
+        "workMin": 10,
+        "workMax": 30,
+        "offMin": 30,
+        "offMax": 60
+      },
+      "confluence": {
+        "workMin": 30,
+        "workMax": 60,
+        "offMin": 60,
+        "offMax": 60
+      },
+      "gmail": {
+        "workMin": 5,
+        "workMax": 30,
+        "offMin": 15,
+        "offMax": 60
+      }
+    },
+    "workHours": {
+      "from": 8,
+      "to": 20,
+      "days": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    "notifyAt": 60,
+    "notify": true,
+    "jiraKeychain": "lazywhale-jira",
+    "jiraVia": "auto",
+    "jiraClaudeEveryMin": 10
+  },
+  "voice": {
+    "enabled": true,
+    "lang": "auto",
+    "vocabulary": [],
+    "keep": 20
+  },
+  "status": {
+    "areas": [],
+    "repoAliases": {},
+    "jiraPriority": true
+  },
+  "service": {
+    "label": "local.lazywhale"
+  }
+}

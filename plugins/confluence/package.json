@@ -1,0 +1,42 @@
+{
+  "name": "@lazywhale/confluence",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.4"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*"
+  },
+  "lazywhale": {
+    "id": "lazywhale.confluence",
+    "displayName": {
+      "en": "Confluence",
+      "zh": "Confluence"
+    },
+    "description": {
+      "en": "Reads pages and comments that mention you, and comments on your pages.",
+      "zh": "读取提到你的页面和评论，以及你的页面收到的评论。"
+    },
+    "readOnly": true,
+    "permissions": [
+      "connectors.provide",
+      "apps.read"
+    ],
+    "contributes": {
+      "connectors": [
+        {
+          "id": "confluence",
+          "title": "Confluence"
+        }
+      ]
+    },
+    "config": [
+      "me.jiraAccountId",
+      "signals.jiraSite",
+      "signals.jiraClaudeEveryMin"
+    ]
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "name": "@lazywhale/mail",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.4"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*"
+  },
+  "lazywhale": {
+    "id": "lazywhale.mail",
+    "displayName": {
+      "en": "Mail",
+      "zh": "邮箱"
+    },
+    "description": {
+      "en": "Reads mail that people sent to you, copied you on, or answered in your threads, straight from QQ Mail and personal Gmail.",
+      "zh": "直接连接 QQ 邮箱和个人 Gmail，读取发给你和抄送你的邮件，以及你参与的邮件中的回复。"
+    },
+    "readOnly": true,
+    "permissions": [
+      "connectors.provide",
+      "apps.read"
+    ],
+    "contributes": {
+      "connectors": [
+        {
+          "id": "qqmail",
+          "title": "QQ 邮箱"
+        },
+        {
+          "id": "mygmail",
+          "title": "Gmail"
+        }
+      ]
+    },
+    "config": [
+      "signals.gmailIgnoreFrom"
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@ws/shared",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@lazywhale/cron-contract": "*",
+    "@lazywhale/pets-contract": "*",
+    "@lazywhale/voice-contract": "*"
+  }
+}

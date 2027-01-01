@@ -1,0 +1,16 @@
+{
+  "name": "lazywhale-desktop-pet",
+  "private": true,
+  "description": "LazyWhale's pet on the desktop: a small transparent window above every app that shows the page at /pet.",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "postinstall": "install-electron"
+  },
+  "allowScripts": {
+    "electron@45.4.1": true
+  },
+  "dependencies": {
+    "electron": "45.4.1"
+  }
+}

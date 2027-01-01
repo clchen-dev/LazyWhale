@@ -1,0 +1,43 @@
+{
+  "name": "@lazywhale/jira",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.4"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*"
+  },
+  "lazywhale": {
+    "id": "lazywhale.jira",
+    "displayName": {
+      "en": "Jira",
+      "zh": "Jira"
+    },
+    "description": {
+      "en": "Reads tickets assigned to you, comments on them, and comments that mention you.",
+      "zh": "读取指派给你的工单及其评论，以及提到你的评论。"
+    },
+    "readOnly": true,
+    "permissions": [
+      "connectors.provide",
+      "apps.read"
+    ],
+    "contributes": {
+      "connectors": [
+        {
+          "id": "jira",
+          "title": "Jira"
+        }
+      ]
+    },
+    "config": [
+      "me.jiraAccountId",
+      "signals.jiraSite",
+      "signals.jiraClaudeEveryMin",
+      "signals.jiraIgnore"
+    ]
+  }
+}

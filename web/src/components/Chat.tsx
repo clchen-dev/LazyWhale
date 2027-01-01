@@ -1,0 +1,287 @@
+// The main chat (主会话): everything said to LazyWhale. SessionTalk is the other conversation: with the task's own session, directly.
+import { TaskLink } from './TaskLink';
+import { useEffect, useRef, useState } from 'react';
+import type { DispatchEntry, SessionMessage, SessionSummary } from '@ws/shared';
+import { api, errorText } from '../api';
+import { askAbout } from '../store';
+import { Link } from '@tanstack/react-router';
+import { useMessages, useSessionActivity, useSnapshot } from '../queries';
+import { fmtTime, STATE_LABEL } from '../lib/format';
+import { taskWords } from '../lib/taskWords';
+import { shownState, StateDot } from './Board';
+import { tr } from '../lib/i18n';
+import { doingInWords, noticeInWords, stepName, stepsInWords } from '../lib/steps';
+import { useChatBox } from '../lib/chatBox';
+import { setDraft, useDraft } from '../lib/drafts';
+import { Markdown } from './Markdown';
+import { ReplyBox } from './ReplyBox';
+import { SentImages, splitImages } from './Attach';
+
+/** Your message: its text, then the images you pasted, shown as images rather than their [Image: …] lines. */
+function YourText({ text, md = false }: { text: string; md?: boolean }) {
+  const s = splitImages(text);
+  return <>{s.text && (md ? <Markdown text={s.text} /> : s.text)}<SentImages urls={s.images} files={s.files} /></>;
+}
+
+/** Keeps the log at its end as messages arrive, unless you scrolled up to read. `last`: a part at the end that is read from its top when it is taller than the log. */
+function useStickToBottom(dep: unknown, last?: React.RefObject<HTMLElement | null>) {
+  const ref = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  // Where the log was put from here: the event of that scroll may come after more has been added, and is not you scrolling.
+  const put = useRef(-1);
+  const toEnd = useRef(() => {});
+  toEnd.current = () => {
+    const el = ref.current;
+    if (!el || !stick.current) return;
+    el.scrollTop = el.scrollHeight;
+    const over = last?.current ? el.getBoundingClientRect().top + 12 - last.current.getBoundingClientRect().top : 0;
+    if (over > 0) el.scrollTop -= over;
+    put.current = el.scrollTop;
+  };
+  useEffect(() => toEnd.current(), [dep]);
+  // What is already there can grow (a card fills in, a picture loads), and the log itself can get lower.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const o = new ResizeObserver(() => toEnd.current());
+    o.observe(el);
+    if (el.firstElementChild) o.observe(el.firstElementChild);
+    return () => o.disconnect();
+  }, []);
+  const onScroll = () => { const el = ref.current; if (el && Math.abs(el.scrollTop - put.current) > 1) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; };
+  return { ref, onScroll };
+}
+
+/** A piece of a task's page you are asking LazyWhale about ("跟 LazyWhale 说" next to it). */
+export interface Quote { task: string; label: string; text: string }
+
+/** The message LazyWhale gets: the quoted part as a block quote, then what you typed. */
+export const withQuote = (q: Quote | null, text: string) =>
+  q?.text ? `> ${q.label}\n${q.text.split('\n').map((l) => `> ${l}`).join('\n')}\n\n${text}` : text;
+
+/** Your message and what LazyWhale said after it, oldest turn first. A reply that came later on its own is its own turn. */
+function turns(entries: DispatchEntry[]): DispatchEntry[][] {
+  const out: DispatchEntry[][] = [];
+  for (const e of entries) {
+    if (e.role === 'you' || !out.length) out.push([e]);
+    else out[out.length - 1].push(e);
+  }
+  return out;
+}
+
+/** A task in the chat: its title and how it stands now. A click opens it. */
+function TaskCard({ id }: { id: string }) {
+  const t = useSnapshot().data?.tasks.find((x) => x.id === id);
+  if (!t) return <TaskLink id={id} arrow />;
+  const state = shownState(t);
+  return (
+    <Link to="/task/$id" params={{ id }} className="chat-task" title={tr('打开任务', 'Open the task')}>
+      <b><StateDot state={state} />{taskWords(t.title)}</b>
+      <small>{taskWords(id)} · {STATE_LABEL[state]}</small>
+    </Link>
+  );
+}
+
+/** What was said to LazyWhale and what it answered. `task`: the log of that one task, on its own page. */
+export function ChatLog({ entries, newestFirst = false, task }: { entries: DispatchEntry[]; newestFirst?: boolean; task?: string }) {
+  // A task is a card where it was spoken of last; earlier on, a plain link.
+  const last = new Map<string, number>();
+  for (const e of entries) if (e.task) last.set(e.task, e.id);
+  const list = turns(entries);
+  return <>{(newestFirst ? [...list].reverse() : list).map((turn) => (
+    <div key={turn[0].id} className="lazywhale-turn">
+      {turn.map((e) => (
+        <div key={e.id} className={`msg ${e.role === 'you' ? 'me' : 'them'} ${e.pending ? 'pending' : ''}`}>
+          <div className="bubble">
+            {e.role === 'you' ? <YourText text={e.text} md />
+              : e.pending && /^[.…\s]*$/.test(e.text) ? <span className="typing" role="status"><span className="typing-dots" aria-hidden><i /><i /><i /></span>{tr('LazyWhale 正在处理', 'LazyWhale is working on it')}</span>
+              : <>{<Markdown text={e.text} />}{e.pending && <span className="typing-dots tail" aria-hidden><i /><i /><i /></span>}</>}
+            {e.detail && (
+              <details className="small session-said">
+                <summary>{tr('查看 Agent 的原话', "See the session's own words")}</summary>
+                <Markdown text={e.detail} />
+              </details>
+            )}
+            {e.task && e.task !== task && last.get(e.task) !== e.id && <TaskLink id={e.task} arrow />}
+          </div>
+          {e.task && e.task !== task && last.get(e.task) === e.id && <TaskCard id={e.task} />}
+          <span className="when">{fmtTime(e.at)}{e.role === 'you' && e.scope && e.scope !== task && !e.task ? <> · <TaskLink id={e.scope} className="linky" /></> : null}</span>
+        </div>
+      ))}
+    </div>
+  ))}</>;
+}
+
+/**
+ * The main chat (主会话): everything said to LazyWhale. `quote` is a part of a task's page you brought along; it goes with the
+ * next message, and LazyWhale takes that task as the one you mean. `waiting` is what waits on you, under the last message.
+ * Where the box sits is the user's setting (lib/chatBox): at the bottom with the history oldest first above it, or on
+ * top with the newest turn first below it. The box takes the cursor when the page opens.
+ */
+export function WhaleChat({ entries, quote, onClearQuote, waiting }: { entries: DispatchEntry[]; quote: Quote | null; onClearQuote: () => void; waiting?: React.ReactNode }) {
+  const where = useChatBox();
+  const { ref, onScroll } = useStickToBottom(entries.length + (entries.at(-1)?.text ?? ''));
+  const ask = (
+    <div className="lazywhale-ask">
+      {quote && (
+        <div className="lazywhale-quote">
+          <div className="lazywhale-quote-h"><span className="dim small">{tr('关于', 'About')}</span> <TaskLink id={quote.task} className="linky small" />{quote.label && <b className="small">{quote.label}</b>}<span className="grow" />
+            <button type="button" className="plainbtn dim" aria-label={tr('移除引用', 'Remove the quote')} onClick={onClearQuote}>×</button></div>
+          {quote.text && <div className="lazywhale-quote-t small">{quote.text.length > 600 ? `${quote.text.slice(0, 600)}…` : quote.text}</div>}
+        </div>
+      )}
+      <ReplyBox draft="chat:lazywhale" chat autoFocus minRows={1} placeholder={quote ? tr('关于这部分，你想让 LazyWhale 做什么？', 'What should LazyWhale do about this part') : tr('告诉 LazyWhale 要做什么，也可以直接粘贴链接', 'Tell LazyWhale; pasting a link works too')}
+        onSend={async (t) => {
+          if (!quote) return void await api.dispatch(t);
+          onClearQuote();
+          try { await api.taskChat(quote.task, withQuote(quote, t)); } catch (e) { askAbout(quote); throw e; }
+        }} />
+    </div>
+  );
+  const history = (
+    <div className="lazywhale-history">
+      {entries.length === 0 && <p className="dim empty-note">{tr('你好，我是 LazyWhale。有事直接告诉我就好，不用选类型，也不用填标题。我会判断是新建任务，还是交给正在进行的任务。', 'Hi, I am LazyWhale. Just tell me what you need: no type to pick, no title to fill in. I work out whether it is a new task or belongs to one already running.')}</p>}
+      {where === 'top' && waiting}
+      <ChatLog entries={entries} newestFirst={where === 'top'} />
+      {where !== 'top' && waiting}
+    </div>
+  );
+  const label = tr('主会话', 'Main chat');
+  if (where === 'top') return <div className="pane"><section className="lazywhale-tab" aria-label={label}>{ask}{history}</section></div>;
+  return (
+    <section className="lazywhale-chat" aria-label={label}>
+      <div className="lazywhale-log" ref={ref} onScroll={onScroll}>{history}</div>
+      {ask}
+    </section>
+  );
+}
+
+/** What you sent and the session has not shown yet, by task: a working agent takes it up only at its next step. */
+const unsent = new Map<string, { text: string; at: number; sent?: boolean }[]>();
+/** One message at a time into a session, in the order you sent them: each is typed in and then checked, which takes seconds. */
+const line = new Map<string, Promise<unknown>>();
+const inTurn = (taskId: string, send: () => Promise<unknown>) => { const p = (line.get(taskId) ?? Promise.resolve()).catch(() => undefined).then(send); line.set(taskId, p); return p; };
+/** It may arrive together with other words (several messages kept while the task slept go in as one). */
+const holds = (all: string, part: string) => all.replace(/\s+/g, ' ').includes(part.replace(/\s+/g, ' ').trim());
+
+/** The steps between two answers, as one line of words that opens: each step, and the call itself under it. `live`: the last one is going on now. */
+function Steps({ list, live }: { list: SessionMessage[]; live: boolean }) {
+  const now = live ? stepName(list.at(-1)!) : '';
+  return (
+    <details className="msg did">
+      <summary><span>{stepsInWords(list)}{now && <span className="did-now"> · {now}</span>}</span><span className="did-open" aria-hidden /></summary>
+      <ol>{list.map((m) => { const name = stepName(m); return <li key={m.seq}>{name && <span>{name}</span>}<code>{m.text}</code></li>; })}</ol>
+    </details>
+  );
+}
+
+/** What was held, refused or stopped, and LazyWhale's own words to the session: one short line; the full text opens. */
+function Notice({ text }: { text: string }) {
+  const short = noticeInWords(text);
+  if (short === text.trim() || text.startsWith('[Request interrupted')) return <div className="msg said-note">{short}</div>;
+  return <details className="msg did said-note"><summary><span>{short}</span><span className="did-open" aria-hidden /></summary><p>{text}</p></details>;
+}
+
+/** Messages, with the steps that follow each other put together. */
+function grouped(list: SessionMessage[]): (SessionMessage | SessionMessage[])[] {
+  const out: (SessionMessage | SessionMessage[])[] = [];
+  for (const m of list) {
+    const last = out.at(-1);
+    if (m.role !== 'tool') out.push(m); else if (Array.isArray(last)) last.push(m); else out.push([m]);
+  }
+  return out;
+}
+
+/** What was said and done, in order: the bubbles, the steps between them on one line, the notices. `working`: it is still going on. */
+export function SaidRows({ list, working = false }: { list: SessionMessage[]; working?: boolean }) {
+  const rows = grouped(list);
+  return <>{rows.map((m, i) => {
+    if (Array.isArray(m)) return <Steps key={m[0]!.seq} list={m} live={working && i === rows.length - 1} />;
+    if (m.role === 'note' || m.role === 'system') return <Notice key={m.seq} text={m.text} />;
+    // LazyWhale's own notices to the session (a card approved, a follow-up) start with its name.
+    const you = m.role === 'user';
+    if (you && m.text.startsWith('LazyWhale')) return <Notice key={m.seq} text={m.text} />;
+    // The time stands under what you said and under the end of each answer; between them, on pointing at a line.
+    const next = rows.slice(i + 1).find((x) => !Array.isArray(x) && (x.role === 'user' || x.role === 'assistant')) as SessionMessage | undefined;
+    const timed = you || (next ? next.role === 'user' : !working);
+    return (
+      <div key={m.seq} className={`msg ${you ? 'me' : 'them'}`} title={timed ? undefined : fmtTime(m.at)}>
+        <div className="bubble">{you ? <YourText text={m.text} md /> : <Markdown text={m.text} />}</div>
+        {timed && <span className="when">{fmtTime(m.at)}</span>}
+      </div>
+    );
+  })}</>;
+}
+
+const PAGE = 60;
+/** What waits for you in the task: how many, which (`key`), and their cards. */
+export interface Asks { n: number; key: string; cards: React.ReactNode }
+/**
+ * The conversation with a task's own session: what you and LazyWhale told it, what it answered, and each step it took.
+ * What you type goes to it directly, not through LazyWhale's chat. For an agent without a terminal (Codex) it is the
+ * only view; for Claude the other one is its terminal (`onTerminal`), where its own questions are answered.
+ */
+export function SessionTalk({ taskId, session, agent, closed, top, asks, onTerminal }: { taskId: string; session: SessionSummary | undefined; agent: string; closed: boolean; top?: React.ReactNode; asks: Asks; onTerminal?: () => void }) {
+  const [n, setN] = useState(PAGE);
+  const { data, error, isFetching } = useMessages(session?.id, n);
+  const activity = useSessionActivity(session?.id);
+  const list = data ?? [];
+  const [, redraw] = useState(0);
+  const waiting = (unsent.get(taskId) ?? []).filter((u) => !list.some((m) => m.role === 'user' && Date.parse(m.at) >= u.at - 5000 && holds(m.text, u.text)));
+  unsent.set(taskId, waiting);
+  const send = async (text: string) => {
+    // A command (/clear) never shows as a message.
+    if (/^\/\w/.test(text)) return void await inTurn(taskId, () => api.sendToTask(taskId, text));
+    const mine: { text: string; at: number; sent?: boolean } = { text, at: Date.now() };
+    unsent.set(taskId, [...(unsent.get(taskId) ?? []), mine]); redraw((x) => x + 1);
+    try { await inTurn(taskId, () => api.sendToTask(taskId, text)); mine.sent = true; redraw((x) => x + 1); }
+    catch (e) { unsent.set(taskId, (unsent.get(taskId) ?? []).filter((u) => u !== mine)); redraw((x) => x + 1); back.current = { text: text.trim(), at: mine.at }; throw e; }
+  };
+  // Words put back in the box that turn out to have gone in after all (LazyWhale restarted in between): out of the box again.
+  const box = `session:${taskId}`;
+  const [typed] = useDraft(box);
+  const back = useRef<{ text: string; at: number } | null>(null);
+  const arrived = !!typed && back.current?.text === typed.trim() && list.some((m) => m.role === 'user' && Date.parse(m.at) >= back.current!.at - 5000 && holds(m.text, typed));
+  useEffect(() => { if (arrived) { back.current = null; setDraft(box, null); } }, [arrived, box]);
+  const working = session?.state === 'working';
+  const asksRef = useRef<HTMLDivElement>(null);
+  // The line that says what it is doing takes room too: without it here it was cut off at the bottom.
+  const { ref, onScroll } = useStickToBottom(`${list.at(-1)?.seq ?? 0}:${waiting.length}:${working}:${activity ?? ''}:${asks.key}`, asksRef);
+  // Scrolled away from them: a button over the box says they are there, and goes there.
+  const [inView, setInView] = useState(true);
+  const any = asks.n > 0;
+  useEffect(() => {
+    if (!any || !asksRef.current) return;
+    const o = new IntersectionObserver((es) => setInView(es.at(-1)!.isIntersecting), { root: ref.current });
+    o.observe(asksRef.current);
+    return () => { o.disconnect(); setInView(true); };
+  }, [any, ref]);
+  const said = list.filter((m) => m.role === 'user' || m.role === 'assistant').length;
+  return (
+    <section className="lazywhale-chat" aria-label={tr(`跟 ${agent} 对话`, `Conversation with ${agent}`)}>
+      {top}
+      <div className="lazywhale-log" ref={ref} onScroll={onScroll}>
+        <div className="lazywhale-history">
+          {error && <p className="empty-note">{errorText(error)}</p>}
+          {said >= n && <button type="button" className="btn quiet sm talk-more" disabled={isFetching} onClick={() => setN(n * 4)}>{tr('查看更早的消息', 'Show earlier')}</button>}
+          {!data && !error && session && <p className="dim empty-note">{tr('读取中…', 'Loading…')}</p>}
+          {!list.length && !waiting.length && !error && (data || !session) && <p className="dim empty-note">{tr('在下方输入要做的事。它的每一步都会显示在这里；需要对外发送的内容会先等你批准。', 'Say below what to do. Each step it takes shows here; anything to be sent out waits for your approval first.')}</p>}
+          <SaidRows list={list} working={working} />
+          {waiting.map((u) => (
+            <div key={`u${u.at}`} className="msg me pending">
+              <div className="bubble"><YourText text={u.text} md /></div>
+              <span className="when">{u.sent ? tr('已发送，它完成手上这一步后就会看到', 'Sent; read after the current step') : tr('正在发送…', 'Sending…')}</span>
+            </div>
+          ))}
+          {working && <div className="msg activity"><span className="typing" role="status"><span className="typing-dots" aria-hidden><i /><i /><i /></span>{doingInWords(activity)}</span></div>}
+          {any && <div className="talk-asks" ref={asksRef} role="group" aria-label={tr('待处理', 'Waiting for you')}>{asks.cards}</div>}
+          {onTerminal && !any && session?.state === 'waiting' && <div className="msg note">{tr(`${agent} 已暂停，正在终端里等你回答。`, `${agent} has stopped and asks you something in the terminal.`)} <button type="button" className="btn sm" onClick={onTerminal}>{tr('打开终端', 'Open the terminal')}</button></div>}
+        </div>
+      </div>
+      <div className="lazywhale-ask">
+        {any && !inView && <button type="button" className="asks-jump" onClick={() => asksRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })}>{tr(`有 ${asks.n} 件事待处理`, `${asks.n} thing${asks.n === 1 ? '' : 's'} waiting for you`)} <span aria-hidden>↓</span></button>}
+        <ReplyBox draft={`session:${taskId}`} chat autoFocus onStop={working && session ? () => api.interrupt(session.id) : undefined} minRows={1} placeholder={closed ? tr('这个任务已清理，发送消息即可重新开启', 'This task is cleaned up; say something and it reopens') : tr('给这个任务发消息', 'Message this task')} onSend={send} />
+      </div>
+    </section>
+  );
+}

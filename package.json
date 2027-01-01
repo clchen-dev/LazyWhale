@@ -1,0 +1,31 @@
+{
+  "name": "lazywhale",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "plugins/*",
+    "shared",
+    "server",
+    "web"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "npm run build && LAZYWHALE_DEV=1 npm run start -w server",
+    "dev:server": "LAZYWHALE_DEV=1 npm run dev -w server",
+    "dev:web": "npm run dev -w web",
+    "build": "npm run build -w web",
+    "start": "npm run start -w server",
+    "typecheck": "npm run typecheck -w server && tsc -p tsconfig.plugins.json && npm run typecheck -w web",
+    "postinstall": "chmod +x node_modules/node-pty/prebuilds/*/spawn-helper 2>/dev/null; [ -d .git ] && [ -z \"$(git config --get core.hooksPath)\" ] && git config core.hooksPath scripts/hooks; true",
+    "test": "bash scripts/test.sh"
+  },
+  "allowScripts": {
+    "better-sqlite3@13.0.3": true,
+    "esbuild@0.28.2": true,
+    "node-pty@1.2.0-beta.18": true
+  }
+}

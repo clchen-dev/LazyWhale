@@ -1,0 +1,61 @@
+{
+  "name": "@lazywhale/pets",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.2"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*",
+    "@lazywhale/pets-contract": "*"
+  },
+  "lazywhale": {
+    "id": "lazywhale.pets",
+    "displayName": {
+      "en": "Pets",
+      "zh": "宠物"
+    },
+    "description": {
+      "en": "LazyWhale as a small character in the page or on the desktop; serves the looks and runs the desktop window.",
+      "zh": "LazyWhale 的小宠物，可以显示在页面或桌面上。"
+    },
+    "enabledByDefault": false,
+    "activationEvents": [
+      "onStartup"
+    ],
+    "settings": [
+      "petWhere",
+      "pet"
+    ],
+    "config": [
+      "root",
+      "port",
+      "dataDir",
+      "ui.petsBuiltinDir",
+      "ui.petsDir"
+    ],
+    "contributes": {
+      "commands": [
+        "view",
+        "retry",
+        {
+          "name": "frame",
+          "file": "out"
+        }
+      ],
+      "schedules": [
+        {
+          "id": "window",
+          "everyMs": 5000,
+          "firstMs": 3000
+        },
+        {
+          "id": "spin",
+          "everyMs": 60000
+        }
+      ]
+    }
+  }
+}

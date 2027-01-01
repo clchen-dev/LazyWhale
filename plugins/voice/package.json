@@ -1,0 +1,88 @@
+{
+  "name": "@lazywhale/voice",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.2"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*",
+    "@lazywhale/voice-contract": "*"
+  },
+  "lazywhale": {
+    "id": "lazywhale.voice",
+    "displayName": {
+      "en": "Voice input",
+      "zh": "语音输入"
+    },
+    "description": {
+      "en": "Turns speech in any text box into text, with a dictionary of the names you use; keeps recordings for a retry.",
+      "zh": "在任何输入框中说话，自动转成文字。词典会记住你常用的名称，录音会保留，方便重试。"
+    },
+    "activationEvents": [
+      "onStartup"
+    ],
+    "permissions": [
+      "tasks.read",
+      "models.use",
+      "work.read"
+    ],
+    "settings": [
+      "voiceEngine"
+    ],
+    "config": [
+      "voice",
+      "dataDir",
+      "root",
+      "workspace.repo",
+      "status.areas"
+    ],
+    "contributes": {
+      "settings": [
+        {
+          "key": "polish",
+          "type": "boolean",
+          "default": false,
+          "title": {
+            "en": "Claude cleanup",
+            "zh": "Claude 优化"
+          },
+          "description": {
+            "en": "After you speak, one short Claude call fixes misheard words and punctuation before the text goes in. Off, the text goes in as it was heard.",
+            "zh": "说完后，用一次简短的 Claude 调用修正识别错误的词和标点，再填入输入框。关闭后按识别结果原样填入。"
+          }
+        }
+      ],
+      "commands": [
+        "status",
+        "warm",
+        "installQwen",
+        "dictionary",
+        "entries",
+        "build",
+        "save",
+        {
+          "name": "transcribe",
+          "file": "in",
+          "timeoutMs": 600000
+        },
+        {
+          "name": "retry",
+          "timeoutMs": 600000
+        },
+        {
+          "name": "polish",
+          "timeoutMs": 150000
+        },
+        "recordings",
+        {
+          "name": "audio",
+          "file": "out"
+        },
+        "edited"
+      ]
+    }
+  }
+}

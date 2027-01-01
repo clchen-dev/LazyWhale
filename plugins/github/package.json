@@ -1,0 +1,36 @@
+{
+  "name": "@lazywhale/github",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.3"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*"
+  },
+  "lazywhale": {
+    "id": "lazywhale.github",
+    "displayName": {
+      "en": "GitHub",
+      "zh": "GitHub"
+    },
+    "description": {
+      "en": "Reads your review requests, mentions and what happens on your pull requests, with this Mac's gh login.",
+      "zh": "通过这台 Mac 上已登录的 gh，读取请你评审的 PR、提到你的消息，以及你自己 PR 的动态。"
+    },
+    "readOnly": true,
+    "permissions": [
+      "connectors.provide"
+    ],
+    "contributes": {
+      "connectors": [
+        {
+          "id": "github",
+          "title": "GitHub"
+        }
+      ]
+    }
+  }
+}

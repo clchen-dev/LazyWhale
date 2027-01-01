@@ -1,0 +1,8 @@
+#!/bin/sh
+# Checks a working copy of the action catalog (.claude/actions of the workspace repo) before its pull request:
+#   catalog-check <folder> [--rows <file>]
+# See server/src/catalogCheck.ts. It reads files only; a temp data folder keeps it away from LazyWhale's own data.
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+D="$(mktemp -d)"
+trap 'rm -rf "$D"' EXIT
+LAZYWHALE_DATA="$D" LAZYWHALE_MEMORY="$D" "$ROOT/node_modules/.bin/tsx" "$ROOT/server/src/catalogCheck.ts" "$@"

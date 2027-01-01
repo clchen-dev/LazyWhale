@@ -1,0 +1,3 @@
+#!/bin/sh
+# Builds and test runs take turns: see lazywhale-heavy.mjs beside this file.
+exec node "$(dirname "$0")/lazywhale-heavy.mjs" "$@"

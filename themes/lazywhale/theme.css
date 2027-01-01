@@ -1,0 +1,315 @@
+/*
+ * LazyWhale's look: what the tokens in theme.json cannot say. Plain CSS, loaded after the page's own; colors come from
+ * tokens, so light and dark share nearly every rule. Two parts, and the second wins where both speak:
+ * 1. The controls: 28px with 13px text, soft hover fills that come at once and fade out, badges as an outline and a dot.
+ * 2. The window, after System Settings on a Mac: one window in the page's own color, the list on the left a rounded
+ *    panel floating on it, what is open a solid blue row with white text, content in soft grey groups without borders,
+ *    lines only between the rows of a group.
+ *      --accent  the solid blue under white text      --side   the left panel      --group  a group of content
+ */
+
+/* ==================== 1. the controls ==================== */
+
+/* ---------- type ---------- */
+:root[data-mode="light"] { --frame: #f1f1f2; --accent: #5e6ad2; --accent-hover: #4f5bc4; --hair: rgba(0, 0, 0, .07); }
+:root[data-mode="dark"] { --frame: #09090a; --accent: #5e6ad2; --accent-hover: #6c78e0; --hair: rgba(255, 255, 255, .07); }
+body { font-size: 13.5px; line-height: 1.55; font-feature-settings: "cv01", "ss03"; font-variation-settings: "opsz" auto; letter-spacing: -.006em; background: var(--frame); text-rendering: optimizeLegibility; }
+h1, h2 { font-weight: 600; letter-spacing: -.012em; }
+.mono, pre, code, kbd { letter-spacing: 0; font-feature-settings: normal; }
+:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+* { scrollbar-width: thin; scrollbar-color: var(--line2) transparent; }
+
+/* ---------- frame: a dim shell, the content as one panel on it ---------- */
+.app { background: var(--frame); }
+.body { grid-template-columns: 340px minmax(0, 1fr); }
+.board { border-right: 0; }
+.body > .main { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; margin: 0 8px 8px 0; }
+.board-f { border-top: 0; }
+.task-h, .tabs { background: transparent; }
+.task-h { border-bottom: 0; padding: 16px 24px 6px; }
+.task-h1 h1 { font-size: 16px; font-weight: 600; }
+.tabs { padding: 0 24px 0 12px; border-bottom-color: var(--line); }
+.pane { padding: 16px 24px 48px; }
+.pane.term-pane { padding: 0; }
+.main { padding: 18px 24px 48px; }
+.page-h { font-size: 16px; }
+.sub-h { font-size: 12.5px; font-weight: 500; color: var(--dim); }
+
+/* ---------- the name ---------- */
+.lazywhale-name, .brand { letter-spacing: .04em; }
+.bs { border-radius: 5px; background: var(--hover); font-size: 11.5px; }
+.bs b { font-size: 13px; font-weight: 600; }
+.bs.you { background: var(--you-bg); }
+
+/* ---------- the task list ---------- */
+.board-top { padding: 4px 10px 6px 12px; }
+.board-list { padding: 0 6px 10px 8px; }
+.lanebar { border-bottom: 0; justify-content: flex-start; gap: 2px; }
+.lanebar button { border-bottom: 0; margin-bottom: 0; padding: 3px 8px; border-radius: 6px; color: var(--dim); font-weight: 500; }
+.lanebar button:hover { border-radius: 6px; }
+/* The chosen tab: the same neutral fill as the open row, full ink, a little heavier; the others are dim. */
+.lanebar button[aria-selected="true"] { background: color-mix(in srgb, var(--fg) 9%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 7%, transparent); color: var(--fg); font-weight: 600; }
+.lanebar .n { background: none; padding: 0; color: var(--muted); font-weight: 400; }
+.lanebar .lt-you:not(.zero) .n { background: none; color: var(--you-ink); font-weight: 600; }
+.segc { background: var(--hover); border-radius: 7px; }
+.segc button { font-weight: 500; }
+.segc button[aria-checked="true"] { font-weight: 500; box-shadow: 0 1px 3px -1px rgba(0, 0, 0, .18), 0 0 0 1px var(--hair); }
+.tagbar button[aria-pressed="true"] { font-weight: 500; }
+.lane { border-top: 0; margin-top: 10px; padding-top: 0; }
+.lane-h { padding: 5px 8px; }
+.lane-h[aria-expanded="false"] { background: none; color: var(--dim); }
+.lane-you .lane-h { color: var(--dim); }
+.trow { padding: 7px 10px; border: 0; gap: 2px; }
+/* The open task, a neutral fill, clearly darker than a hovered row (which is
+   4-5% of the ink), a hairline around it, and the title at full ink. No colour and no bar: colour on a row means state. */
+.trow.active, .trow.active:hover { background: color-mix(in srgb, var(--fg) 9%, transparent); border: 0; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 7%, transparent); }
+.trow.active .trow-t, .trow.active.quiet .trow-t { font-weight: 600; color: var(--fg); }
+.trow.active .trow-m, .trow.active .trow-key { color: var(--dim); }
+.trow-t { font-size: 13px; font-weight: 500; }
+.trow.quiet .trow-t { font-weight: 450; color: var(--dim); }
+.trow-n { font-size: 12px; }
+.sdot { width: 7px; height: 7px; }
+.cnt { background: none; padding: 0 2px; color: var(--you-ink); }
+.ref, .pri { background: transparent; box-shadow: inset 0 0 0 1px var(--line); color: var(--dim); }
+.pri { color: var(--bad); }
+
+/* ---------- tabs of a page: text, the open one underlined by a hairline in the text's color ---------- */
+.tab { padding: 9px 10px; font-weight: 500; }
+.tab.on { font-weight: 500; border-bottom-width: 1.5px; }
+
+/* ---------- controls: 28px, 13px medium ---------- */
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 28px; padding: 0 11px; font-size: 13px; font-weight: 500; border-color: var(--line2); background: var(--panel); box-shadow: 0 1px 2px -1px rgba(0, 0, 0, .12); }
+a.btn { display: inline-flex; }
+.btn:hover:not(:disabled) { border-color: var(--line2); background: color-mix(in srgb, var(--panel) 94%, var(--fg)); }
+.btn.sm, .decide-h .btn.sm { min-height: 24px; padding: 0 8px; font-size: 12.5px; }
+.btn.quiet { border-color: transparent; background: transparent; box-shadow: none; color: var(--dim); }
+.btn.quiet:hover:not(:disabled) { border-color: transparent; background: var(--hover); color: var(--fg); }
+/* The one primary button of a card. */
+.btn.you, :root[data-theme="dark"] .btn.you, :root[data-mode="dark"] .btn.you { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500; box-shadow: 0 1px 2px -1px rgba(0, 0, 0, .3); }
+.btn.you:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn.bad:hover:not(:disabled) { background: var(--bad-bg); border-color: var(--bad); }
+.btn.gotask, .btn.on { border-color: var(--line2); }
+.input, select, textarea { border-color: var(--line2); min-height: 28px; }
+.input:focus, select:focus, textarea:focus { outline: 1px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
+kbd { border-color: var(--line); background: var(--panel2); border-radius: 4px; }
+.trow, .btn, .tab, .lanebar button, .tagbar button, .segc button, .set-nav-item, .lane-h { transition: background-color .15s, color .15s, border-color .15s; }
+.trow:hover, .btn:hover, .tab:hover, .lanebar button:hover, .tagbar button:hover, .segc button:hover, .set-nav-item:hover, .lane-h:hover { transition-duration: 0s; }
+@media (prefers-reduced-motion: reduce) { .trow, .btn, .tab, .lanebar button, .tagbar button, .segc button, .set-nav-item, .lane-h { transition: none; } }
+
+/* ---------- badges: an outline and a dot; the color is in the dot ---------- */
+.chip { background: transparent; color: var(--soft); box-shadow: inset 0 0 0 1px var(--line); font-size: 11.5px; line-height: 20px; padding: 0 8px; font-weight: 450; }
+.chip.you, .chip.tone-you, .chip.work, .chip.tone-work, .chip.tone-msg, .chip.ok, .chip.tone-ok, .chip.bad, .chip.tone-bad, .chip.rec-approve, .chip.rec-edit, .chip.rec-reject { background: transparent; color: var(--soft); box-shadow: inset 0 0 0 1px var(--line); }
+.chip.you::before, .chip.tone-you::before, .chip.work::before, .chip.tone-work::before, .chip.tone-msg::before, .chip.ok::before, .chip.tone-ok::before, .chip.bad::before, .chip.tone-bad::before { content: ""; width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--dot, var(--off)); }
+.chip.you, .chip.tone-you { --dot: var(--you); }
+.chip.work, .chip.tone-work, .chip.tone-msg { --dot: var(--work); }
+.chip.ok, .chip.tone-ok { --dot: var(--ok); }
+.chip.bad, .chip.tone-bad { --dot: var(--bad); color: var(--bad); }
+.chip.off, .chip.tone-off, .chip.tone-plain { background: transparent; color: var(--dim); }
+/* A chip that is a link (a task's number) wears the link colour, so it reads as something to click. */
+.chip.link { background: transparent; color: var(--work); box-shadow: inset 0 0 0 1px var(--work-line); font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: 0; cursor: pointer; }
+.chip.link:hover { background: var(--work-bg); box-shadow: inset 0 0 0 1px var(--work); }
+/* The verb of an action keeps its tint: it is what a card is read by. */
+.verb-wrap { border-radius: 5px; box-shadow: inset 0 0 0 1px var(--line); }
+.verb-wrap .verb-ico { background: transparent; padding: 0 2px 0 6px; }
+.verb-wrap .chip, .verb-wrap .chip.verb { box-shadow: none; background: transparent; color: var(--fg); font-weight: 500; padding: 0 7px 0 3px; }
+.verb-wrap .chip::before { content: none; }
+/* Its text wears the color of what the action does (green lets through, red stops, blue reaches a person …). */
+.verb-wrap .chip.tone-ok { color: var(--ok); }
+.verb-wrap .chip.tone-bad { color: var(--bad); }
+.verb-wrap .chip.tone-msg { color: var(--work); }
+.verb-wrap .chip.tone-ticket { color: hsl(270 60% var(--tag-fg-l)); }
+.verb-wrap .chip.tone-code { color: hsl(190 60% var(--tag-fg-l)); }
+.verb-wrap .chip.tone-plain { color: var(--soft); }
+.verb-wrap .verb-n { background: var(--panel2); color: var(--soft); }
+.verb-wrap .verb-n b { color: var(--soft); }
+.tag { font-weight: 450; }
+.trust { border-color: var(--line); border-radius: 999px; }
+.trust.auto { background: transparent; border-color: var(--line); color: var(--ok); }
+
+/* ---------- cards ---------- */
+.card { border-color: var(--line); padding: 14px 16px; margin-bottom: 12px; box-shadow: 0 1px 3px -2px rgba(0, 0, 0, .12); }
+.card.you { border-color: var(--line2); box-shadow: 0 1px 3px -2px rgba(0, 0, 0, .12); }
+.card-h { gap: 8px; }
+.card-h .title { font-size: 14px; font-weight: 600; letter-spacing: -.01em; }
+.card-when { font-size: 11.5px; color: var(--muted); }
+.card-subj { background: var(--panel2); border-radius: 6px; padding: 5px 10px; }
+.subj-key { color: var(--dim); font-weight: 500; }
+.subj-title { font-weight: 500; }
+.lines { gap: 5px 14px; margin-top: 12px; }
+.lines dt { font-size: 12px; color: var(--muted); padding-top: 2px; }
+.lines dd { font-weight: 450; }
+.sec-h { font-size: 12px; color: var(--muted); font-weight: 500; margin-top: 14px; }
+.findings li { color: var(--soft); }
+.choice { background: var(--panel2); border-color: var(--line); }
+.choice-q { font-weight: 500; }
+.choice-tag { background: var(--you-bg); color: var(--you-ink); box-shadow: inset 0 0 0 1px var(--you-line); font-weight: 500; }
+.payload { border-color: var(--line); background: var(--panel2); }
+.payload.rendered { background: transparent; }
+.lazywhale-line { border-top-color: var(--line); color: var(--dim); }
+.brief, .digest-sec, .md-draft { box-shadow: none; }
+.order-line, .news { border-left-width: 2px; background: var(--panel2); }
+/* Cards of one task stay visibly one group: a thin line down their left. */
+.tgroup:not(.one) { border-left: 2px solid var(--line2); padding-left: 12px; }
+.tgroup-h { padding: 2px 2px 4px; }
+.lazywhalerow { border-width: 1px; }
+
+/* ---------- tables, menus, the palette ---------- */
+.tbl th { font-weight: 500; color: var(--muted); border-bottom-color: var(--line); }
+.tbl td { border-bottom-color: var(--hair); }
+.tbl tr:hover td { background: var(--hover); }
+.pal { border-color: transparent; border-radius: 12px; }
+.pal input { font-size: 15px; }
+.pal-r { border-radius: 6px; margin: 0 6px; width: calc(100% - 12px); padding: 7px 10px; }
+.set-nav-item.on { font-weight: 500; }
+.toast { border-radius: 8px; box-shadow: var(--shadow-pop); font-weight: 500; }
+.term-pane { border-top: 1px solid var(--term-line); }
+
+/* A release line's chip has the pull-request mark for its dot. */
+.chip.line-chip::before { content: none; }
+
+/* ==================== 2. the window ==================== */
+
+:root[data-mode="light"] { --frame: #ffffff; --accent: #0066e0; --accent-hover: #0058c4; --hair: rgba(0, 0, 0, .09); --side: #f4f4f6; --side-line: rgba(0, 0, 0, .09); --group: #f5f5f7; --ctl: #ffffff; --ctl-line: rgba(0, 0, 0, .13); --field: #e6e6ea; }
+:root[data-mode="dark"] { --frame: #1e1e1e; --accent: #0a6ae0; --accent-hover: #2b80ec; --hair: rgba(255, 255, 255, .1); --side: #29292b; --side-line: rgba(255, 255, 255, .11); --group: #2a2a2c; --ctl: #48484b; --ctl-line: rgba(255, 255, 255, .08); --field: #3a3a3d; }
+body { font-size: 14px; line-height: 1.55; letter-spacing: 0; font-feature-settings: normal; }
+h1, h2 { letter-spacing: 0; }
+:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+
+/* ---------- the window: no frame around the content, the list a panel of its own ---------- */
+.brand { letter-spacing: 0; font-size: 14px; font-weight: 600; }
+/* 8px beside the panel on both sides. */
+.body { grid-template-columns: 324px minmax(0, 1fr); }
+.body > .main { background: var(--bg); border: 0; border-radius: 0; margin: 0; }
+.board, .set-side { background: var(--side); }
+@media (min-width: 761px) {
+  .app .body > .board { margin: 8px; border-radius: 18px; box-shadow: 0 0 0 .5px var(--side-line), 0 2px 10px rgba(0, 0, 0, .06); }
+}
+@media (min-width: 821px) {
+  .set-side > .side-head { margin: 0 -10px -10px; }
+  .app .body.in-settings { grid-template-columns: 292px minmax(0, 1fr); }
+  .app .body > .set-side { margin: 8px; padding-top: 0; border-radius: 18px; box-shadow: 0 0 0 .5px var(--side-line), 0 2px 10px rgba(0, 0, 0, .06); }
+}
+
+/* ---------- the list on the left ---------- */
+.board-search, .set-find { height: 30px; min-height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--field); color: var(--dim); }
+.set-find { color: var(--fg); }
+.navrows { border-bottom: 0; gap: 1px; }
+.navrow { height: 34px; padding: 0 8px; border-radius: 9px; color: var(--fg); }
+.nav-name { font-weight: 450; }
+/* Each page has its colored square, like a pane of System Settings. */
+.nav-ico { box-sizing: border-box; width: 22px; height: 22px; padding: 3.5px; border-radius: 6px; color: #fff; background: #1a7cf0; }
+.navrow[href="/waiting"] .nav-ico { background: #f08200; }
+.navrow[href="/inbox"] .nav-ico { background: #1f9d8c; }
+.navrow[href="/background"] .nav-ico { background: #5e5ce6; }
+.navrow[href="/connections"] .nav-ico { background: #2f9e44; }
+.navrow[href="/settings"] .nav-ico, .nav-more .nav-ico { background: #808087; }
+.set-ico { border-radius: 6px; width: 22px; height: 22px; background: #808087; }
+.set-ico svg { width: 14px; height: 14px; }
+.set-ico.big { border-radius: 12px; width: 44px; height: 44px; }
+.set-ico.big svg { width: 27px; height: 27px; }
+.set-ico.blue { background: #1a7cf0; }
+.set-ico.teal { background: #1f9d8c; }
+.set-ico.indigo { background: #5e5ce6; }
+.set-ico.purple { background: #a648d8; }
+.set-nav-item { border-radius: 9px; }
+.set-nav-item > a { min-height: 34px; padding: 0 8px; }
+.set-nav-item.on { font-weight: 450; }
+.set-nav-h, .lane-h, .board-h-t { font-size: 11.5px; font-weight: 600; color: var(--muted); }
+.board-top { padding: 4px 10px 6px; }
+.board-list { padding: 2px 10px 10px; }
+.board-f { padding: 8px 10px 10px; }
+/* A task is a card of its own on the grey column, with a clear gap to the next. */
+.trow, .trow:hover { background: var(--row-bg); box-shadow: 0 0 0 .5px rgba(0, 0, 0, .1), 0 1px 2px rgba(0, 0, 0, .06); }
+.trow { padding: 10px 11px; border-radius: 10px; }
+.trow:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--fg) 20%, transparent), 0 1px 3px rgba(0, 0, 0, .08); }
+.trow-b { gap: 4px; }
+.trow-s, .trow-s .trow-ago, .tagdot { font-size: 12px; }
+/* Nothing in a row's last line: no empty line on the blue. */
+.trow-m:not(:has(> :not(.grow))) { display: none; }
+.trow-t { font-size: 14px; }
+
+/* What is open: solid blue, everything on it white. */
+.navrow.active, .navrow.active:hover, .set-nav-item.on, .set-nav-item.on:hover, .trow.active, .trow.active:hover, .trow.blank.active { background: var(--accent); color: #fff; border: 0; box-shadow: none; }
+.trow.active :is(.trow-t, .trow-s, .trow-n, .trow-m, .trow-key, .trow-no, .trow-ago, .trow-need, .trow-read, .trow-later, .tagdot, .tag, .ref, .pri, .sysmark, .pin, .urgent, .chip), .trow.active.quiet .trow-t { color: #fff; }
+.trow.active :is(.tag, .ref, .pri, .chip) { background: rgba(255, 255, 255, .18); border-color: transparent; box-shadow: none; }
+.trow.active .trow-t { font-weight: 600; }
+.trow.active .sdot { box-shadow: 0 0 0 1.5px #fff; }
+.navrow.active .nav-n { background: #fff; color: var(--accent); }
+.navrow.active .nav-side { color: rgba(255, 255, 255, .85); }
+.nav-n.you { background: #d63a2f; color: #fff; }
+
+/* ---------- controls: capsules without an outline, a segmented control, the Mac's switch ---------- */
+.btn { border-color: transparent; background: var(--panel2); box-shadow: none; }
+.btn:not(.mic) { border-radius: 999px; padding-left: 14px; padding-right: 14px; }
+.btn.sm, .decide-h .btn.sm { padding: 0 11px; }
+.btn:hover:not(:disabled) { border-color: transparent; background: color-mix(in srgb, var(--panel2) 92%, var(--fg)); }
+.btn.quiet { background: transparent; }
+.btn.you, :root[data-theme="dark"] .btn.you, :root[data-mode="dark"] .btn.you { box-shadow: none; }
+.btn.bad { color: var(--bad); border-color: transparent; }
+.btn.gotask { color: var(--work); border-color: transparent; }
+.btn.on { background: var(--work-bg); border-color: transparent; }
+/* On a grey group a button is the lighter thing. */
+:is(.card, .set-card, .set-bare, .capp, .rel) .btn:not(.you, .quiet, .mic, .on) { background: var(--ctl); box-shadow: 0 0 0 .5px var(--ctl-line), 0 1px 2px rgba(0, 0, 0, .06); }
+:is(.card, .set-card, .set-bare, .capp, .rel) .btn:not(.you, .quiet, .mic, .on):hover:not(:disabled) { background: color-mix(in srgb, var(--ctl) 93%, var(--fg)); }
+.input, select, textarea { border-color: var(--line2); }
+.input:focus, select:focus, textarea:focus { outline: 3px solid color-mix(in srgb, var(--accent) 40%, transparent); outline-offset: 0; }
+.seg, .segc, .lanebar { border: 0; border-radius: 999px; background: var(--field); padding: 2px; gap: 0; }
+.seg { overflow: visible; }
+/* Never wider than the column: a tab with no task shows no number, and what still does not fit goes to a second line. */
+.lanebar { flex-wrap: wrap; justify-content: space-between; gap: 2px 0; border-radius: 15px; }
+.lanebar .zero .n { display: none; }
+.seg button, .segc button, .lanebar button, .lanebar button:hover { border-radius: 999px; color: var(--fg); font-weight: 450; }
+.seg button { padding: 2px 12px; font-size: 12.5px; }
+.lanebar button { flex: none; justify-content: center; padding: 2px 7px; white-space: nowrap; }
+.lanebar button:hover:not([aria-selected="true"]) { background: none; }
+@media (max-width: 1100px) { .lanebar button { padding: 2px 3px; font-size: 12px; } }
+.seg button[aria-pressed="true"], .segc button[aria-checked="true"], .lanebar button[aria-selected="true"] { background: var(--ctl); color: var(--fg); font-weight: 550; box-shadow: 0 0 0 .5px var(--ctl-line), 0 1px 3px rgba(0, 0, 0, .12); }
+.switch-track { width: 38px; height: 22px; border-radius: 999px; background: color-mix(in srgb, var(--fg) 20%, transparent); }
+.switch-knob { width: 18px; height: 18px; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .25); }
+.switch input:checked + .switch-track { background: var(--accent); }
+.switch input:checked + .switch-track .switch-knob { left: 18px; }
+/* A switch on the blue row keeps an edge. */
+.set-nav-item.on .switch-track { box-shadow: 0 0 0 1px rgba(255, 255, 255, .75); }
+.theme-btn { border: 0; border-radius: 999px; background: var(--off-bg); height: 28px; }
+.theme-btn { width: 28px; }
+.tabs { border-bottom-color: var(--hair); }
+.page-bar { padding-top: 18px; padding-bottom: 12px; border-bottom-color: var(--hair); }
+.page-bar h1 { font-size: 16px; font-weight: 700; }
+.subtabs { border-bottom: 0; padding: 10px 20px 4px; }
+.subtab { border-radius: 999px; text-decoration: none; }
+.subtab.on { background: var(--accent); color: #fff; font-weight: 550; }
+.tab.on { color: var(--work); border-bottom-color: var(--accent); }
+.more-menu { border: 0; border-radius: 12px; padding: 5px; box-shadow: var(--shadow-pop); }
+.more-menu :is(button, a) { border-radius: 7px; }
+.more-menu :is(button, a):hover:not(:disabled), .more-menu a:focus-visible { background: var(--accent); color: #fff; }
+.more-menu :is(button, a):hover:not(:disabled) :is(.n, .dim, svg) { color: #fff; }
+.board-show .more-menu button[aria-checked="true"]:hover::before { color: #fff; }
+
+/* ---------- groups: grey, no border, no shadow ---------- */
+.chat-task:hover { background: color-mix(in srgb, var(--group) 95%, var(--fg)); }
+.capp + .capp { border-top: 0; box-shadow: inset 0 .5px 0 var(--line2); }
+.card, .card.you, .set-card, .set-bare > .set-row, .tl-card, .rel, .plug-more, .meter, .stack-hold, .mach-two > *, .auto-rule, .chat-task, .chat-wait, .callrows, .digest-group, .rec-list li, .dict-review, .capps-list { background: var(--group); border: 0; box-shadow: none; }
+.card { padding: 16px 18px; }
+.body > .main.settings { background: var(--bg); }
+.set-card, .set-bare > .set-row { padding: 0 16px; }
+.plug-more.set-card { padding: 12px 16px; }
+.set-bare > .set-row { padding: 12px 16px; }
+.set-row { padding: 12px 0; border-top-color: var(--hair); }
+.set-label { font-size: 13.5px; font-weight: 500; }
+.set-group-h { font-size: 13.5px; font-weight: 700; }
+.set-h { font-size: 19px; }
+.card :is(.card-subj, .payload, .choice, .order-line) { background: color-mix(in srgb, var(--fg) 5%, transparent); border-color: transparent; }
+
+/* ---------- the chat: answers are text on the page, your words a light blue bubble ---------- */
+.msg.them .bubble { padding: 2px 0; background: none; }
+.msg.me .bubble { padding: 9px 15px; border-radius: 18px; }
+.lazywhale-turn { border-bottom: 0; padding-bottom: 6px; }
+.lazywhale-chat .lazywhale-ask { border-top: 0; }
+.replybox.chat-box { border-color: var(--line2); box-shadow: 0 1px 6px rgba(0, 0, 0, .06); }
+.replybox.chat-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+
+/* ---------- segments carry no lines between them; a narrow screen scrolls them ---------- */
+.callseg button { border-left: 0; }
+@media (max-width: 760px) { .seg.callseg { overflow-x: auto; } }
+.mach-two > section { border: 0; background: var(--group); }

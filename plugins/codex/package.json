@@ -1,0 +1,39 @@
+{
+  "name": "@lazywhale/codex",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.0"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*",
+    "ws": "^8.22.0"
+  },
+  "lazywhale": {
+    "id": "lazywhale.codex",
+    "displayName": {
+      "en": "Codex",
+      "zh": "Codex"
+    },
+    "description": {
+      "en": "Lets a task run on Codex instead of Claude. It works in a sandbox without network and asks LazyWhale before every step; what goes out waits for you.",
+      "zh": "除 Claude 外，任务也可以用 Codex 运行。它在断网的沙箱中工作，每一步都先经过懒鲸；对外发送的内容仍需你批准。"
+    },
+    "activationEvents": [
+      "onStartup"
+    ],
+    "permissions": [
+      "executors.provide"
+    ],
+    "contributes": {
+      "executors": [
+        {
+          "id": "codex",
+          "title": "Codex"
+        }
+      ]
+    }
+  }
+}

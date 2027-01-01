@@ -1,0 +1,49 @@
+{
+  "name": "@lazywhale/slack",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.4"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*"
+  },
+  "lazywhale": {
+    "id": "lazywhale.slack",
+    "displayName": {
+      "en": "Slack",
+      "zh": "Slack"
+    },
+    "description": {
+      "en": "Reads direct messages, mentions of you, replies in your threads, and the channels you watch.",
+      "zh": "读取私信、@你的消息、你参与的讨论串中的回复，以及你关注的频道。"
+    },
+    "readOnly": true,
+    "permissions": [
+      "connectors.provide",
+      "apps.read"
+    ],
+    "contributes": {
+      "connectors": [
+        {
+          "id": "slack",
+          "title": "Slack"
+        },
+        {
+          "id": "channels",
+          "title": "Slack channels"
+        }
+      ]
+    },
+    "config": [
+      "me.slackUserId",
+      "me.name",
+      "signals.slackDomain",
+      "signals.slackThreadsMax",
+      "signals.slackThreadsEveryMin",
+      "signals.slackChannels"
+    ]
+  }
+}

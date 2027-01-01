@@ -1,0 +1,41 @@
+{
+  "name": "@lazywhale/gmail",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.4"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*"
+  },
+  "lazywhale": {
+    "id": "lazywhale.gmail",
+    "displayName": {
+      "en": "Gmail",
+      "zh": "Gmail"
+    },
+    "description": {
+      "en": "Reads mail that people sent to you, copied you on, or answered in your threads, through Claude's Gmail connection.",
+      "zh": "通过 Claude 的 Gmail 连接器，读取发给你和抄送你的邮件，以及你参与的邮件中的回复。"
+    },
+    "readOnly": true,
+    "permissions": [
+      "connectors.provide",
+      "apps.read"
+    ],
+    "contributes": {
+      "connectors": [
+        {
+          "id": "gmail",
+          "title": "Gmail"
+        }
+      ]
+    },
+    "config": [
+      "me.email",
+      "signals.gmailIgnoreFrom"
+    ]
+  }
+}
