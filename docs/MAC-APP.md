@@ -17,8 +17,16 @@ connects one, and installs the program for it where that is possible.
 
 - **Is LazyWhale already installed here?** Then the app only shows that one. It does not start a second one, and it does
   not stop or update yours.
-- Closing the window keeps LazyWhale running; the Dock icon brings it back. Quitting stops LazyWhale; tasks that are
-  running go on and are picked up when you open it again.
+- **Closing the window** keeps LazyWhale and its tasks running; the Dock icon brings it back.
+- **Quitting** (⌘Q, or Quit in the Dock) stops everything the app started: the tasks, the programs they started, the automations
+  and LazyWhale itself. That takes a few seconds. Opened again, tasks that were at work, and the ones you keep awake, go on by
+  themselves, told to look first at what is already done and to do nothing twice; the others wait for your next message. An
+  approved message or push goes out once, as always: the approval is used up by the first try. The same happens after the Mac
+  restarted. An update, or Version → Restart, leaves the tasks running.
+- **Open at login** and **Keep this Mac awake** are in Settings → General, both off at first. macOS tells you when an app
+  adds itself to the login items; turned off in System Settings, only you can turn it on again there. Keep this Mac awake stops
+  only the sleep for want of use, and only while the app is open: the screen may turn off, and a closed lid, an empty battery
+  or Sleep in the Apple menu still puts the Mac to sleep. macOS lets a closed MacBook run only with power and an external display.
 - **Talking:** macOS asks once whether LazyWhale may use the microphone. After a no, turn it on in System Settings → Privacy &
   Security → Microphone; the message in the app has a button that opens it.
 - **Update:** LazyWhale menu → Check for Updates… fetches the newest stable version, checks that the maker of this app signed it
@@ -31,6 +39,17 @@ connects one, and installs the program for it where that is possible.
   with the app's Node and tmux. Version → Released Version goes back.
 - Your data and settings are where they always are (`~/.local/state/lazywhale`, `~/.config/lazywhale`). The app keeps its
   engines, settings and logs in `~/.local/share/lazywhale-mac`.
+
+## What macOS asks for
+
+LazyWhale itself needs no permission. Each of these is asked for only when you use what needs it:
+
+| Permission | When | Shown as | After a no |
+|---|---|---|---|
+| Microphone | You press the voice button | LazyWhale | A message with a button that opens the right page of System Settings |
+| Notifications | You press Turn on in Settings → Notifications, or in the setup guide | LazyWhale | The same page says so and opens System Settings. The bell in LazyWhale works without |
+| Files in Desktop, Documents, Downloads, iCloud or on another disk | A task, or LazyWhale, reads a folder there | LazyWhale | That folder cannot be used; the message names it |
+| Screen Recording, Accessibility, Automation | LazyWhale never asks. A program a task runs may (`screencapture`, `osascript`) | The program macOS holds responsible, as a rule LazyWhale | Only that command fails |
 
 ## How it is built
 
@@ -55,7 +74,8 @@ scripts/mac-app.sh 20270101.1 out
 ```
 
 The script checks its own work: the packed tmux has to hold sessions (`scripts/try-tmux.sh`), the engine has to start with
-nothing but its own folder, and the app has to open the page.
+nothing but its own folder, the app has to open the page, and every program in the image has to be whole, under the hardened
+runtime and for the right chip (`scripts/mac-verify.sh`).
 `app/mac/src/main.rs` is the app. What it takes from outside (Node, tmux and its libraries, ripgrep) has a fixed version and checksum
 at the top of the script.
 
@@ -87,7 +107,11 @@ is off until it is set up; releases are then signed "ad hoc" and say how to open
 
 Then every program inside is signed with the Developer ID, and `scripts/mac-notarize.sh` has Apple check both images and the
 programs inside the engine. Only files Apple accepted are released, and their sums are signed after Apple's ticket is stapled
-on. If Apple takes too long, "Re-run failed jobs" asks about the same submission instead of sending the files again. The app
+on, after a last look at each image (`scripts/mac-verify.sh`: every program in it, also in the packed engine, signed by this
+team, with Apple's time and ticket). Apple answers 98 of 100 files within 15 minutes, but can take days. The run then ends
+without a release, the version before stays the newest, and `mac-app-again.yml` asks again every three hours about the same
+files; nothing is sent twice. After a no from Apple nothing is tried again: its log is in the run's output. Apple takes 75
+files a day; a release is four. The app
 then also takes only updates of the same Apple team. All of this has run only against a stand-in for Apple's service so far.
 
 Every build runs under macOS' hardened runtime, with or without the account. What it lifts is in `app/mac/signing`: the

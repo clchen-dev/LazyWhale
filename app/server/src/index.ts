@@ -1,4 +1,4 @@
-import { sayLeaving, stopWithin } from './core/leaving.ts';
+import { onAppQuit, sayLeaving, stopWithin } from './core/leaving.ts';
 import './core/zoneFirst.ts';
 import { tr, LANG, lang } from './i18n.ts';
 import { languageFile, languages, rereadLanguages } from './languages.ts';
@@ -722,7 +722,7 @@ log.info(`LazyWhale on http://localhost:${config.port} (auto rules ${autoRules.a
 
 const every = (ms: number, f: () => unknown, first = ms) => {
   let busy = false;
-  const tick = async () => { if (busy) return; busy = true; try { await f(); } catch (e) { log.error(e); } finally { busy = false; } };
+  const tick = async () => { if (busy || sessions.isQuitting()) return; busy = true; try { await f(); } catch (e) { log.error(e); } finally { busy = false; } };
   setTimeout(() => { void tick(); setInterval(() => void tick(), ms); }, first);
 };
 /** A timer that changes something (sessions, tasks, cards, files): not started in watch-only mode (core/observe.ts). */
@@ -736,6 +736,8 @@ acting(3600_000, () => dropOldCalls(), 5000);
 acting(10 * 60_000, () => followSystemLanguage(), 60_000);
 // Someone opened LazyWhale after a while: the status strip is brought up to date at once.
 viewers.onLooking((seen) => { if (seen) void collectStatus(true).catch((e) => log.error(e)); });
+// Before anything looks at the sessions: what was at work when the Mac went down goes on.
+if (!config.observe) await sessions.pickUpCutOff().catch((e) => log.error(e));
 every(3000, () => sessions.pollActivity());
 acting(30_000, () => tasks.teardownDue(), 5000);
 // The shells tmux 3.8 leaves behind when the page opens a terminal, each holding one of the Mac's 511 terminals (tmux.ts).
@@ -804,5 +806,14 @@ const stop = () => {
   stopping = true;
   void stopWithin(5000, [() => sayLeaving(), () => accounts.cancelSignIn(), stopExtensions, closeAdded, () => app.close()], () => process.exit(0));
 };
+/** Quit in the Mac app: the tasks end first, then the server. */
+let quits = false;
+onAppQuit(process.stdin, () => {
+  if (quits) return;
+  quits = true;
+  sayLeaving('quit');
+  // Watch only (core/observe.ts): the sessions are another LazyWhale's.
+  void (config.observe ? Promise.resolve(0) : sessions.endAll()).then((n) => log.info(`quit: ended ${n} session${n === 1 ? '' : 's'}`), (e) => log.error(e)).finally(stop);
+});
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);

@@ -1,5 +1,6 @@
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import type { Leaving } from '@ws/shared';
 import { broadcast } from '../bus.ts';
 import { config } from '../config.ts';
@@ -29,6 +30,22 @@ export async function stopWithin(ms: number, steps: (() => unknown)[], end: () =
   const all = (async () => { for (const s of steps) { try { await s(); } catch (e) { log.warn(`stopping: ${(e as Error).message}`); } } })();
   await Promise.race([all, limit]);
   end();
+}
+
+/**
+ * "Quit" in the Mac app (app/mac/src/main.rs quit_tasks): the app that started this server writes `quit` to its input. A
+ * plain stop (an update, a restart) leaves the tasks running in tmux; this one ends them first. The file the app named in
+ * LAZYWHALE_APP is written at once, so the app knows that this version understands it and waits for the end.
+ */
+export function onAppQuit(input: NodeJS.ReadableStream, quit: () => void, env = process.env) {
+  const heard = env.LAZYWHALE_APP;
+  if (!heard) return;
+  delete env.LAZYWHALE_APP; // not for what LazyWhale starts
+  createInterface({ input }).on('line', (l) => {
+    if (l.trim() !== 'quit') return;
+    try { writeFileSync(heard, ''); } catch (e) { log.warn(`the app is not told: ${(e as Error).message}`); }
+    quit();
+  });
 }
 
 /** Said once: what an update said stands when the stop follows. */

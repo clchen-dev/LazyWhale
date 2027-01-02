@@ -149,4 +149,6 @@ done
 [[ $ID = - ]] || sign "$OUT/LazyWhale-$VERSION-macos-$ARCH.dmg"
 # Apple looks into disk images and zips, not into the .txz the engine is packed in: it gets the programs beside it.
 [[ $ID = - ]] || ditto -c -k "$E" "$OUT/engine-$VERSION-macos-$ARCH.zip"
+step "Every program in it"
+TEAM=$([[ $ID = - ]] || codesign -dv "$A" 2>&1 | sed -n 's/^TeamIdentifier=//p') "$ROOT/scripts/mac-verify.sh" "$OUT/LazyWhale-$VERSION-macos-$ARCH.dmg"
 step "Done"; (cd "$OUT" && ls -lh ./*"$VERSION-macos-$ARCH"* | awk '{print $5, $9}')

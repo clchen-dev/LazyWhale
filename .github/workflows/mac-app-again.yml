@@ -1,0 +1,37 @@
+# Apple sometimes takes hours or days to check a build. mac-app.yml then ends without a release, and this asks again: every
+# three hours it runs the failed job of the newest such run once more, with the same files and the same submission numbers
+# (scripts/mac-notarize.sh). It does nothing when Apple refused a file, when something else failed, when a newer build is out,
+# or after a week: then somebody has to look. Off without an Apple account (the variable APPLE_SIGN_ID).
+name: Mac app, ask Apple again
+
+on:
+  schedule:
+    - cron: '17 */3 * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: mac-app-again
+
+jobs:
+  again:
+    if: vars.APPLE_SIGN_ID != '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # Only the newest run: an older one that is still waiting has been overtaken.
+          RUN=$(gh run list --workflow mac-app.yml --branch main --limit 1 --json databaseId,attempt,status,conclusion,createdAt --jq '.[0] // empty')
+          [[ -n $RUN ]] || { echo "No run yet"; exit 0; }
+          read -r ID ATTEMPT STATUS CONCLUSION AGE < <(jq -r '[.databaseId, .attempt, .status, (.conclusion | if . == "" then "-" else . end), (now - (.createdAt | fromdateiso8601) | floor)] | @tsv' <<< "$RUN")
+          [[ $STATUS == completed && $CONCLUSION == failure ]] || { echo "The newest run is $STATUS ($CONCLUSION): nothing to ask"; exit 0; }
+          WAITS=$(gh api "repos/$GH_REPO/actions/runs/$ID/artifacts?name=waiting-$ATTEMPT" --jq .total_count)
+          [[ $WAITS -gt 0 ]] || { echo "Run $ID did not fail because of waiting for Apple: somebody has to look"; exit 0; }
+          [[ $AGE -lt 604800 ]] || { echo "::error::Apple has not answered for run $ID in a week"; exit 1; }
+          gh run rerun "$ID" --failed

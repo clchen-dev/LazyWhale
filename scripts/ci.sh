@@ -5,7 +5,7 @@
 # scripts/test.mjs on your own.
 set -uo pipefail
 cd "$(dirname "$0")/../app" || exit 1
-MAC_ONLY='accountroute,blank,executors,follow,jiravia,ownership,sentonce,stopnow,straytmux,talkexport,termcopy,voicedict'
+MAC_ONLY='accountroute,blank,executors,follow,jiravia,macrelease,ownership,quit,sentonce,stopnow,straytmux,talkexport,termcopy,voicedict'
 
 # Some tests make commits.
 export GIT_AUTHOR_NAME=ci GIT_AUTHOR_EMAIL=ci@example.com GIT_COMMITTER_NAME=ci GIT_COMMITTER_EMAIL=ci@example.com

@@ -215,7 +215,7 @@ function ThemeToggle() {
 export function LostLink() {
   const connection = useUi((s) => s.connection), leaving = useUi((s) => s.leaving), older = useUi((s) => s.older);
   if (older) return <span className="side-line conn-lost" role="status"><i aria-hidden /><span>{tr('side.lazywhaleWasUpdated')}</span><button type="button" onClick={() => window.location.reload()}>{tr('side.refresh')}</button></span>;
-  const text = leaving === 'update' ? tr('side.startingTheNewVersion') : leaving === 'restart' ? tr('side.restarting')
+  const text = leaving === 'update' ? tr('side.startingTheNewVersion') : leaving === 'restart' ? tr('side.restarting') : leaving === 'quit' ? tr('side.stoppingTheTasks')
     : connection === 'connecting' ? tr('side.connectingToLazywhale') : tr('side.lostTheLinkTo');
   return <span className={`side-line conn-lost ${connection === 'down' && !leaving ? 'bad' : ''}`} role="status"><span className="typing-dots" aria-hidden><i /><i /><i /></span><span>{text}</span></span>;
 }

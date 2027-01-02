@@ -19,6 +19,7 @@ import { confirmed } from '../lib/confirmed';
 import { FootRow, SideAlerts, SideHead } from '../components/Side';
 import { ChatBoxSwitch, LangSwitch, ThemeSwitch } from '../components/Shell';
 import { TERM_THEME_HINT, TermThemeCards } from '../components/TermThemePicker';
+import { MacApp } from '../components/MacApp';
 import { ProjectsFolder } from '../components/ProjectsFolder';
 import { UiThemePicker } from '../components/UiThemePicker';
 import { PetPicker, tomorrowMorning, usePets } from '../components/Pet';
@@ -50,6 +51,7 @@ function General() {
         <LangSwitch />
       </Row>
       <ProjectsFolder />
+      <MacApp />
       <GuideRow fresh />
       <Row stacked label={tr('common.uiStyle')} hint={<>{tr('settings.howTheWholePage')}<code>{themesDir}</code>{tr('settings.seeDocsThemesMd')}</>}>
         <UiThemePicker />

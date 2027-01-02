@@ -1424,7 +1424,7 @@ export interface NoteTest { via: NoteVia | 'off'; shown: boolean | null; error?:
 
 /** Server → browser events on /ws. */
 /** Why the server is about to stop. */
-export type Leaving = 'update' | 'restart';
+export type Leaving = 'update' | 'restart' | 'quit';
 export type ServerEvent =
   | { type: 'snapshot'; data: Snapshot }
   | { type: 'tasks'; data: TaskSummary[] }

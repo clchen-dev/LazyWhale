@@ -27,11 +27,13 @@ struct Settings {
     version: Option<String>,
     /// Updates go to the newest test version, not only to stable ones.
     test: bool,
+    /// While the app is open, the Mac does not go to sleep by itself.
+    awake: bool,
     port: u16,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Settings { source: "release".into(), folder: None, version: None, test: false, port: 8860 }
+        Settings { source: "release".into(), folder: None, version: None, test: false, awake: false, port: 8860 }
     }
 }
 
@@ -134,6 +136,28 @@ fn stop(app: &AppHandle) {
     c.wait().ok();
 }
 
+/// Quit: asks the engine to end the tasks and then itself (app/server/src/core/leaving.ts onAppQuit), and waits for that.
+/// What was at work goes on when LazyWhale is opened again. An engine from before this says nothing and is only stopped.
+fn quit_tasks(app: &AppHandle) -> bool {
+    let Some(mut c) = app.state::<Engine>().0.lock().unwrap().take() else { return true };
+    let heard = support(app).join("quit-heard");
+    std::fs::remove_file(&heard).ok();
+    let t = Instant::now();
+    if c.stdin.as_mut().is_some_and(|i| i.write_all(b"quit\n").and_then(|_| i.flush()).is_ok()) {
+        while t.elapsed() < Duration::from_secs(40) && (heard.exists() || t.elapsed() < Duration::from_secs(3)) {
+            if matches!(c.try_wait(), Ok(Some(_))) { break }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    let ended = matches!(c.try_wait(), Ok(Some(_)));
+    log(app, format!("quit: the engine {} after {} ms", if ended { "ended" } else if heard.exists() { "did not end" } else { "did not answer" }, t.elapsed().as_millis()));
+    std::fs::remove_file(&heard).ok();
+    // What is left of its group, and the whole of it when it did not end.
+    *app.state::<Engine>().0.lock().unwrap() = Some(c);
+    stop(app);
+    ended
+}
+
 fn unpack(pack: &Path, to: &Path) -> Result<(), String> {
     run("/usr/bin/tar", &["-xJf", pack.to_str().unwrap(), "-C", to.to_str().unwrap()]).map(|_| ())
 }
@@ -222,7 +246,8 @@ fn start(app: &AppHandle, s: &Settings) -> Result<(), String> {
         .current_dir(&code)
         .env("PATH", format!("{}:{h}/.local/bin:/opt/homebrew/bin:/usr/local/bin:{h}/.local/share/lazywhale-tools/bin:/usr/bin:/bin:/usr/sbin:/sbin", release.join("bin").display(), h = home.display()))
         .env("LANG", "en_US.UTF-8").env("NODE_ENV", "production").env("LAZYWHALE_PORT", s.port.to_string())
-        .stdin(Stdio::null()).stdout(out.try_clone().unwrap()).stderr(out)
+        .env("LAZYWHALE_APP", support(app).join("quit-heard"))
+        .stdin(Stdio::piped()).stdout(out.try_clone().unwrap()).stderr(out)
         .process_group(0).spawn().map_err(|e| format!("{}: {e}", code.display()))?;
     std::fs::write(pid_file(app), child.id().to_string()).ok();
     *app.state::<Engine>().0.lock().unwrap() = Some(child);
@@ -521,6 +546,78 @@ fn mic_settings() {
     Command::new("/usr/bin/open").arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone").spawn().ok();
 }
 
+/// What the app does for the Mac around it (Settings → General): no sleep while it is open, and opening at login.
+mod system {
+    use super::*;
+    use objc2::runtime::{AnyObject, Bool};
+    use objc2::{class, msg_send};
+    use objc2_foundation::{ns_string, NSError, NSString};
+
+    #[link(name = "IOKit", kind = "framework")]
+    extern "C" {
+        fn IOPMAssertionCreateWithName(kind: *const NSString, level: u32, name: *const NSString, id: *mut u32) -> i32;
+        fn IOPMAssertionRelease(id: u32) -> i32;
+    }
+    #[link(name = "ServiceManagement", kind = "framework")]
+    extern "C" {}
+
+    /// macOS' number for the request in force. macOS drops it by itself when the app ends, however it ends.
+    #[derive(Default)]
+    pub struct Awake(Mutex<Option<u32>>);
+    impl Awake {
+        /// Only sleep for want of use: the screen may turn off, and a closed lid or an empty battery still puts the Mac to sleep.
+        pub fn set(&self, on: bool) -> Result<(), String> {
+            let mut now = self.0.lock().unwrap();
+            if on && now.is_none() {
+                let mut id = 0;
+                // SAFETY: NSString is toll-free bridged to the CFString asked for; 255 is kIOPMAssertionLevelOn.
+                let r = unsafe { IOPMAssertionCreateWithName(ns_string!("PreventUserIdleSystemSleep"), 255, ns_string!("LazyWhale: Keep this Mac awake"), &mut id) };
+                if r != 0 { return Err(format!("macOS refused ({r:#x})")) }
+                *now = Some(id);
+            } else if !on {
+                if let Some(id) = now.take() { unsafe { IOPMAssertionRelease(id) }; }
+            }
+            Ok(())
+        }
+        pub fn on(&self) -> bool { self.0.lock().unwrap().is_some() }
+    }
+
+    fn service() -> *mut AnyObject { unsafe { msg_send![class!(SMAppService), mainAppService] } }
+    /// "on", "off", or "blocked": turned off in System Settings → General → Login Items, where only the person turns it on again.
+    pub fn login() -> &'static str {
+        let s: isize = unsafe { msg_send![service(), status] };
+        match s { 1 => "on", 2 => "blocked", _ => "off" }
+    }
+    pub fn set_login(on: bool) -> Result<(), String> {
+        let mut e: *mut NSError = std::ptr::null_mut();
+        let ok: Bool = unsafe { if on { msg_send![service(), registerAndReturnError: &mut e] } else { msg_send![service(), unregisterAndReturnError: &mut e] } };
+        if ok.as_bool() || login() == "blocked" { return Ok(()) }
+        Err(unsafe { e.as_ref() }.map(|e| e.localizedDescription().to_string()).unwrap_or("macOS refused".into()))
+    }
+}
+#[derive(Serialize)]
+struct Mac { login: &'static str, awake: bool }
+#[tauri::command(async)]
+fn mac_state(app: AppHandle) -> Mac { Mac { login: system::login(), awake: app.state::<system::Awake>().on() } }
+#[tauri::command(async)]
+fn mac_awake(app: AppHandle, on: bool) -> Result<Mac, String> {
+    app.state::<system::Awake>().set(on)?;
+    let mut s = load(&app); s.awake = on; save(&app, &s);
+    log(&app, format!("keep this Mac awake: {on}"));
+    Ok(mac_state(app))
+}
+#[tauri::command(async)]
+fn mac_login(app: AppHandle, on: bool) -> Result<Mac, String> {
+    system::set_login(on).inspect_err(|e| log(&app, format!("open at login: {e}")))?;
+    log(&app, format!("open at login: {}", system::login()));
+    Ok(mac_state(app))
+}
+/// System Settings → General → Login Items.
+#[tauri::command(async)]
+fn login_settings() {
+    Command::new("/usr/bin/open").arg("x-apple.systempreferences:com.apple.LoginItems-Settings.extension").spawn().ok();
+}
+
 /// The system browser engine has no `Notification` in an app's window. `lazywhaleApp.notes` is what LazyWhale's page uses;
 /// the `Notification` beside it is for a page from before that.
 const PAGE: &str = r#"
@@ -534,7 +631,10 @@ if (location.hostname === 'localhost') {
     settings: () => call('note_settings'),
     show: (o) => call('note_show', { title: o.title, body: o.body || '', tag: o.tag || `note-${Date.now()}-${++n}`, link: o.link || '' }),
   };
-  Object.defineProperty(window, 'lazywhaleApp', { value: { notes, mic: { settings: () => call('mic_settings') } } });
+  Object.defineProperty(window, 'lazywhaleApp', { value: {
+    notes, mic: { settings: () => call('mic_settings') },
+    mac: { state: () => call('mac_state'), awake: (on) => call('mac_awake', { on }), login: (on) => call('mac_login', { on }), loginSettings: () => call('login_settings') },
+  } });
   class N extends EventTarget {
     static get permission() { return now; }
     static requestPermission = () => notes.ask();
@@ -556,7 +656,11 @@ if (location.hostname === 'localhost') {
 fn outside(u: &tauri::Url) {
     if matches!(u.scheme(), "http" | "https" | "mailto") { Command::new("/usr/bin/open").arg(u.as_str()).spawn().ok(); }
 }
-fn ours(u: &tauri::Url) -> bool { !matches!(u.scheme(), "http" | "https" | "mailto") || u.host_str() == Some("localhost") }
+/// Only LazyWhale's own page stays in the window: what is shown there may use the app's commands, and another program's
+/// page on this Mac (a dev server on localhost:3000) may not.
+fn ours(u: &tauri::Url, port: u16) -> bool {
+    match u.scheme() { "http" => u.host_str() == Some("localhost") && u.port_or_known_default() == Some(port), "tauri" | "about" | "blob" => true, _ => false }
+}
 
 fn mark(app: &AppHandle) { app.state::<TestItem>().0.set_checked(load(app).test).ok(); }
 
@@ -591,7 +695,7 @@ fn work(app: &AppHandle, what: String) {
     });
 }
 
-/// The build's check: the page is there and has drawn something.
+/// The build's check: the page is there and has drawn something, and the engine ends when the app is quit.
 fn check(app: &AppHandle) -> ! {
     let t = Instant::now();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -605,8 +709,10 @@ fn check(app: &AppHandle) -> ! {
     }
     let ok = seen.contains("localhost") && seen.contains("LazyWhale") && !seen.contains("| 0");
     println!("the app's page: {seen}");
-    stop(app);
-    std::process::exit(if ok { 0 } else { 1 })
+    let t = Instant::now();
+    let quit = quit_tasks(app);
+    println!("quit: {} in {} ms", if quit { "the engine ended by itself" } else { "the engine did not hear it" }, t.elapsed().as_millis());
+    std::process::exit(if ok && quit { 0 } else { 1 })
 }
 
 fn main() {
@@ -616,15 +722,18 @@ fn main() {
         .manage(Guest::default())
         .manage(Asking::default())
         .manage(Busy::default())
-        .invoke_handler(tauri::generate_handler![note_show, note_state, note_ask, note_settings, mic_settings])
+        .manage(system::Awake::default())
+        .invoke_handler(tauri::generate_handler![note_show, note_state, note_ask, note_settings, mic_settings, mac_state, mac_awake, mac_login, login_settings])
         .setup(|app| {
             let h = app.handle().clone();
             log(&h, "app start");
             if !checking() { note::listen(&h) }
+            if load(&h).awake && !checking() { if let Err(e) = h.state::<system::Awake>().set(true) { log(&h, format!("keep this Mac awake: {e}")) } }
+            let at = load(&h).port;
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into())).title("LazyWhale").inner_size(1280.0, 820.0).visible(!checking()).initialization_script(PAGE)
-                .on_navigation(|u| { let ok = ours(u); if !ok { outside(u) } ok })
+                .on_navigation(move |u| { let ok = ours(u, at); if !ok { outside(u) } ok })
                 .on_new_window(|u, _| { outside(&u); NewWindowResponse::Deny })
-                .on_download(|_, e| { if let DownloadEvent::Requested { url, .. } = e { return ours(&url) } true })
+                .on_download(move |_, e| { if let DownloadEvent::Requested { url, .. } = e { return ours(&url, at) } true })
                 .build()?;
             let item = |id: &str, t: &str| MenuItemBuilder::with_id(id, t).build(app);
             let test = CheckMenuItemBuilder::with_id("test", "Get Test Versions").checked(load(&h).test).build(app)?;
@@ -642,10 +751,14 @@ fn main() {
                     let w = app.get_webview_window("main");
                     if let Some(w) = &w { w.show().ok(); w.unminimize().ok(); w.set_focus().ok(); }
                     if app.state::<Asking>().0.swap(true, Ordering::Relaxed) { return }
-                    let mut ask = app.dialog().message("Running tasks go on in the background. LazyWhale stops watching them until you open it again.").title("Quit LazyWhale?")
+                    let mut ask = app.dialog().message("Tasks and automations stop too. Tasks go on from where they were when you open LazyWhale again.\n\nTo leave them running, close the window instead.").title("Quit LazyWhale?")
                         .buttons(MessageDialogButtons::OkCancelCustom("Quit".into(), "Cancel".into()));
                     if let Some(w) = &w { ask = ask.parent(w); }
-                    ask.show(move |yes| { a.state::<Asking>().0.store(false, Ordering::Relaxed); if yes { a.exit(0) } });
+                    ask.show(move |yes| {
+                        if !yes { a.state::<Asking>().0.store(false, Ordering::Relaxed); return }
+                        // Beside the window, which says that the tasks are being stopped. `Asking` stays on: a second ⌘Q changes nothing.
+                        std::thread::spawn(move || { quit_tasks(&a); a.exit(0) });
+                    });
                 } else { work(app, id) }
             });
             let a = h.clone();
@@ -667,7 +780,8 @@ fn main() {
         .expect("LazyWhale")
         .run(|app, e| match e {
             RunEvent::Reopen { .. } => { if let Some(w) = app.get_webview_window("main") { w.show().ok(); w.set_focus().ok(); } }
-            RunEvent::Exit => { stop(app); log(app, "app end"); }
+            // Quit from the Dock or at logout comes here without the question.
+            RunEvent::Exit => { quit_tasks(app); log(app, "app end"); }
             _ => {}
         });
 }
@@ -681,6 +795,24 @@ mod tests {
 
     const ARM: &str = "LazyWhale-20270101.2-macos-arm64.dmg";
     fn maker() -> SigningKey { SigningKey::from_bytes(&[7; 32]) }
+    #[test]
+    fn what_stays_in_the_window() {
+        let stays = |u: &str| ours(&u.parse().unwrap(), 8860);
+        for u in ["http://localhost:8860/task/M-1", "tauri://localhost/index.html", "about:blank", "blob:http://localhost:8860/0-1"] { assert!(stays(u), "{u}") }
+        for u in ["http://localhost:3000/", "http://localhost/", "https://localhost:8860/", "http://127.0.0.1:8860/", "https://example.com/", "http://localhost.example.com:8860/", "file:///etc/hosts", "data:text/html,x", "mailto:a@example.com"] { assert!(!stays(u), "{u}") }
+    }
+    /// The page may call only what build.rs declares and capabilities/page.json allows. One that is missing in either
+    /// fails without a word until somebody presses its button.
+    #[test]
+    fn the_page_may_call_every_command() {
+        let source = include_str!("main.rs");
+        let list = source.split_once("generate_handler![").unwrap().1.split_once(']').unwrap().0;
+        for c in list.split(',').map(str::trim) {
+            assert!(include_str!("../build.rs").contains(&format!("\"{c}\"")), "{c} is not in build.rs");
+            assert!(include_str!("../capabilities/page.json").contains(&format!("\"allow-{}\"", c.replace('_', "-"))), "{c} is not in capabilities/page.json");
+        }
+    }
+
     fn public(k: &SigningKey) -> String { B64.encode(k.verifying_key().as_bytes()) }
     fn notes(k: &SigningKey, version: &str, sum: &str) -> String {
         let text = serde_json::json!({ "version": version, "shell": 3, "files": { "macos-arm64": sum } }).to_string();

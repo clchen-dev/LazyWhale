@@ -30,7 +30,7 @@ import type { SlotStatus } from '@ws/shared';
 import { assertNotObserve } from './core/observe.ts';
 import { transcriptOk } from './ledger.ts';
 import { FULL, LOGIN_VARS, accountsState, MAC, load, prepareProfile, primaryId } from './core/accounts.ts';
-import { MOVED, NEW_PRIMARY, accountOf, endGoOn, isResident, mustLeave, pausedWhy, routeFor, setAccountOf } from './core/accountRoute.ts';
+import { CUT_OFF, MOVED, NEW_PRIMARY, accountOf, endGoOn, isResident, mustLeave, pausedWhy, routeFor, setAccountOf } from './core/accountRoute.ts';
 import { CONNECTOR, notHere, pass, unwrap, useOwn } from './core/accountConnector.ts';
 import { accountsDir, readings } from './core/accountUsage.ts';
 import { ask as busAsk } from './core/bus.ts';
@@ -423,10 +423,17 @@ async function endProcess(r: Row, midTurn = false) {
   await closeIt(r);
   if (r.target) await tmux(['kill-window', '-t', r.target]);
   setDoing(r.id, null);
+  await endLeft(mine, table);
+}
+
+/** Ends these processes of `table`, when they are still there. */
+async function endLeft(mine: string[], table: Proc[]) {
   if (!mine.length) return;
   // Only the ones that are still what they were: a number can be another process's by now.
   const left = async () => { const t = await readProcesses(); return t.filter((p) => mine.includes(p.pid) && table.some((x) => x.pid === p.pid && x.cmd === p.cmd)).map((p) => p.pid); };
-  await run('kill', ['-TERM', ...mine]);
+  const still = await left();
+  if (!still.length) return;
+  await run('kill', ['-TERM', ...still]);
   for (let i = 0; i < 10; i++) { if (!(await left()).length) return; await pause(200); }
   const stuck = await left();
   if (stuck.length) await run('kill', ['-KILL', ...stuck]);
@@ -503,7 +510,7 @@ function upNextWaiting(awake: Set<string>): string[] {
 /** Could LazyWhale wake this session now without breaking the limit? A session already awake always can take a message, unless tasks are paused for quota. */
 export async function canWake(id: string): Promise<boolean> {
   const task = getRow(id)?.task ?? null;
-  if (closing.has(id) || pausedWhy(id, task)) return false;
+  if (quitting || closing.has(id) || pausedWhy(id, task)) return false;
   // A resident task is awake all the time and holds no slot. Closed because another account became the primary, it
   // comes back at once, however busy the Mac is: nobody watches while it is away.
   if (task && isResident(task)) return true;
@@ -659,6 +666,7 @@ export const sendProblem = (id: string) => failedSends.get(id)?.why;
  * One session's messages go in as one paste. Every 15 s, and right after a session goes to sleep.
  */
 export async function deliverQueued(): Promise<number> {
+  if (quitting) return 0;
   if (delivering) { askedAgain = true; return 0; }
   delivering = true; askedAgain = false;
   let n = 0;
@@ -780,6 +788,61 @@ export async function leaveAccount(account: string) {
   } finally { balancing = false; }
   changed('sessions');
   void deliverQueued();
+}
+
+/** The app was quit: every session is being ended, and none starts any more. */
+let quitting = false;
+export const isQuitting = () => quitting;
+/**
+ * Ends every session and everything it started ("Quit" in the Mac app). Conversations stay; a task in the middle of its
+ * work, or kept awake, gets a message that waits for the next start (deliverQueued). The others sleep until they are
+ * needed. Nothing is lost when this is cut short: what it did not get to is found at the next start (pickUpCutOff).
+ */
+export async function endAll(ms = 25_000): Promise<number> {
+  quitting = true;
+  const rows = (db.prepare("SELECT * FROM sessions WHERE target IS NOT NULL AND role != 'retired'").all() as Row[]);
+  const table = await readProcesses();
+  const panes = (await tmux(['list-panes', '-a', '-F', '#{pane_pid}'])).stdout.split('\n').filter(Boolean);
+  const mine = below(table, panes).map((p) => p.pid);
+  let n = 0;
+  const all = Promise.all(rows.map(async (row) => {
+    try {
+      await resuming.get(row.id)?.catch(quiet);
+      while (closing.has(row.id)) await pause(200);
+      row = getRow(row.id) ?? row;
+      if (!(await hasTarget(row.target!)) || !(await claudeRunning(row.id))) return;
+      const busy = row.state === 'working';
+      const words = row.task ? [...(busy && !foreign(row) ? unreadMessages(row) : []), ...(busy || isResident(row.task) ? [CUT_OFF('quit', busy)] : [])] : [];
+      // Kept before it is stopped, so that a stop halfway through does not lose it.
+      for (const text of words) queueMessage(row.id, { text, notify: false });
+      await sleepRow(row, busy);
+      n++;
+    } catch (e) { log.warn(`${row.task ?? row.id} not ended cleanly:`, e); }
+  }));
+  await Promise.race([all, pause(ms)]);
+  await tmux(['kill-server']);
+  await endLeft(mine, table);
+  return n;
+}
+
+/**
+ * At the start: sessions that were at work, and watchers, whose process ended without LazyWhale (the Mac restarted, the
+ * app was ended by force). They go on by themselves, told to look first at what is already done.
+ */
+export async function pickUpCutOff(): Promise<number> {
+  let n = 0;
+  const rows = db.prepare("SELECT s.* FROM sessions s JOIN tasks t ON t.id = s.task WHERE s.target IS NOT NULL AND s.role != 'retired' AND t.state IN ('running', 'waiting', 'sleeping') AND (s.state = 'working' OR (t.resident = 1 AND s.state != 'stopped'))").all() as Row[];
+  for (const r of rows) {
+    if (spokenTo(r.id) || (await hasTarget(r.target!)) || (await claudeRunning(r.id))) continue;
+    // LazyWhale ended it itself and was cut short: its message waits already.
+    if (isAsleep(r.id)) { update(r.id, { state: 'stopped' }); continue; }
+    setAsleep(r.id, true);
+    queueMessage(r.id, { text: CUT_OFF('gone', r.state === 'working'), notify: false });
+    update(r.id, { state: 'stopped' });
+    n++;
+  }
+  if (n) log.info(`${n} session${n === 1 ? '' : 's'} ended without LazyWhale: ${n === 1 ? 'it goes' : 'they go'} on`);
+  return n;
 }
 
 /** A terminal attached to the task's own tmux session (not one of the page's view sessions). */
@@ -964,6 +1027,7 @@ export function resumeSession(id: string): Promise<SessionSummary> {
   const p = (async () => {
     // It is being closed: what opens now would be closed with it.
     while (closing.has(id)) await pause(200);
+    if (quitting) throw new Error(tr('sessions.lazywhaleIsClosing'));
     return resumeNow(id);
   })().finally(() => resuming.delete(id));
   resuming.set(id, p);
@@ -1073,6 +1137,7 @@ async function resumeNow(id: string): Promise<SessionSummary> {
 
 /** Starts a task's session in its workdir with the task role and the kickoff prompt. */
 export async function startSession(opts: { task: string | null; cwd: string; prompt?: string; role?: string; agent?: string; title: string; name?: string; kind?: string; executor?: string; id?: string; prev?: string }): Promise<SessionSummary> {
+  if (quitting) throw new Error(tr('sessions.lazywhaleIsClosing'));
   const id = opts.id ?? randomUUID();
   if (opts.role) writeFileSync(join(sessDir, `${id}.role`), opts.role);
   if (opts.executor && opts.executor !== CLAUDE) return startForeign(id, { ...opts, executor: opts.executor });

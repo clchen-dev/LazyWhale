@@ -365,10 +365,10 @@ export function useLiveEvents() {
     let ws: WebSocket | null = null;
     let timer: number | undefined;
     let back: number | undefined;
-    let leaving = false;
+    let leaving: Leaving | null = null;
     let attempt = 0;
     const left = (why: Leaving | null) => {
-      leaving = why !== null; setLeaving(why);
+      leaving = why; setLeaving(why);
       window.clearTimeout(back);
       if (why) back = window.setTimeout(() => left(null), LEAVING_MS);
     };
@@ -399,6 +399,8 @@ export function useLiveEvents() {
       ws.onclose = () => {
         if (stopped) return;
         setConnection('down');
+        // It was quit: nothing to wait for.
+        if (leaving === 'quit') left(null);
         // Refused, or the server is away: it says which.
         if (!opened) { void checkBrowser(); void checkPage(); }
         attempt += 1;
