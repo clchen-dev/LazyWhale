@@ -1,0 +1,11 @@
+{
+  "productName": "LazyWhale",
+  "version": "0.1.0",
+  "identifier": "local.lazywhale.mac",
+  "build": { "frontendDist": "ui" },
+  "app": { "withGlobalTauri": true, "windows": [] },
+  "bundle": {
+    "active": true, "targets": ["app"], "icon": ["icons/icon.icns"],
+    "macOS": { "signingIdentity": "-", "minimumSystemVersion": "13.5", "infoPlist": "Extra.plist", "hardenedRuntime": false }
+  }
+}

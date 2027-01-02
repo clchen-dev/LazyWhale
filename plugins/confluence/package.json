@@ -1,0 +1,57 @@
+{
+  "name": "@lazywhale/confluence",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "keywords": ["confluence", "atlassian", "wiki"],
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.7"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*"
+  },
+  "lazywhale": {
+    "id": "lazywhale.confluence",
+    "displayName": "%manifest.displayName%",
+    "description": "%manifest.description%",
+    "readOnly": true,
+    "permissions": [
+      "connectors.provide",
+      "apps.read"
+    ],
+    "contributes": {
+      "connectors": [
+        {
+          "id": "atlassian",
+          "parts": [
+            {
+              "id": "confluence",
+              "title": "Confluence",
+              "reads": [
+                "%manifest.atlassian.parts.confluence.reads.1%"
+              ],
+              "watch": {
+                "every": [
+                  30,
+                  60
+                ],
+                "offHours": [
+                  60,
+                  60
+                ],
+                "deadline": 300,
+                "unseenSlower": 5
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "config": [
+      "me.jiraAccountId",
+      "signals.jiraSite",
+      "signals.jiraClaudeEveryMin"
+    ]
+  }
+}

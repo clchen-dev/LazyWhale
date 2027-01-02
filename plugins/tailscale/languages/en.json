@@ -1,0 +1,12 @@
+{
+  "$language": {
+    "name": "English",
+    "english": "English",
+    "locale": "en-US"
+  },
+  "couldNotConnect": "Tailscale did not connect: {message}",
+  "couldNotOpen": "Tailscale could not be opened. Open it yourself from the Applications folder.",
+  "httpsIsNotReady": "HTTPS is not turned on for your Tailscale network yet",
+  "manifest.description": "Use LazyWhale on your phone, from anywhere, over Tailscale. Only your own devices can open it; the internet cannot.",
+  "manifest.displayName": "Remote access"
+}

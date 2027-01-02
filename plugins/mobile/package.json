@@ -1,0 +1,25 @@
+{
+  "name": "@lazywhale/mobile",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "keywords": ["phone"],
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.9"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*"
+  },
+  "lazywhale": {
+    "id": "lazywhale.mobile",
+    "displayName": "%manifest.displayName%",
+    "description": "%manifest.description%",
+    "readOnly": true,
+    "contributes": {
+      "pages": [
+        "phone"
+      ]
+    }
+  }
+}

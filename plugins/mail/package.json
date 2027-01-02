@@ -1,0 +1,107 @@
+{
+  "name": "@lazywhale/mail",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "keywords": ["mail", "gmail", "qq"],
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.7"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*"
+  },
+  "lazywhale": {
+    "id": "lazywhale.mail",
+    "displayName": "%manifest.displayName%",
+    "description": "%manifest.description%",
+    "readOnly": true,
+    "permissions": [
+      "connectors.provide",
+      "apps.read"
+    ],
+    "contributes": {
+      "connectors": [
+        {
+          "id": "mygmail",
+          "title": "%manifest.mygmail.title%",
+          "category": "mail",
+          "signIn": [
+            "code"
+          ],
+          "form": {
+            "example": "name@gmail.com",
+            "code": "%manifest.mygmail.form.code%",
+            "url": "https://myaccount.google.com/apppasswords",
+            "steps": [
+              "%manifest.mygmail.form.steps.1%",
+              "%manifest.mygmail.form.steps.2%",
+              "%manifest.mygmail.form.steps.3%"
+            ]
+          },
+          "parts": [
+            {
+              "id": "mygmail",
+              "title": "%manifest.mygmail.parts.mygmail.title%",
+              "reads": [
+                "%manifest.mygmail.parts.mygmail.reads.1%"
+              ],
+              "watch": {
+                "every": [
+                  5,
+                  15
+                ],
+                "offHours": [
+                  10,
+                  30
+                ],
+                "deadline": 120
+              }
+            }
+          ]
+        },
+        {
+          "id": "qqmail",
+          "title": "%manifest.qqmail.title%",
+          "category": "mail",
+          "signIn": [
+            "code"
+          ],
+          "form": {
+            "example": "name@qq.com",
+            "code": "%manifest.qqmail.form.code%",
+            "url": "https://mail.qq.com/",
+            "steps": [
+              "%manifest.qqmail.form.steps.1%",
+              "%manifest.qqmail.form.steps.2%",
+              "%manifest.qqmail.form.steps.3%"
+            ]
+          },
+          "parts": [
+            {
+              "id": "qqmail",
+              "title": "%manifest.qqmail.parts.qqmail.title%",
+              "reads": [
+                "%manifest.qqmail.parts.qqmail.reads.1%"
+              ],
+              "watch": {
+                "every": [
+                  5,
+                  15
+                ],
+                "offHours": [
+                  10,
+                  30
+                ],
+                "deadline": 120
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "config": [
+      "signals.gmailIgnoreFrom"
+    ]
+  }
+}

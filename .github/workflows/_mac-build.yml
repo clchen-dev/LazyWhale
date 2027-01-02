@@ -1,0 +1,64 @@
+# A part, used by release.yml: builds the Mac app for both chips, and signs it when there is an Apple account.
+# Gives the artifacts "mac-arm64" and "mac-x64": a disk image and the packed engine each.
+name: 'Part: Build the Mac app'
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    name: ${{ matrix.name }}
+    strategy:
+      # What goes wrong on one chip says nothing of the other.
+      fail-fast: false
+      matrix:
+        include:
+          # The app runs on macOS 13 and newer whatever it is built on (MACOSX_DEPLOYMENT_TARGET in mac-app.sh).
+          - { name: Apple chip, chip: arm64, runner: macos-26 }
+          - { name: Intel, chip: x64, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache: npm
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            app/mac/target
+          key: mac-app-${{ matrix.runner }}-${{ hashFiles('app/mac/Cargo.lock') }}
+      - name: Build the page
+        run: scripts/ci.sh page
+      - name: Get the certificate ready
+        if: vars.APPLE_SIGN_ID != ''
+        env:
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: scripts/release/certificate.sh
+      - name: Build and sign the app
+        env:
+          VERSION: ${{ inputs.version }}
+          SIGN_ID: ${{ vars.APPLE_SIGN_ID }}
+        run: |
+          [[ -z $SIGN_ID ]] || export LAZYWHALE_SIGN_ID=$SIGN_ID
+          scripts/mac-app.sh "$VERSION" out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-${{ matrix.chip }}
+          path: out/*
+          overwrite: true
+          # As long as a run can be run again: Apple may take days, and is then asked about these very files.
+          retention-days: 30
+          compression-level: 0

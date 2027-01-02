@@ -1,0 +1,13 @@
+{
+  "$language": {
+    "name": "简体中文",
+    "english": "Simplified Chinese",
+    "locale": "zh-CN"
+  },
+  "manifest.atlassian.parts.jira.reads.1": "指派给你的工单及其变化",
+  "manifest.atlassian.parts.jira.reads.2": "提到你的评论",
+  "manifest.description": "读取指派给你的工单及其评论，以及提到你的评论。",
+  "manifest.displayName": "Jira",
+  "otherYesOther": "{hasAuthor, select, yes {{author}} other {有人}} {hasMention, select, yes {在 {key} 中 @了你} other {评论了你的工单 {key}}}：{summary}",
+  "wasAssignedToYou": "{key} 已指派给你：{summary}"
+}

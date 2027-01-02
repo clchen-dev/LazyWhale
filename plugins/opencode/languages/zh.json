@@ -1,0 +1,32 @@
+{
+  "$language": {
+    "name": "简体中文",
+    "english": "Simplified Chinese",
+    "locale": "zh-CN"
+  },
+  "and": "、",
+  "connectionClosed": "与 OpenCode 的连接断开了。再发一次消息，懒鲸会重新启动 OpenCode。",
+  "doesNotAnswer": "OpenCode 没有及时回应（{method}）。",
+  "doesNotListen": "OpenCode 已启动，但连不上：{problem}",
+  "freeIsUsedUp": "这个 OpenCode 免费模型的额度暂时用完了。可以到“设置 → 模型”换另一个免费模型，或登录有 Go 订阅的账号。",
+  "gaveNoAnswer": "OpenCode 没有给出回答。",
+  "gaveNoConversation": "OpenCode 没有打开对话。",
+  "manifest.description": "让懒鲸用 OpenCode 工作：不用账号就能用 OpenCode 的免费模型，也可以用你 OpenCode 账号的 Go 订阅，或你填了 API key 的模型。它在懒鲸的沙箱中工作；对外发送的内容仍需你批准。",
+  "manifest.displayName": "OpenCode",
+  "mayLearn": "模型方可能用你发送的内容改进模型",
+  "noAnswerInTime": "OpenCode 没有及时回答。",
+  "noModels": "OpenCode 没有给出这里能用的模型。可能是现在连不上 OpenCode，请稍后再检查一次。",
+  "noSandbox": "这台 Mac 没能建立 OpenCode 运行所需的沙箱，所以没有启动它。",
+  "noSuchModel": "OpenCode 现在没有你选的模型 {model}。请到“设置 → 模型”换一个。",
+  "notConnectedToThis": "尚未连接到这个 OpenCode。",
+  "notSignedInInTime": "10 分钟内没有完成登录，请再试一次。",
+  "opencodeDidNotSay": "没能从 OpenCode 读到登录的账号，请稍后再检查一次。",
+  "opencodeHasNotBeen": "懒鲸尚未测试过 OpenCode {version}，已测试的版本是 {TESTED}。",
+  "opencodeHasNotBeenTested": "懒鲸尚未测试过 OpenCode {version}。",
+  "opencodeIsNotInstalled": "这台 Mac 上没有安装 OpenCode。",
+  "signInDidNotWork": "OpenCode 那边没有完成登录，请再试一次。",
+  "signInIsOver": "OpenCode 账号的登录已失效。请到“设置 → 模型”重新登录。",
+  "signOutDidNotWork": "OpenCode 仍处于登录状态，请再试一次。",
+  "theOpencodeProcessStopped": "OpenCode 已停止运行。发送一条消息即可重新启动。",
+  "thereIsNoModel": "没有可用的模型 API。"
+}

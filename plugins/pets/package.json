@@ -1,0 +1,56 @@
+{
+  "name": "@lazywhale/pets",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "keywords": ["pet", "desktop"],
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.7"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*",
+    "@lazywhale/pets-contract": "*"
+  },
+  "lazywhale": {
+    "id": "lazywhale.pets",
+    "displayName": "%manifest.displayName%",
+    "description": "%manifest.description%",
+    "enabledByDefault": false,
+    "activationEvents": [
+      "onStartup"
+    ],
+    "settings": [
+      "petWhere",
+      "pet"
+    ],
+    "config": [
+      "root",
+      "port",
+      "dataDir",
+      "ui.petsBuiltinDir",
+      "ui.petsDir"
+    ],
+    "contributes": {
+      "commands": [
+        "view",
+        "retry",
+        {
+          "name": "frame",
+          "file": "out"
+        }
+      ],
+      "schedules": [
+        {
+          "id": "window",
+          "everyMs": 5000,
+          "firstMs": 3000
+        },
+        {
+          "id": "spin",
+          "everyMs": 60000
+        }
+      ]
+    }
+  }
+}

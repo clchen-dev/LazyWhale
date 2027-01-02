@@ -1,0 +1,52 @@
+{
+  "name": "@lazywhale/codex",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "keywords": ["codex", "openai", "chatgpt"],
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.16"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*",
+    "ws": "^8.22.0"
+  },
+  "lazywhale": {
+    "id": "lazywhale.codex",
+    "displayName": "%manifest.displayName%",
+    "description": "%manifest.description%",
+    "activationEvents": [
+      "onStartup"
+    ],
+    "permissions": [
+      "executors.provide"
+    ],
+    "contributes": {
+      "executors": [
+        {
+          "id": "codex",
+          "title": "Codex",
+          "service": "https://chatgpt.com",
+          "terminal": true,
+          "install": {
+            "version": "0.180.0",
+            "command": "npm install -g @openai/codex@0.180.0",
+            "arm64": {
+              "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-arm64.tgz",
+              "bytes": 147801584,
+              "integrity": "sha512-19IG8fNGmwNPqdkP9EusfDJKCP1iexr+WqpgUMSBD5fSstK25p4G+g4w43G1Mlu286PI+nFEDWyA1bjVSTxAJA==",
+              "file": "package/vendor/aarch64-apple-darwin/bin/codex"
+            },
+            "x64": {
+              "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-x64.tgz",
+              "bytes": 159255419,
+              "integrity": "sha512-ActayWiZ1sOVQCZkZEMFzRB5eEYi8Baiesav+QLZSkwjH8ZTPMRVVM/9mRkHRXv0LYdsjYrEr8okKSPNiqmHCA==",
+              "file": "package/vendor/x86_64-apple-darwin/bin/codex"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

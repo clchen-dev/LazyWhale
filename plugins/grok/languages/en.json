@@ -1,0 +1,23 @@
+{
+  "$language": {
+    "name": "English",
+    "english": "English",
+    "locale": "en-US"
+  },
+  "and": ", ",
+  "connectionClosed": "The connection to Grok was lost. Send your message again; LazyWhale starts Grok again for it.",
+  "doesNotAnswer": "Grok did not answer in time ({method}).",
+  "doesNotListen": "Grok was started but cannot be reached: {problem}",
+  "gaveNoConversation": "Grok did not open a conversation.",
+  "grokHasNotBeen": "Grok {version} has not been tested with LazyWhale; {TESTED} has.",
+  "grokHasNotBeenTested": "Grok {version} has not been tested with LazyWhale.",
+  "grokIsNotInstalled": "Grok is not installed on this Mac.",
+  "grokIsNotSigned": "Grok is not signed in. Run this once in a terminal: {how}",
+  "manifest.description": "Lets a task run on your Grok account. Grok works in a sandbox that reaches only Grok's own servers, and its commands run without network; what goes out waits for you.",
+  "manifest.displayName": "Grok",
+  "noSandbox": "This Mac could not set up the sandbox Grok runs in, so it was not started.",
+  "notConnectedToThis": "Not connected to this Grok.",
+  "notSignedInInTime": "You did not sign in within 10 minutes. Try again.",
+  "signInDidNotWork": "Grok did not finish the sign-in. Try again.",
+  "theGrokProcessStopped": "The Grok process stopped. A message starts it again."
+}

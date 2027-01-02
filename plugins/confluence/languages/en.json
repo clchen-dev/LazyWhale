@@ -1,0 +1,13 @@
+{
+  "$language": {
+    "name": "English",
+    "english": "English",
+    "locale": "en-US"
+  },
+  "commentedOnYourConfluence": "{who} commented on your Confluence page \"{pageTitle}\"",
+  "manifest.atlassian.parts.confluence.reads.1": "Pages and comments that mention you",
+  "manifest.description": "Reads pages and comments that mention you, and comments on your pages.",
+  "manifest.displayName": "Confluence",
+  "mentionedYouOnThe": "{who} mentioned you on the Confluence page \"{pageTitle}\"",
+  "someone": "Someone"
+}

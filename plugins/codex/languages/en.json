@@ -1,0 +1,27 @@
+{
+  "$language": {
+    "name": "English",
+    "english": "English",
+    "locale": "en-US"
+  },
+  "and": ", ",
+  "codexDoesNotRun": "Codex does not run within LazyWhale's limits, so it was not started: {what}",
+  "codexGaveNoUsage": "Codex gave no usage. It has none to give when signed in with an API key, only with a ChatGPT account.",
+  "codexHasNotBeen": "Codex {version} has not been tested with LazyWhale; {TESTED} has.",
+  "codexHasNotBeenTested": "Codex {version} has not been tested with LazyWhale.",
+  "codexIsNotInstalled": "Codex is not installed on this Mac.",
+  "codexIsNotSigned": "Codex is not signed in. Open the setup guide and press Sign in.",
+  "connectionClosed": "The connection to Codex was lost. Send your message again; LazyWhale starts Codex again for it.",
+  "doesNotAnswer": "Codex did not answer in time ({method}).",
+  "doesNotListen": "Codex was started but cannot be reached: {problem}",
+  "gaveNoConversation": "Codex did not open a conversation.",
+  "manifest.description": "Codex does the work in your tasks, in a sandbox without network. It asks LazyWhale before every step; what goes out waits for you.",
+  "manifest.displayName": "Codex",
+  "noAnswerInTime": "Codex did not answer in time.",
+  "notConnectedToThis": "Not connected to this Codex.",
+  "notOnThisScreen": "This is changed on the task's page in LazyWhale, not here.",
+  "notSignedInInTime": "You did not sign in within 10 minutes. Try again.",
+  "signInDidNotWork": "ChatGPT did not finish the sign-in. Try again.",
+  "signInIsOver": "Codex is no longer signed in: its sign-in has ended. Sign in again in Settings → Models, then send your message again.",
+  "theCodexProcessStopped": "The Codex process stopped. A message starts it again."
+}

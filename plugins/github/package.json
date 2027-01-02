@@ -1,0 +1,56 @@
+{
+  "name": "@lazywhale/github",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "keywords": ["github", "pull requests", "code"],
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.7"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*"
+  },
+  "lazywhale": {
+    "id": "lazywhale.github",
+    "displayName": "%manifest.displayName%",
+    "description": "%manifest.description%",
+    "readOnly": true,
+    "permissions": [
+      "connectors.provide"
+    ],
+    "contributes": {
+      "connectors": [
+        {
+          "id": "github",
+          "title": "GitHub",
+          "category": "code",
+          "signIn": [
+            "cli"
+          ],
+          "parts": [
+            {
+              "id": "github",
+              "title": "GitHub",
+              "reads": [
+                "%manifest.github.parts.github.reads.1%",
+                "%manifest.github.parts.github.reads.2%"
+              ],
+              "watch": {
+                "every": [
+                  5,
+                  30
+                ],
+                "offHours": [
+                  15,
+                  60
+                ],
+                "deadline": 120
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

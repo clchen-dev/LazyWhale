@@ -1,0 +1,98 @@
+{
+  "name": "@lazywhale/voice",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "keywords": ["voice", "speech"],
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.7"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*",
+    "@lazywhale/voice-contract": "*"
+  },
+  "lazywhale": {
+    "id": "lazywhale.voice",
+    "displayName": "%manifest.displayName%",
+    "description": "%manifest.description%",
+    "activationEvents": [
+      "onStartup"
+    ],
+    "permissions": [
+      "tasks.read",
+      "models.use",
+      "work.read"
+    ],
+    "settings": [
+      "voiceEngine"
+    ],
+    "config": [
+      "voice",
+      "dataDir",
+      "root",
+      "workspace.repo",
+      "status.areas"
+    ],
+    "contributes": {
+      "settings": [
+        {
+          "key": "lang",
+          "type": "choice",
+          "default": "auto",
+          "options": [
+            {
+              "value": "auto",
+              "label": "%manifest.setting.lang.auto%"
+            },
+            {
+              "value": "zh",
+              "label": "%manifest.setting.lang.zh%"
+            },
+            {
+              "value": "en",
+              "label": "%manifest.setting.lang.en%"
+            }
+          ],
+          "title": "%manifest.setting.lang.title%",
+          "description": "%manifest.setting.lang.description%"
+        },
+        {
+          "key": "polish",
+          "type": "boolean",
+          "default": false,
+          "title": "%manifest.setting.polish.title%",
+          "description": "%manifest.setting.polish.description%"
+        }
+      ],
+      "commands": [
+        "status",
+        "warm",
+        "install",
+        "dictionary",
+        "entries",
+        "build",
+        "save",
+        {
+          "name": "transcribe",
+          "file": "in",
+          "timeoutMs": 600000
+        },
+        {
+          "name": "retry",
+          "timeoutMs": 600000
+        },
+        {
+          "name": "polish",
+          "timeoutMs": 150000
+        },
+        "recordings",
+        {
+          "name": "audio",
+          "file": "out"
+        },
+        "edited"
+      ]
+    }
+  }
+}

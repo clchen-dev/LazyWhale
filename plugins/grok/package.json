@@ -1,0 +1,42 @@
+{
+  "name": "@lazywhale/grok",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "keywords": ["grok", "xai"],
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.11"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*"
+  },
+  "lazywhale": {
+    "id": "lazywhale.grok",
+    "displayName": "%manifest.displayName%",
+    "description": "%manifest.description%",
+    "activationEvents": [
+      "onStartup"
+    ],
+    "permissions": [
+      "executors.provide"
+    ],
+    "contributes": {
+      "executors": [
+        {
+          "id": "grok",
+          "title": "Grok",
+          "service": "https://grok.com",
+          "box": {
+            "hosts": [
+              "x.ai",
+              "grok.com",
+              "cursor.com",
+              "cursor.sh"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "name": "@lazywhale/slack",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "keywords": ["slack", "chat"],
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.10"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*"
+  },
+  "lazywhale": {
+    "id": "lazywhale.slack",
+    "displayName": "%manifest.displayName%",
+    "description": "%manifest.description%",
+    "readOnly": true,
+    "permissions": [
+      "connectors.provide",
+      "apps.read"
+    ],
+    "contributes": {
+      "connectors": [
+        {
+          "id": "slack",
+          "title": "Slack",
+          "category": "chat",
+          "signIn": [
+            "claude",
+            "token"
+          ],
+          "setup": [
+            {
+              "key": "me.slackUserId",
+              "title": "%manifest.slack.setup.id.title%",
+              "steps": [
+                "%manifest.slack.setup.id.1%",
+                "%manifest.slack.setup.id.2%",
+                "%manifest.slack.setup.id.3%"
+              ],
+              "example": "U0123ABCDEF",
+              "pattern": "(?<=^|/team/)(?!U0+$)[UW][A-Z0-9]{3,}$"
+            }
+          ],
+          "parts": [
+            {
+              "id": "slack",
+              "title": "%manifest.slack.parts.slack.title%",
+              "reads": [
+                "%manifest.slack.parts.slack.reads.1%"
+              ],
+              "watch": {
+                "every": [
+                  2,
+                  10
+                ],
+                "offHours": [
+                  5,
+                  30
+                ],
+                "deadline": 300
+              }
+            },
+            {
+              "id": "channels",
+              "title": "%manifest.slack.parts.channels.title%",
+              "reads": [
+                "%manifest.slack.parts.channels.reads.1%"
+              ],
+              "shownAs": "slack",
+              "needs": "signals.slackChannels",
+              "watch": {
+                "every": [
+                  1,
+                  1
+                ],
+                "offHours": [
+                  1,
+                  1
+                ],
+                "deadline": 90
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "config": [
+      "me.slackUserId",
+      "me.name",
+      "signals.slackDomain",
+      "signals.slackThreadsMax",
+      "signals.slackThreadsEveryMin",
+      "signals.slackChannels"
+    ]
+  }
+}

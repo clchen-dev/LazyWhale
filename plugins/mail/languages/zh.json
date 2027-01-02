@@ -1,0 +1,27 @@
+{
+  "$language": {
+    "name": "简体中文",
+    "english": "Simplified Chinese",
+    "locale": "zh-CN"
+  },
+  "copiedYouOn": "{who} 的邮件抄送了你：{subject}",
+  "emailedYou": "{who} 给你发了邮件：{subject}",
+  "manifest.description": "直接连接 QQ 邮箱和个人 Gmail，读取发给你和抄送你的邮件，以及你参与的邮件中的回复。",
+  "manifest.displayName": "邮箱",
+  "manifest.mygmail.form.code": "应用专用密码",
+  "manifest.mygmail.form.steps.1": "Google 账号需要先开启两步验证。",
+  "manifest.mygmail.form.steps.2": "打开应用专用密码页面，新建一个，名称任意。",
+  "manifest.mygmail.form.steps.3": "将得到的 16 位密码填在下方。它不是你的 Google 密码，随时可以在同一页面删除。",
+  "manifest.mygmail.parts.mygmail.reads.1": "收件箱中需要你查看或回复的邮件，不含推广、社交和自动发送的邮件",
+  "manifest.mygmail.parts.mygmail.title": "个人 Gmail",
+  "manifest.mygmail.title": "个人 Gmail",
+  "manifest.qqmail.form.code": "授权码",
+  "manifest.qqmail.form.steps.1": "登录网页版 QQ 邮箱，进入 设置 → 账号与安全 → 安全设置。",
+  "manifest.qqmail.form.steps.2": "开启 POP3/IMAP/SMTP 服务，生成授权码。",
+  "manifest.qqmail.form.steps.3": "将授权码填在下方。它不是你的 QQ 密码；修改 QQ 密码后需要重新生成。",
+  "manifest.qqmail.parts.qqmail.reads.1": "收件箱中需要你查看或回复的邮件，不含自动发送的邮件",
+  "manifest.qqmail.parts.qqmail.title": "QQ 邮箱",
+  "manifest.qqmail.title": "QQ 邮箱",
+  "noSubject": "（无主题）",
+  "repliedInAnEmail": "{who} 在你参与的邮件中回复：{subject}"
+}

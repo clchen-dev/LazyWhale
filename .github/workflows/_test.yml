@@ -1,0 +1,34 @@
+# A part, used by ci.yml and release.yml: typecheck, page build and tests, on Linux.
+# It may run a pull request's own code, so it gets no secret, may only read, and shares no cache with a release.
+name: 'Part: Test'
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to test; without it, the one the caller runs for
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Install tmux
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq tmux
+      - name: Typecheck
+        run: scripts/ci.sh types
+      - name: Build the page
+        run: scripts/ci.sh page
+      - name: Run the tests
+        run: scripts/ci.sh tests

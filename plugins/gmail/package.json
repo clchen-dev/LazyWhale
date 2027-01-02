@@ -1,0 +1,69 @@
+{
+  "name": "@lazywhale/gmail",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "keywords": ["gmail", "mail", "google"],
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.10"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*"
+  },
+  "lazywhale": {
+    "id": "lazywhale.gmail",
+    "displayName": "%manifest.displayName%",
+    "description": "%manifest.description%",
+    "readOnly": true,
+    "permissions": [
+      "connectors.provide",
+      "apps.read"
+    ],
+    "contributes": {
+      "connectors": [
+        {
+          "id": "gmail",
+          "title": "Gmail",
+          "category": "mail",
+          "signIn": [
+            "claude"
+          ],
+          "setup": [
+            {
+              "key": "me.email",
+              "title": "%manifest.gmail.setup.email.title%",
+              "example": "you@gmail.com",
+              "pattern": "[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+"
+            }
+          ],
+          "parts": [
+            {
+              "id": "gmail",
+              "title": "Gmail",
+              "reads": [
+                "%manifest.gmail.parts.gmail.reads.1%"
+              ],
+              "watch": {
+                "every": [
+                  5,
+                  30
+                ],
+                "offHours": [
+                  15,
+                  60
+                ],
+                "deadline": 300,
+                "unseenSlower": 3
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "config": [
+      "me.email",
+      "signals.gmailIgnoreFrom"
+    ]
+  }
+}

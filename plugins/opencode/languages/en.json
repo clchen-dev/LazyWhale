@@ -1,0 +1,32 @@
+{
+  "$language": {
+    "name": "English",
+    "english": "English",
+    "locale": "en-US"
+  },
+  "and": ", ",
+  "connectionClosed": "The connection to OpenCode was lost. Send your message again; LazyWhale starts OpenCode again for it.",
+  "doesNotAnswer": "OpenCode did not answer in time ({method}).",
+  "doesNotListen": "OpenCode was started but cannot be reached: {problem}",
+  "freeIsUsedUp": "The free usage of this OpenCode model is used up for now. Choose another free model in Settings → Models, or sign in with an account that has the Go subscription.",
+  "gaveNoAnswer": "OpenCode gave no answer.",
+  "gaveNoConversation": "OpenCode did not open a conversation.",
+  "manifest.description": "Lets LazyWhale work with OpenCode: on OpenCode's free models without an account, on the Go subscription of your OpenCode account, or on a model API you added with a key. It works in LazyWhale's sandbox; what goes out waits for you.",
+  "manifest.displayName": "OpenCode",
+  "mayLearn": "Its maker may use what you send to improve it",
+  "noAnswerInTime": "OpenCode did not answer in time.",
+  "noModels": "OpenCode lists no model that can be used here. It may not be reachable now; check again in a moment.",
+  "noSandbox": "This Mac could not set up the sandbox OpenCode runs in, so it was not started.",
+  "noSuchModel": "OpenCode no longer has the model {model} for you. Choose another one in Settings → Models.",
+  "notConnectedToThis": "Not connected to this OpenCode.",
+  "notSignedInInTime": "You did not sign in within 10 minutes. Try again.",
+  "opencodeDidNotSay": "OpenCode did not say which account it is signed in to. Check again in a moment.",
+  "opencodeHasNotBeen": "OpenCode {version} has not been tested with LazyWhale; {TESTED} has.",
+  "opencodeHasNotBeenTested": "OpenCode {version} has not been tested with LazyWhale.",
+  "opencodeIsNotInstalled": "OpenCode is not installed on this Mac.",
+  "signInDidNotWork": "OpenCode did not finish the sign-in. Try again.",
+  "signInIsOver": "The sign-in to your OpenCode account has ended. Sign in again in Settings → Models.",
+  "signOutDidNotWork": "OpenCode is still signed in. Try again.",
+  "theOpencodeProcessStopped": "The OpenCode process stopped. A message starts it again.",
+  "thereIsNoModel": "There is no model API to run on."
+}

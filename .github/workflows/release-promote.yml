@@ -1,0 +1,38 @@
+# Makes a test version the stable one: Actions -> "Release: make stable" -> Run workflow, with its version (20270101.1).
+# Nothing is built again: people get the very files that were tried as a test version. Installed apps then update to it, and
+# the website offers it, because it is GitHub's "latest" release.
+name: 'Release: make stable'
+run-name: Make ${{ inputs.version }} the stable version
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The test version, such as 20270101.1
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-promote
+
+jobs:
+  promote:
+    name: Make it stable
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the files and make them the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+        run: scripts/release/promote.sh

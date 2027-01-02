@@ -1,0 +1,48 @@
+{
+  "name": "@lazywhale/tailscale",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "keywords": ["phone", "remote"],
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.8"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*"
+  },
+  "lazywhale": {
+    "id": "lazywhale.tailscale",
+    "displayName": "%manifest.displayName%",
+    "description": "%manifest.description%",
+    "enabledByDefault": false,
+    "activationEvents": [
+      "onStartup"
+    ],
+    "permissions": [
+      "remote.open"
+    ],
+    "contributes": {
+      "commands": [
+        "state",
+        "retry",
+        "app",
+        {
+          "name": "connect",
+          "timeoutMs": 40000
+        },
+        "https"
+      ],
+      "schedules": [
+        {
+          "id": "check",
+          "everyMs": 60000,
+          "firstMs": 0
+        }
+      ]
+    },
+    "config": [
+      "port"
+    ]
+  }
+}

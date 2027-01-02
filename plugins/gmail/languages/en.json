@@ -1,0 +1,16 @@
+{
+  "$language": {
+    "name": "English",
+    "english": "English",
+    "locale": "en-US"
+  },
+  "copiedYouOn": "{who} copied you on: {subject}",
+  "emailedYou": "{who} emailed you: {subject}",
+  "gmailNeedsYourAddress": "Your Gmail address is not filled in: Settings → Connectors → Gmail",
+  "manifest.description": "Reads mail that people sent to you, copied you on, or answered in your threads, through Claude's Gmail connection.",
+  "manifest.displayName": "Gmail",
+  "manifest.gmail.parts.gmail.reads.1": "Mail that needs you to read or answer it",
+  "manifest.gmail.setup.email.title": "Gmail address",
+  "noSubject": "(no subject)",
+  "repliedInAnEmail": "{who} replied in an email thread you are in: {subject}"
+}

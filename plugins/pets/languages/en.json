@@ -1,0 +1,10 @@
+{
+  "$language": {
+    "name": "English",
+    "english": "English",
+    "locale": "en-US"
+  },
+  "manifest.description": "LazyWhale as a small character in the page or on the desktop; serves the looks and runs the desktop window.",
+  "manifest.displayName": "Pets",
+  "windowKeepsStopping": "The desktop window keeps stopping: {error}"
+}

@@ -1,0 +1,36 @@
+{
+  "name": "@lazywhale/history",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "keywords": ["history", "export"],
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.7"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*"
+  },
+  "lazywhale": {
+    "id": "lazywhale.history",
+    "displayName": "%manifest.displayName%",
+    "description": "%manifest.description%",
+    "enabledByDefault": true,
+    "activationEvents": [
+      "onStartup"
+    ],
+    "permissions": [
+      "conversations.read"
+    ],
+    "contributes": {
+      "commands": [
+        "state",
+        "check",
+        "start",
+        "cancel",
+        "reveal",
+        "clear"
+      ]
+    }
+  }
+}

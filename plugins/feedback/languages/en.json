@@ -1,0 +1,9 @@
+{
+  "$language": {
+    "name": "English",
+    "english": "English",
+    "locale": "en-US"
+  },
+  "manifest.description": "A page, opened with the button at the bottom left, where you ask for a change to LazyWhale or report a problem. Your own LazyWhale can be changed right away, its developers can be asked on GitHub, or both.",
+  "manifest.displayName": "Requests & feedback"
+}

@@ -1,0 +1,31 @@
+name: A wish
+description: Something you would like LazyWhale to do, or to do differently.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public. Please leave out the names of people and companies, also in screenshots.
+        English or Chinese, both are fine. 中文也可以。
+  - type: textarea
+    id: want
+    attributes:
+      label: What you want to do
+      description: The work you are trying to get done, not only the button you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: way
+    attributes:
+      label: What is in the way today
+      description: How you do it now, and where it gets stuck.
+  - type: textarea
+    id: help
+    attributes:
+      label: What would help
+      description: How it could look or work. A sketch or a screenshot helps.
+  - type: textarea
+    id: version
+    attributes:
+      label: Version and system
+      description: LazyWhale's version is under Settings → About. Say here if you already changed it on your own Mac, and how that went.

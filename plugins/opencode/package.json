@@ -1,0 +1,76 @@
+{
+  "name": "@lazywhale/opencode",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "keywords": ["opencode", "models"],
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.11"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*"
+  },
+  "lazywhale": {
+    "id": "lazywhale.opencode",
+    "displayName": "%manifest.displayName%",
+    "description": "%manifest.description%",
+    "activationEvents": [
+      "onStartup"
+    ],
+    "permissions": [
+      "executors.provide"
+    ],
+    "contributes": {
+      "executors": [
+        {
+          "id": "opencode",
+          "title": "OpenCode (API key)",
+          "box": true,
+          "install": {
+            "version": "2.5.1",
+            "command": "(set -e; cd \"$(mktemp -d)\"; case $(uname -m) in arm64) a=arm64 s=f24bb17c7176a9064827b5098d953583aed4df89b01432ae99abfe3e6068e5ca ;; *) a=x64 s=efc0f085c91830c1de26c9022b1e0f4e620695a66f0ff4dc6070afa0236d14a2 ;; esac; curl -fL --proto '=https' -o o.zip https://github.com/anomalyco/opencode/releases/download/v2.5.1/opencode-darwin-$a.zip; echo \"$s  o.zip\" | shasum -a 256 -c; mkdir -p ~/.local/bin; tar -xf o.zip -C ~/.local/bin; chmod +x ~/.local/bin/opencode)",
+            "arm64": {
+              "url": "https://github.com/anomalyco/opencode/releases/download/v2.5.1/opencode-darwin-arm64.zip",
+              "bytes": 118286994,
+              "integrity": "sha256-8kuxfHF2qQZIJ7UJjZU1g67U34mwFDKumav+PmBo5co=",
+              "file": "opencode"
+            },
+            "x64": {
+              "url": "https://github.com/anomalyco/opencode/releases/download/v2.5.1/opencode-darwin-x64.zip",
+              "bytes": 118561340,
+              "integrity": "sha256-78DwhckYMMHeJskCKx4PTmIGlaZvD/TcYHCvoCNtFKI=",
+              "file": "opencode"
+            }
+          }
+        },
+        {
+          "id": "opencode-go",
+          "title": "OpenCode",
+          "service": "https://opencode.ai",
+          "box": {
+            "hosts": [
+              "opencode.ai"
+            ]
+          },
+          "install": {
+            "version": "2.5.1",
+            "command": "(set -e; cd \"$(mktemp -d)\"; case $(uname -m) in arm64) a=arm64 s=f24bb17c7176a9064827b5098d953583aed4df89b01432ae99abfe3e6068e5ca ;; *) a=x64 s=efc0f085c91830c1de26c9022b1e0f4e620695a66f0ff4dc6070afa0236d14a2 ;; esac; curl -fL --proto '=https' -o o.zip https://github.com/anomalyco/opencode/releases/download/v2.5.1/opencode-darwin-$a.zip; echo \"$s  o.zip\" | shasum -a 256 -c; mkdir -p ~/.local/bin; tar -xf o.zip -C ~/.local/bin; chmod +x ~/.local/bin/opencode)",
+            "arm64": {
+              "url": "https://github.com/anomalyco/opencode/releases/download/v2.5.1/opencode-darwin-arm64.zip",
+              "bytes": 118286994,
+              "integrity": "sha256-8kuxfHF2qQZIJ7UJjZU1g67U34mwFDKumav+PmBo5co=",
+              "file": "opencode"
+            },
+            "x64": {
+              "url": "https://github.com/anomalyco/opencode/releases/download/v2.5.1/opencode-darwin-x64.zip",
+              "bytes": 118561340,
+              "integrity": "sha256-78DwhckYMMHeJskCKx4PTmIGlaZvD/TcYHCvoCNtFKI=",
+              "file": "opencode"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

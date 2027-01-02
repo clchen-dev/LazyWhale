@@ -1,0 +1,19 @@
+name: Set up
+description: Node and LazyWhale's packages. The repository has to be checked out first.
+inputs:
+  cache:
+    description: '"npm" keeps the downloaded packages for the next run. Only for code that is merged.'
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 24
+        cache: ${{ inputs.cache }}
+        cache-dependency-path: app/package-lock.json
+        package-manager-cache: false
+    - name: Install the packages
+      shell: bash
+      working-directory: app
+      run: npm ci --no-audit --no-fund

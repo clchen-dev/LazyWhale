@@ -1,0 +1,29 @@
+{
+  "$language": {
+    "name": "English",
+    "english": "English",
+    "locale": "en-US"
+  },
+  "aThread": "a thread",
+  "channelNotRead": "Could not read {names}: {error}",
+  "hadMoreNewMessages": "#{name} had more new messages than one look reads; some in between were skipped",
+  "manifest.description": "Reads direct messages, mentions of you, replies in your threads, and the channels you watch.",
+  "manifest.displayName": "Slack",
+  "manifest.slack.parts.channels.reads.1": "Watched channels: {n}",
+  "manifest.slack.parts.channels.title": "Watched channels",
+  "manifest.slack.parts.slack.reads.1": "Direct messages and mentions of you",
+  "manifest.slack.parts.slack.title": "Direct messages and mentions",
+  "manifest.slack.setup.id.1": "In Slack, click your picture, then Profile",
+  "manifest.slack.setup.id.2": "Click ⋯, then Copy member ID",
+  "manifest.slack.setup.id.3": "Paste it here. A link to your profile works too",
+  "manifest.slack.setup.id.title": "Slack member ID",
+  "meSlackuseridIsNot": "Your Slack member ID is not filled in: Settings → Connectors → Slack",
+  "mentionedYouIn": "{author} mentioned you in {channel}",
+  "messagedYouDirectly": "{author} messaged you directly",
+  "moreThanOneLook": "There were more new messages than one look reads, so some older ones were left out",
+  "postedIn": "{author} posted in {where}",
+  "readingChannelsNeedsThe": "Reading channels needs the Slack user token (signals.slackVia); there is none",
+  "repliedInAThread": "{author} replied in a {where} thread",
+  "repliedInYesA": "{author} replied in {where2, select, yes {a thread} other {a {where} thread}} you are in",
+  "slackThreadRepliesWere": "Slack thread replies were not read: {error}{hasScope, select, yes { (the token needs channels:history, groups:history, im:history and mpim:history)} other {}}"
+}

@@ -1,0 +1,9 @@
+{
+  "$language": {
+    "name": "简体中文",
+    "english": "Simplified Chinese",
+    "locale": "zh-CN"
+  },
+  "manifest.description": "为手机做的页面：对话、待处理、任务。用手机打开时自动使用；电脑和 iPad 仍是完整页面。",
+  "manifest.displayName": "手机自适应界面"
+}

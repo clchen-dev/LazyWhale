@@ -1,0 +1,209 @@
+{
+  "schema": "lazywhale.pet",
+  "version": 1,
+  "id": "lazywhale",
+  "order": 1,
+  "name": "LazyWhale",
+  "names": {
+    "en": "LazyWhale",
+    "zh": "懒鲸"
+  },
+  "description": "The whale from the LazyWhale logo. It dozes whenever it can, and wakes when something needs you.",
+  "descriptions": {
+    "en": "The whale from the LazyWhale logo. It dozes whenever it can, and wakes when something needs you.",
+    "zh": "LazyWhale 图标上的那条鲸。能睡就睡，有事需要你时会醒来。"
+  },
+  "size": [
+    136,
+    102
+  ],
+  "pixelated": false,
+  "accent": "#6c81d0",
+  "anchor": [
+    0.5,
+    0.92
+  ],
+  "states": {
+    "idle": {
+      "frames": [
+        "idle-1.svg"
+      ],
+      "fps": 1,
+      "motion": "breathe"
+    },
+    "listening": {
+      "frames": [
+        "listening-1.svg",
+        "listening-2.svg"
+      ],
+      "fps": 3,
+      "motion": "lean"
+    },
+    "thinking": {
+      "frames": [
+        "thinking-1.svg",
+        "thinking-2.svg"
+      ],
+      "fps": 2,
+      "motion": "sway"
+    },
+    "talking": {
+      "frames": [
+        "talking-1.svg",
+        "talking-2.svg"
+      ],
+      "fps": 6,
+      "motion": "bob"
+    },
+    "needs-you": {
+      "frames": [
+        "needs-you-1.svg",
+        "needs-you-2.svg"
+      ],
+      "fps": 3,
+      "motion": "hop"
+    },
+    "sleeping": {
+      "frames": [
+        "sleeping-1.svg"
+      ],
+      "fps": 1,
+      "motion": "breathe-slow"
+    },
+    "happy": {
+      "frames": [
+        "happy-1.svg",
+        "happy-2.svg"
+      ],
+      "fps": 4,
+      "motion": "hop"
+    }
+  },
+  "gestures": {
+    "blink": {
+      "frames": [
+        "blink-1.svg",
+        "blink-2.svg",
+        "blink-3.svg"
+      ],
+      "fps": 8
+    },
+    "glance": {
+      "frames": [
+        "glance-1.svg",
+        "glance-2.svg",
+        "glance-3.svg"
+      ],
+      "fps": 3
+    },
+    "flick": {
+      "frames": [
+        "flick-1.svg",
+        "flick-2.svg",
+        "flick-3.svg"
+      ],
+      "fps": 6
+    },
+    "yawn": {
+      "frames": [
+        "yawn-1.svg",
+        "yawn-2.svg",
+        "yawn-3.svg",
+        "yawn-4.svg"
+      ],
+      "fps": 2
+    }
+  },
+  "say": {
+    "en": {
+      "greet-morning": [
+        "Morning! Coffee first, then the board?",
+        "Good morning. I kept watch overnight."
+      ],
+      "greet-afternoon": [
+        "Afternoon! Anything I can take off your plate?"
+      ],
+      "greet-evening": [
+        "Evening. Want a quick look at what is left?",
+        "Still here? I will keep an eye on things."
+      ],
+      "greet-night": [
+        "It is late. I can hold the rest until morning."
+      ],
+      "idle": [
+        "All quiet. I am watching Slack, GitHub and Jira for you.",
+        "Nothing waits on you right now.",
+        "Click me if you want something done."
+      ],
+      "needs-you": [
+        "Something needs your call.",
+        "A card is waiting for you.",
+        "Psst, there is a decision for you."
+      ],
+      "needs-you-long": [
+        "That card is still waiting…",
+        "Someone is still waiting on your answer."
+      ],
+      "thinking": [
+        "Let me think…",
+        "Working on it."
+      ],
+      "answered": [
+        "Done. Here is what I found.",
+        "I have an answer for you."
+      ],
+      "poke": [
+        "Five more minutes…",
+        "I was resting, not sleeping."
+      ],
+      "wake": [
+        "Oh! I was just resting my eyes."
+      ]
+    },
+    "zh": {
+      "greet-morning": [
+        "早！先来杯咖啡，再看一下看板？",
+        "早上好，昨晚我一直盯着呢。"
+      ],
+      "greet-afternoon": [
+        "下午好！有什么可以交给我？"
+      ],
+      "greet-evening": [
+        "晚上好，要不要看看还剩什么？",
+        "还在忙？我帮你盯着。"
+      ],
+      "greet-night": [
+        "很晚了，剩下的我先帮你记着，明早再说。"
+      ],
+      "idle": [
+        "一切安静，我在帮你盯 Slack、GitHub 和 Jira。",
+        "现在没有等你的事。",
+        "想让我做什么，点我就行。"
+      ],
+      "needs-you": [
+        "有件事等你拍板。",
+        "有张卡片在等你。",
+        "嘿，有个决定要你来做。"
+      ],
+      "needs-you-long": [
+        "那张卡片还在等你哦……",
+        "还有人在等你回复。"
+      ],
+      "thinking": [
+        "让我想想……",
+        "正在忙呢。"
+      ],
+      "answered": [
+        "好了，这是我找到的。",
+        "有答案了。"
+      ],
+      "poke": [
+        "再睡五分钟……",
+        "没睡，就是歇一会儿。"
+      ],
+      "wake": [
+        "哦！我刚闭目养神了一下。"
+      ]
+    }
+  }
+}
