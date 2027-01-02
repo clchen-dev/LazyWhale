@@ -10,8 +10,8 @@ import { LOGIN_VARS, MAC, prepareProfile, primaryId } from './accounts.ts';
 import { assertNotObserve } from './observe.ts';
 
 /*
- * One claude.ai report call on the primary account, for a session that runs on another one.
- * Claude Code offers the artifact tools only in an interactive session, so LazyWhale opens one in a tmux window
+ * One claude.ai report call on the primary account, for a session that runs on another one (docs/DESIGN.md "Claude
+ * accounts"). Claude Code offers the artifact tools only in an interactive session, so LazyWhale opens one in a tmux window
  * of its own, in the calling session's folder (publish_files refuses files outside it), and closes it after the call.
  * The gate has judged the call before it gets here (accountConnector.ts `pass`). The helper can make that call and no
  * other: nothing is allowed in it (dontAsk, no settings files) but by its PreToolUse hook, which puts the approved

@@ -21,8 +21,10 @@ db.exec(`
 export interface Tokens { input: number; cacheRead: number; cacheWrite: number; output: number }
 type Four = [number, number, number | null, number | null];
 type Price = [...Four, [number, ...Four][]?];
-const PRICES = JSON.parse(readFileSync(new URL('./apiPrices.json', import.meta.url), 'utf8')) as { at: string; providers: Record<string, Record<string, Price>> };
+const PRICES = JSON.parse(readFileSync(new URL('./apiPrices.json', import.meta.url), 'utf8')) as { at: string; providers: Record<string, Record<string, Price>>; sizes: Record<string, Record<string, [number, number]>> };
 export const pricesAt = PRICES.at;
+/** Tokens that fit in the model's context and in one answer, where the list says. */
+export const sizeOf = (prices: string | undefined, model: string): [number, number] | undefined => (prices ? PRICES.sizes[prices]?.[model] : undefined);
 
 /** US dollars for one call by the price list; null when the list does not have the model. */
 export function worked(prices: string | undefined, model: string, t: Tokens): number | null {

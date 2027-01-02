@@ -1,11 +1,11 @@
 // What you typed or dictated into a box and have not sent yet, one draft per box. A box is named by a key: `chat:lazywhale`
-// (the main chat), `session:<task id>` (a task's conversation), `pet`, `feedback`, `reply:<card>`, `start:<card>`,
-// `reject:<action>`, `reject-all:<task>:<action ids>`, `edit:<action>` (the action card's edit box); a box's uploaded files
+// (the main chat), `session:<task id>` (a task's conversation), `pet`, `feedback`, `automation` (a new one; `automation:<id>`: a change), `reply:<card>`, `start:<card>`,
+// `ask:<question>`, `automation-form:<id|new>`, `memory-tell[:<note>]`, `memory:<note>:<text it began from>`, `reject:<action>`, `reject-all:<task>:<action ids>`, `edit:<action>` (the action card's edit box); a box's uploaded files
 // sit under `<key>#files`. The box shows its draft when it
 // comes back: after a tab switch, another task, a reload. Sending clears it; a draft left alone for 7 days goes.
 // Kept in this browser (localStorage), shared with its other tabs. Voice text that finishes after its box went away
 // lands here too (lib/voice.ts).
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 
 const KEY = 'lazywhale.drafts';
 const MAX_AGE = 7 * 24 * 3600_000;
@@ -47,6 +47,9 @@ try {
 /** The box's draft; null when it has none. */
 export const getDraft = (key: string): string | null => drafts[key]?.text ?? null;
 
+/** Is this text some box's draft, so that it survives a reload? */
+export const isKept = (text: string): boolean => Object.values(drafts).some((d) => d.text === text || (d.text.startsWith('{') && d.text.includes(JSON.stringify(text).slice(1, -1))));
+
 /** Keeps `text` as the box's draft; null drops it. An empty string is a draft too (an edit box emptied on purpose). */
 export function setDraft(key: string, text: string | null) {
   if (text === null) {
@@ -83,3 +86,35 @@ export function useDraft(key: string): [string | null, (text: string | null) => 
   const set = useCallback((t: string | null) => setDraft(key, t), [key]);
   return [text, set];
 }
+
+/** A form with several fields, kept like a draft until it is saved or cancelled: its values (`start` where nothing was changed), a change, and dropping it. */
+export function useForm<T extends object>(key: string, start: T): [T, (change: Partial<T>) => void, () => void] {
+  const [raw] = useDraft(key);
+  const typed = useMemo(() => changesOf<T>(raw), [raw]);
+  const change = useCallback((c: Partial<T>) => setDraft(key, JSON.stringify({ ...changesOf<T>(getDraft(key)), ...c })), [key]);
+  return [{ ...start, ...typed }, change, useCallback(() => setDraft(key, null), [key])];
+}
+const changesOf = <T,>(raw: string | null): Partial<T> => {
+  try { const v: unknown = JSON.parse(raw ?? '{}'); return v && typeof v === 'object' ? v as Partial<T> : {}; } catch { return {}; }
+};
+
+/*
+ * A chat message leaves its box at the click, before LazyWhale has it. Until then it is kept in this tab's session
+ * storage, and a page that loads in between (an update, a reload) puts it back into its box.
+ */
+const SENDING = 'lazywhale.sending';
+const underway = (): { id: number; key: string; text: string }[] => {
+  try { const v: unknown = JSON.parse(sessionStorage.getItem(SENDING) ?? '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+};
+const keepUnderway = (l: ReturnType<typeof underway>) => { try { if (l.length) sessionStorage.setItem(SENDING, JSON.stringify(l)); else sessionStorage.removeItem(SENDING); } catch { /* private window */ } };
+let lastSent = 0;
+/** Keeps a message that is on its way; the returned function is called once it arrived, or is back in its box. */
+export function sending(key: string, text: string): () => void {
+  const id = ++lastSent;
+  keepUnderway([...underway(), { id, key, text }]);
+  return () => keepUnderway(underway().filter((m) => m.id !== id));
+}
+/** Puts text back into its box, above what was typed there since. */
+export const putBack = (key: string, text: string) => { const typed = getDraft(key); setDraft(key, typed ? `${text}\n${typed}` : text); };
+for (const m of underway().reverse()) putBack(m.key, m.text);
+keepUnderway([]);

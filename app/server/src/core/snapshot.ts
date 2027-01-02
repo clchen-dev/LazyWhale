@@ -16,7 +16,7 @@ import { watchersView } from './contracts.ts';
  * What the page loads at once and keeps current over /ws (index.ts pushes the slices that changed). It carries what
  * the lists show, not every word: a task's goal and summary are cut (its page loads the task in full), a message in
  * the folded Done group keeps the start of its text, and decided actions come in their short form (gate.ts
- * recentActions). The budget for the whole is 600 KB (core/budget.ts, app/server/test/perf.mts).
+ * recentActions). The budget for the whole is 600 KB (core/budget.ts, app/server/test/system/perf.mts).
  */
 export const clip = (text: string | null | undefined, n: number) => (text && text.length > n ? `${text.slice(0, n).trimEnd()}…` : text ?? '');
 

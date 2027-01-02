@@ -1,0 +1,53 @@
+{
+  "name": "example-feed",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.7"
+  },
+  "lazywhale": {
+    "id": "example.feed",
+    "displayName": "%manifest.displayName%",
+    "description": "%manifest.description%",
+    "readOnly": true,
+    "permissions": [
+      "connectors.provide"
+    ],
+    "contributes": {
+      "settings": [
+        {
+          "key": "address",
+          "type": "text",
+          "default": "",
+          "title": "%manifest.setting.address.title%",
+          "placeholder": "%manifest.setting.address.placeholder%"
+        }
+      ],
+      "connectors": [
+        {
+          "id": "feed",
+          "title": "%manifest.feed.title%",
+          "category": "other",
+          "parts": [
+            {
+              "id": "feed",
+              "title": "%manifest.feed.parts.feed.title%",
+              "reads": [
+                "%manifest.feed.parts.feed.reads.1%"
+              ],
+              "watch": {
+                "every": [
+                  15,
+                  60
+                ],
+                "atLeast": 10
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,16 +1,24 @@
 import Database from 'better-sqlite3';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { config } from './config.ts';
-import { dailyBackup, migrate } from './core/migrations.ts';
+import { dailyBackup, migrate, undoUpgrade } from './core/migrations.ts';
 import { databaseFile } from './core/oldNames.ts';
 import { MIGRATIONS } from './core/migrations/index.ts';
 import { renameOldClasses } from './core/migrations/002-neutral-actions.ts';
 import { renameOwn } from './core/migrations/003-own-name.ts';
+import { logger } from './core/log.ts';
+
+const log = logger('db');
 
 // The data folder holds task goals, messages from Slack, Jira and mail, held payloads and the hook secret: only you may
-// read it. Set at every start, so a folder made before (0755) is closed too.
+// read it. Set at every start, so a folder made before (0755) is closed too (docs/SECURITY-UPGRADE.md S18).
 mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
-try { chmodSync(config.dataDir, 0o700); } catch (e) { console.warn(`could not make ${config.dataDir} private: ${(e as Error).message}`); }
+try { chmodSync(config.dataDir, 0o700); } catch (e) { log.warn(`could not make ${config.dataDir} private: ${(e as Error).message}`); }
+{
+  const file = databaseFile(config.dataDir);
+  const copy = undoUpgrade(file, config.dataDir, Math.max(0, ...MIGRATIONS.map((m) => m.version)));
+  if (copy) log.warn(`the update was taken back: the database is the copy from before it again (${copy})`);
+}
 export const db = new Database(databaseFile(config.dataDir));
 db.pragma('journal_mode = WAL');
 db.pragma('busy_timeout = 5000');
@@ -130,6 +138,13 @@ addColumn('tasks', 'no_outward', 'TEXT');
 // What runs a task's sessions: Claude Code, or an executor of a plugin (core/executors.ts), whose messages are kept here.
 addColumn('tasks', 'executor', "TEXT NOT NULL DEFAULT 'claude'");
 addColumn('sessions', 'executor', "TEXT NOT NULL DEFAULT 'claude'");
+// Another agent took the task over (core/inUse.ts): the session it went on in, and the one it came from. `api`: the model
+// API a sandboxed agent was started on.
+addColumn('sessions', 'next', 'TEXT');
+addColumn('sessions', 'prev', 'TEXT');
+addColumn('sessions', 'api', 'TEXT');
+// The added tools (core/addedTools.ts toolsStamp) an agent that reads them only at its start was started with.
+addColumn('sessions', 'tools', 'TEXT');
 db.exec('CREATE TABLE IF NOT EXISTS session_messages (session TEXT NOT NULL, seq INTEGER NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (session, seq)) WITHOUT ROWID');
 // Every conversation, kept for good (core/conversations.ts): AUTOINCREMENT, so a number is never used twice.
 db.exec(`CREATE TABLE IF NOT EXISTS kept_conversations (
@@ -288,6 +303,9 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS harness_runs_task ON harness_runs (task, at);
 `);
 addColumn('tasks', 'harness', 'TEXT');
+// The goal was made from someone else's message (core/fence.ts), and what the user themselves said about it since.
+addColumn('tasks', 'from_message', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('tasks', 'own_words', 'TEXT');
 addColumn('actions', 'harness', 'TEXT');
 // The run id and model of the harness stamp the write carried (core/harnessStamp.ts stampOf): what went out through LazyWhale.
 addColumn('actions', 'stamp_run', 'TEXT');
@@ -345,6 +363,6 @@ if (!kv.get('fix.slackAt')) { const n = fixSlackTimes(); kv.set('fix.slackAt', {
 // When none is due, a daily copy instead, so there is always a recent one to go back to.
 export const migration = migrate(db, config.dataDir, MIGRATIONS);
 // Rows an older build wrote after a rolled-back update still carry old action class names: rename them (repeatable).
-try { const n = renameOldClasses(db); if (n) console.warn(`renamed ${n} action rows written with old class names`); } catch (e) { console.warn('renaming old action classes failed:', (e as Error).message); }
-try { renameOwn(db); } catch (e) { console.warn('renaming old values failed:', (e as Error).message); }
-if (!migration.backup) { try { dailyBackup(db, config.dataDir); } catch (e) { console.warn('daily backup failed:', (e as Error).message); } }
+try { const n = renameOldClasses(db); if (n) log.info(`renamed ${n} action rows written with old class names`); } catch (e) { log.warn('renaming old action classes failed:', e); }
+try { renameOwn(db); } catch (e) { log.warn('renaming old values failed:', e); }
+if (!migration.backup) { try { dailyBackup(db, config.dataDir); } catch (e) { log.warn('daily backup failed:', e); } }

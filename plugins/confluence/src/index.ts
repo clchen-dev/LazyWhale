@@ -27,7 +27,7 @@ export interface Hit {
 }
 
 /** Turns hits into messages: mentions of the user, and other people's comments on their pages. Their own are left out. */
-export function toMessages(l: PluginContext['l'], hits: Hit[], me: string | null): Message[] {
+export function toMessages(tr: PluginContext['tr'], hits: Hit[], me: string | null): Message[] {
   const out: Message[] = [];
   const seen = new Set<string>();
   // A comment that @mentions the user is one message, the mention.
@@ -36,11 +36,11 @@ export function toMessages(l: PluginContext['l'], hits: Hit[], me: string | null
     if (me && h.authorId === me) continue;
     if (h.what === 'comment' && !h.pageMine) continue;
     seen.add(h.id);
-    const who = h.author ?? l('有人', 'Someone');
+    const who = h.author ?? tr('someone');
     out.push({
       id: `confluence:${h.what}:${h.id}`, kind: h.what,
-      title: h.what === 'mention' ? l(`${who} 在 Confluence「${h.pageTitle}」中 @了你`, `${who} mentioned you on the Confluence page "${h.pageTitle}"`)
-        : l(`${who} 评论了你的 Confluence 页面「${h.pageTitle}」`, `${who} commented on your Confluence page "${h.pageTitle}"`),
+      title: h.what === 'mention' ? tr('mentionedYouOnThe', { who, pageTitle: h.pageTitle })
+        : tr('commentedOnYourConfluence', { who, pageTitle: h.pageTitle }),
       text: h.text.replace(/\s+/g, ' ').trim().slice(0, 1500), url: h.url, author: h.author, at: h.at, sourceKey: `confluence:${h.pageId}`,
     });
   }
@@ -124,7 +124,7 @@ export async function look(ctx: PluginContext, last: State | null, signal?: Abor
   if (claude && last?.claudeAt && Date.now() - Date.parse(last.claudeAt) < ctx.config.get<number>('signals.jiraClaudeEveryMin') * 60_000) return { skip: true, messages: [], baseline: false, state: last as never };
   const found = hits ?? await (claude ? viaClaude : viaApi)(ctx, me, mins, signal);
   const claudeAt = claude ? started : last?.claudeAt;
-  return { messages: toMessages(ctx.l, found, me || null), baseline: !last, state: { cursor: started, ...(claudeAt ? { claudeAt } : {}) } satisfies State };
+  return { messages: toMessages(ctx.tr, found, me || null), baseline: !last, state: { cursor: started, ...(claudeAt ? { claudeAt } : {}) } satisfies State };
 }
 
 export default definePlugin({

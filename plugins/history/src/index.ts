@@ -2,11 +2,11 @@ import { execFile } from 'node:child_process';
 import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
-import { definePlugin, PluginError, type ConversationInfo, type PluginContext } from '@lazywhale/plugin-sdk';
+import { definePlugin, PluginError, type ConversationInfo, type Disposable, type PluginContext } from '@lazywhale/plugin-sdk';
 import { folderOf, localTime, numberOf, titleOf, writeConversation, writeTop, type Listed } from './write.ts';
 
 /*
- * Exports kept conversations as a zip in the Downloads folder. LazyWhale reads them and
+ * Exports kept conversations as a zip in the Downloads folder (docs/CONVERSATION-EXPORT.md). LazyWhale reads them and
  * hides what looks like a password; this plugin only writes the files. The page says which conversations and polls
  * nothing: every change is told with ctx.changed(). Nothing leaves the computer.
  */
@@ -25,16 +25,16 @@ const found = new Map<string, number>();
 const seen = (c: ConversationInfo) => `${c.id} ${c.updatedAt} ${c.bytes}`;
 
 // At most a few times a second: a page that is open reads the state again on each.
-let told = 0, later: NodeJS.Timeout | undefined;
+let told = 0, later: Disposable | undefined;
 const tell = (now = false) => {
   const wait = now ? 0 : told + 300 - Date.now();
-  if (wait <= 0) { clearTimeout(later); later = undefined; told = Date.now(); ctx.changed(); } else later ??= setTimeout(() => { later = undefined; told = Date.now(); ctx.changed(); }, wait);
+  if (wait <= 0) { later?.dispose(); later = undefined; told = Date.now(); ctx.changed(); } else later ??= ctx.timers.after(wait, () => { later = undefined; told = Date.now(); ctx.changed(); });
 };
 
 async function pick(ids: unknown): Promise<ConversationInfo[]> {
-  if (!Array.isArray(ids) || !ids.length || !ids.every((i) => typeof i === 'string')) throw new PluginError(ctx.l('请先选择要导出的对话', 'Choose the conversations to export first'));
+  if (!Array.isArray(ids) || !ids.length || !ids.every((i) => typeof i === 'string')) throw new PluginError(ctx.tr('chooseTheConversationsTo'));
   const want = new Set(ids as string[]), all = (await ctx.conversations.list()).filter((c) => want.has(c.id));
-  if (!all.length) throw new PluginError(ctx.l('没有找到这些对话', 'These conversations were not found'), 404);
+  if (!all.length) throw new PluginError(ctx.tr('theseConversationsWereNot'), 404);
   return all;
 }
 
@@ -81,7 +81,7 @@ async function exportAll(list: ConversationInfo[], o: { mask: boolean; original:
       }
       j.done++;
     }
-    if (!listed.length) throw new Error(ctx.l('这些对话都未能读取', 'None of these conversations could be read'));
+    if (!listed.length) throw new Error(ctx.tr('noneOfTheseConversations'));
     writeTop(ctx, top, listed, o);
     j.stage = 'zip'; j.title = ''; tell(true);
     const zip = join(work, 'out.zip');
@@ -96,7 +96,7 @@ async function exportAll(list: ConversationInfo[], o: { mask: boolean; original:
   } finally { rmSync(work, { recursive: true, force: true }); }
 }
 
-const said = (e: unknown) => (/ENOSPC/.test(String(e)) ? ctx.l('磁盘空间不足，没有导出。', 'The disk is full; nothing was exported.') : ctx.l(`导出失败：${e instanceof Error ? e.message : String(e)}`, `Not exported: ${e instanceof Error ? e.message : String(e)}`));
+const said = (e: unknown) => (/ENOSPC/.test(String(e)) ? ctx.tr('theDiskIsFull') : ctx.tr('notExported', { message: e instanceof Error ? e.message : String(e) }));
 const state = () => ({
   job: job && { stage: job.stage, done: job.done, total: job.total, title: job.title },
   last: last && { name: last.name, bytes: last.bytes, conversations: last.conversations, hidden: last.hidden, missing: last.missing, failed: last.failed, own: last.own, gone: !existsSync(last.file) },
@@ -131,7 +131,7 @@ export default definePlugin({
       return state();
     });
     c.commands.handle<{ ids?: unknown; mask?: unknown; original?: unknown }>('start', async (a) => {
-      if (job) throw new PluginError(c.l('正在导出，请等待完成或先取消', 'An export is running; wait for it or cancel it'), 409);
+      if (job) throw new PluginError(c.tr('anExportIsRunning'), 409);
       const stop = new AbortController(), me = job = { stage: 'write' as const, done: 0, total: 0, title: '', stop } as Job & { stop: AbortController };
       last = null; failure = null;
       let list: ConversationInfo[];
@@ -145,12 +145,12 @@ export default definePlugin({
     c.commands.handle('cancel', () => { job?.stop.abort(new Error('cancelled')); return state(); });
     // Only the file just made: the page cannot name another.
     c.commands.handle('reveal', async () => {
-      if (!last || !existsSync(last.file)) throw new PluginError(c.l('这个文件已不存在', 'This file is gone'), 404);
+      if (!last || !existsSync(last.file)) throw new PluginError(c.tr('thisFileIsGone'), 404);
       await run('/usr/bin/open', ['-R', last.file]);
       return {};
     });
     // Read: the page asks again for the next one. The file stays.
     c.commands.handle('clear', () => { last = null; failure = null; return state(); });
   },
-  deactivate() { job?.stop.abort(new Error('stopped')); check?.stop.abort(); clearTimeout(later); },
+  deactivate() { job?.stop.abort(new Error('stopped')); check?.stop.abort(); later = undefined; },
 });

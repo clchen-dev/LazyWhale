@@ -1,0 +1,24 @@
+{
+  "name": "@lazywhale/feedback",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.9"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*"
+  },
+  "lazywhale": {
+    "id": "lazywhale.feedback",
+    "displayName": "%manifest.displayName%",
+    "description": "%manifest.description%",
+    "readOnly": true,
+    "contributes": {
+      "pages": [
+        "feedback"
+      ]
+    }
+  }
+}

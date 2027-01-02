@@ -1,7 +1,8 @@
 import { fork, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import type { Caller, Env, Permission, StopReason } from '@lazywhale/plugin-sdk';
-import { commandsOf, type Found } from './manifest.ts';
+import { commandsOf, partIds, type Found } from './manifest.ts';
+import { endPrograms, programsIn } from './programs.ts';
 import { MAX_MESSAGE, type CallKind, type FromHost, type ToHost, type Values } from './protocol.ts';
 
 /*
@@ -20,14 +21,17 @@ export class PluginUnavailable extends Error { code = 503; }
 export type Api = (plugin: string, method: string, args: unknown[], signal: AbortSignal) => unknown;
 
 const NEEDS: Record<string, Permission | null> = {
-  'cards.set': null, changed: null,
+  'cards.set': null, changed: null, 'health.set': null,
   'tasks.types': 'tasks.read', 'tasks.get': 'tasks.read', 'tasks.find': 'tasks.read', 'tasks.about': 'tasks.read', 'tasks.note': 'tasks.note',
   'apps.via': 'apps.read', 'apps.get': 'apps.read', 'apps.ask': 'apps.read',
   'models.json': 'models.use', 'work.texts': 'work.read', 'work.slackTerms': 'work.read',
   'conversations.list': 'conversations.read', 'conversations.read': 'conversations.read', 'conversations.save': 'conversations.read', 'conversations.original': 'conversations.read',
+  'remote.set': 'remote.open', 'remote.seen': 'remote.open',
   'executors.live': 'executors.provide', 'executors.event': 'executors.provide', 'executors.askGate': 'executors.provide',
   'tasks.create': 'tasks.create', 'tasks.drop': 'tasks.create', 'tasks.keep': 'tasks.create', 'tasks.release': 'tasks.create', 'tasks.discard': 'tasks.create',
 };
+
+export interface LogAbout { plugin?: string; data?: { [k: string]: unknown }; call?: string; task?: string | null }
 
 export interface Options {
   api: Api;
@@ -35,7 +39,10 @@ export interface Options {
   dataDir: (id: string) => string;
   /** The settings and configuration a plugin's manifest names. */
   values?: (f: Found) => Values;
-  log: (level: 'info' | 'warn' | 'error', text: string) => void;
+  /** `plugin`: whose line it is; none for the host process itself. */
+  log: (level: 'info' | 'warn' | 'error', text: string, about: LogAbout) => void;
+  /** A call to a plugin ended. `ok` is false when the plugin failed: not when it said no (an error with a 4xx code), nor when whoever asked gave up. */
+  onCall?: (plugin: string, what: string, ms: number, ok: boolean) => void;
   /** A plugin's state changed. */
   onState?: () => void;
   /** Which process a plugin runs in; `main` unless said otherwise. */
@@ -109,6 +116,7 @@ export class ExtensionHost {
     this.failPending((p) => p.plugin === id, `${this.name(e)} was turned off`);
     if (was === 'running' || was === 'starting') await this.post(this.group(id), id, 'deactivate', 5000, (n) => ({ t: 'deactivate', id: n, plugin: id, why })).catch(() => undefined);
     const g = this.group(id);
+    if (why === 'off') void this.sweep([e], true);
     if (!this.members(g).some((x) => x.on)) await this.end(g);
     this.o.onState?.();
   }
@@ -116,6 +124,8 @@ export class ExtensionHost {
   /** The server is up: the plugins that start with it start. */
   start() {
     this.started = true;
+    // What a LazyWhale that was cut off left running.
+    for (const e of this.entries.values()) void this.sweep([e], !e.on);
     for (const e of this.entries.values()) if (e.on) this.wake(e);
   }
 
@@ -146,19 +156,29 @@ export class ExtensionHost {
       this.dropAsked(g);
       if (!c || c.exitCode !== null || c.signalCode) return done();
       const t = setTimeout(() => c.kill('SIGKILL'), 2000);
-      c.once('exit', () => { clearTimeout(t); done(); });
+      c.once('exit', () => { clearTimeout(t); void this.sweep(this.members(g), false, 300).then(done); });
       if (c.connected) c.disconnect();
     });
   }
 
-  /** Runs a command, tool, schedule, executor or connector of a plugin, starting the plugin first when it is not up. `signal`: the answer is no longer wanted. */
-  async call<T = unknown>(id: string, kind: CallKind, name: string, args: unknown = null, caller?: Caller, signal?: AbortSignal): Promise<T> {
+  /** Runs a command, tool, schedule, executor or connector of a plugin, starting the plugin first when it is not up. `signal`: the answer is no longer wanted. `atMost`: how long it may take, where that is not the usual. */
+  async call<T = unknown>(id: string, kind: CallKind, name: string, args: unknown = null, caller?: Caller, signal?: AbortSignal, atMost?: number): Promise<T> {
     const e = this.entries.get(id);
     if (!e) throw Object.assign(new Error(`No plugin ${id}`), { code: 404 });
     if (!this.declares(e, kind, name)) throw Object.assign(new Error(`${id} has no ${kind} ${name}`), { code: 404 });
     await this.activate(e);
-    const ms = (kind === 'command' ? commandsOf(e.f.manifest).find((c) => c.name === name)?.timeoutMs : undefined) ?? this.o.callMs?.[kind] ?? { command: 30_000, tool: 60_000, schedule: 120_000, executor: 90_000, connector: 30 * 60_000 /* whoever asked stops it sooner: a look may stand in line for the model first */ }[kind];
-    return await this.post(this.group(id), id, `${kind} ${name}`, ms, (n) => ({ t: 'call', id: n, plugin: id, kind, name, args, caller }), signal) as T;
+    const ms = atMost ?? (kind === 'command' ? commandsOf(e.f.manifest).find((c) => c.name === name)?.timeoutMs : undefined) ?? this.o.callMs?.[kind] ?? { command: 30_000, tool: 60_000, schedule: 120_000, executor: 90_000, connector: 30 * 60_000 /* whoever asked stops it sooner: a look may stand in line for the model first */ }[kind];
+    const from = performance.now(), done = (ok: boolean) => this.o.onCall?.(id, `${kind} ${name}`, performance.now() - from, ok);
+    try {
+      const got = await this.post(this.group(id), id, `${kind} ${name}`, ms, (n) => ({ t: 'call', id: n, plugin: id, kind, name, args, caller }), signal) as T;
+      done(true);
+      return got;
+    } catch (err) {
+      const code = (err as { code?: number }).code ?? 500;
+      // Turned off or stopping: the call says nothing about the plugin.
+      if (e.on && !this.closing) done(!!signal?.aborted || (code >= 400 && code < 500));
+      throw err;
+    }
   }
 
   /** Tells the plugins something happened. A plugin still starting must not miss new settings: each process that is there gets them. */
@@ -168,6 +188,17 @@ export class ExtensionHost {
   }
 
   // ----- inside -----
+
+  /** Ends the programs of these plugins that nobody looks after any more (programs.ts); `all`: also those that may outlive a restart. */
+  private async sweep(list: Entry[], all: boolean, ms?: number) {
+    await Promise.all(list.map(async (e) => {
+      try {
+        // Listed now: one the plugin starts from here on is not among them.
+        const names = await endPrograms(programsIn(this.o.dataDir(e.f.id)).filter((p) => all || !p.keep), ms);
+        if (names.length) this.o.log('info', `ended what it had left running: ${names.join(', ')}`, { plugin: e.f.id });
+      } catch (err) { this.o.log('error', `its programs did not end: ${(err as Error).message}`, { plugin: e.f.id }); }
+    }));
+  }
 
   private need(id: string) { const e = this.entries.get(id); if (!e) throw new Error(`No plugin ${id}`); return e; }
   private name(e: Entry) { return `The ${e.f.manifest.displayName.en} plugin`; }
@@ -179,11 +210,11 @@ export class ExtensionHost {
     return g;
   }
   private members(g: Group) { return [...this.entries.values()].filter((e) => this.groupOf(e.f.id) === g.name); }
-  private hosted(e: Entry) { return { id: e.f.id, dir: e.f.dir, main: e.f.main, dataDir: this.o.dataDir(e.f.id), manifest: e.f.manifest, values: this.values(e) }; }
+  private hosted(e: Entry) { return { id: e.f.id, dir: e.f.dir, main: e.f.main, dataDir: this.o.dataDir(e.f.id), manifest: e.f.manifest, languages: e.f.languages, values: this.values(e) }; }
   private values(e: Entry): Values { return this.o.values?.(e.f) ?? { settings: {}, config: {} }; }
   private declares(e: Entry, kind: CallKind, name: string) {
     const c = e.f.manifest.contributes ?? {};
-    return kind === 'command' ? commandsOf(e.f.manifest).some((x) => x.name === name) : kind === 'tool' ? !!c.tools?.some((t) => t.name === name) : kind === 'executor' ? !!c.executors?.some((x) => x.id === name) : kind === 'connector' ? !!c.connectors?.some((x) => x.id === name) : !!c.schedules?.some((s) => s.id === name);
+    return kind === 'command' ? commandsOf(e.f.manifest).some((x) => x.name === name) : kind === 'tool' ? !!c.tools?.some((t) => t.name === name) : kind === 'executor' ? !!c.executors?.some((x) => x.id === name) : kind === 'connector' ? partIds(e.f.manifest).includes(name) : !!c.schedules?.some((s) => s.id === name);
   }
   private send(g: Group, m: ToHost) { try { if (g.child?.connected) g.child.send(m, () => undefined); } catch { /* it is going; its exit answers for it */ } }
 
@@ -198,7 +229,7 @@ export class ExtensionHost {
       const run = async () => {
         if (e.busy.has(s.id) || !e.on || e.state === 'failed') return;
         e.busy.add(s.id);
-        try { await this.call(e.f.id, 'schedule', s.id); } catch (err) { if (!(err instanceof PluginUnavailable)) this.o.log('error', `plugin ${e.f.id}: schedule ${s.id} failed: ${(err as Error).message}`); } finally { e.busy.delete(s.id); }
+        try { await this.call(e.f.id, 'schedule', s.id); } catch (err) { if (!(err instanceof PluginUnavailable)) this.o.log('error', `schedule ${s.id} failed: ${(err as Error).message}`, { plugin: e.f.id }); } finally { e.busy.delete(s.id); }
       };
       e.timers.push(setTimeout(() => { void run(); e.timers.push(setInterval(() => void run(), s.everyMs)); }, s.firstMs ?? s.everyMs));
     }
@@ -218,7 +249,7 @@ export class ExtensionHost {
         g.restarts = 0;
       } catch (err) {
         // The process went away under it: onExit decides what becomes of the plugin.
-        if (!(err instanceof PluginUnavailable)) { e.state = 'failed'; e.error = (err as Error).message; this.disarm(e); this.o.log('error', `plugin ${e.f.id} failed to start: ${e.error}`); }
+        if (!(err instanceof PluginUnavailable)) { e.state = 'failed'; e.error = (err as Error).message; this.disarm(e); this.o.log('error', `failed to start: ${e.error}`, { plugin: e.f.id }); }
         else if (e.state === 'starting') e.state = 'idle';
         throw err;
       } finally { e.activating = null; this.o.onState?.(); }
@@ -273,13 +304,14 @@ export class ExtensionHost {
     g.child = null; g.ready = null; g.ping = null;
     this.dropAsked(g);
     if (this.closing) return;
+    void this.sweep(this.members(g), false);
     const now = Date.now();
     const recent = (l: number[]) => l.filter((t) => now - t < CRASH_WINDOW);
     // Who was at work: only when it is one plugin alone can it be blamed.
     const busy = new Set([...this.pending.values()].filter((p) => p.group === g.name && p.begun).map((p) => p.plugin));
     const up = this.members(g).filter((e) => e.state === 'running' || e.state === 'starting');
     const suspect = busy.size === 1 ? this.entries.get([...busy][0]!)! : up.length === 1 ? up[0]! : null;
-    this.o.log('error', `extension host ${g.name}: ${why}${suspect ? `, while ${suspect.f.id} was at work` : ''}${tail.trim() ? `\n${tail.trim().slice(-1500)}` : ''}`);
+    this.o.log('error', `the plugins' process (${g.name}) stopped: ${why}${suspect ? `, while ${suspect.f.id} was at work` : ''}`, { plugin: suspect?.f.id, ...(tail.trim() && { data: { output: tail.trim().slice(-1500) } }) });
     this.failPending((p) => p.group === g.name, 'The extension host stopped');
     for (const e of up) e.state = 'idle';
     if (suspect) {
@@ -307,11 +339,11 @@ export class ExtensionHost {
       if (m.err) p.no(Object.assign(new Error(m.err.message), m.err.code ? { code: m.err.code } : {}, m.err.data ? { data: m.err.data } : {})); else p.ok(m.ok);
     } else if (m.t === 'api-cancel') g.asked.get(m.id)?.abort();
     else if (m.t === 'begin') { const p = this.pending.get(m.id); if (p) p.begun = true; } else if (m.t === 'api') void this.onApi(g, m);
-    else if (m.t === 'log') this.o.log(m.level, `[${m.plugin ?? 'extension host'}] ${m.text}`);
+    else if (m.t === 'log') { if (this.entries.has(m.plugin)) this.o.log(m.level, m.text, { plugin: m.plugin, data: m.data, call: m.call, task: m.task }); }
     else if (m.t === 'uncaught') {
       const e = m.plugin ? this.entries.get(m.plugin) : undefined;
       if (e) { e.lastError = m.text.split('\n')[0]!; this.o.onState?.(); }
-      this.o.log('error', `[${m.plugin ?? 'extension host'}] an exception nothing caught: ${m.text}`);
+      this.o.log('error', `an exception nothing caught: ${m.text.split('\n')[0]}`, { plugin: m.plugin ?? undefined, data: { error: m.text } });
     }
   }
 

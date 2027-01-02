@@ -4,14 +4,14 @@ import { config, ME } from './config.ts';
 import { db, kv, now } from './db.ts';
 import { changed } from './bus.ts';
 import { prOf, saveFresh } from './freshness.ts';
-import { L, lang } from './i18n.ts';
+import { tr, LANG } from './i18n.ts';
+import { every } from './languages.ts';
 
-const RECHECKED_ZH = 'Agent 刚重新核对';
+const justRechecked = () => tr('recheck.sessionJustRechecked');
 /** The wording before 2027: still in stored notes. */
-const RECHECKED_ZH_OLD = 'session 刚重新核对';
-const RECHECKED_EN = 'The session just rechecked';
-/** True for the note a session's own re-check left on a card, in either language (stored notes keep their language). */
-export const isSessionRecheck = (note: string | null | undefined) => !!note && (note.startsWith(RECHECKED_ZH) || note.startsWith(RECHECKED_ZH_OLD) || note.startsWith(RECHECKED_EN));
+const OLD_WORDS = 'session 刚重新核对';
+/** True for the note a session's own re-check left on a card, in any language (stored notes keep their language). */
+export const isSessionRecheck = (note: string | null | undefined) => !!note && [OLD_WORDS, ...Object.values(every('recheck.sessionJustRechecked'))].some((x) => note.startsWith(x));
 
 /*
  * Cards wait for hours (a request at 2 a.m. is read at 9). Before the user acts on one, the 重新核对 button asks the
@@ -52,14 +52,14 @@ export function targetUrl(a: { class: string; adapter?: string | null; target: s
   // A Gmail message, thread or draft id opens that mail; a list of recipients has no page.
   if (/^mail\./.test(a.class) && a.adapter !== null) return /^[0-9a-f]{8,32}$/i.test(t) ? `https://mail.google.com/mail/u/0/#all/${t}` : null;
   const key = /\b[A-Z][A-Z0-9]+-\d+\b/.exec(t)?.[0];
-  if (key && /^ticket\./.test(a.class) && a.adapter === 'jira') return `https://${config.signals.jiraSite}/browse/${key}`;
+  if (key && /^ticket\./.test(a.class) && a.adapter === 'jira') return config.signals.jiraSite ? `https://${config.signals.jiraSite}/browse/${key}` : null;
   if (/^https?:\/\//.test(t)) return t;
   return null;
 }
 
 interface Pending { at: string; ids: string[]; /** The cards were withdrawn when the recheck was asked for. */ withdrawn?: boolean }
 const LOST_AFTER_MS = 20 * 60_000;
-const WITHDRAWN_ZH = '你让 Agent 重新核对：卡片先撤回，如果仍需发送，Agent 会重新提交', WITHDRAWN_EN = 'You asked the session to recheck: the card was taken back; the session puts it up again if it is still needed';
+const withdrawnWhy = () => tr('recheck.youAskedTheSession');
 const key = (task: string) => `recheck.${task}`;
 export const recheckOf = (task: string) => kv.get<Pending>(key(task)) ?? null;
 
@@ -80,9 +80,9 @@ export async function recheck(actionIds: string[], opts: { withdraw?: boolean; s
 ${lines}
 ${opts.withdraw
     ? `LazyWhale has TAKEN THESE CARDS BACK: none of them can be approved any more. For each one: if it is still needed, make the call again now, with the same content or with what the new information changes (it becomes a new card for ${ME}); if someone already handled it or it is no longer needed, do nothing.
-Then reply with exactly one line per card, starting with its id: "A-123: resubmitted — <what you kept or changed, ${lang() === 'zh' ? 'Chinese' : 'English'}, short>" or "A-123: dropped — <why>". Nothing else in that reply.`
+Then reply with exactly one line per card, starting with its id: "A-123: resubmitted — <what you kept or changed, ${LANG()}, short>" or "A-123: dropped — <why>". Nothing else in that reply.`
     : `For each one: if someone already handled it or it is no longer needed, call withdraw_action. If new information changes what you would send, make the call again with the new content (the card is replaced). If it still fits, leave it.
-Then reply with exactly one line per card, starting with its id: "A-123: current — <why, ${lang() === 'zh' ? 'Chinese' : 'English'}, short>", "A-123: updated — <what changed>", or "A-123: withdrawn — <why>". Nothing else in that reply.`}`;
+Then reply with exactly one line per card, starting with its id: "A-123: current — <why, ${LANG()}, short>", "A-123: updated — <what changed>", or "A-123: withdrawn — <why>". Nothing else in that reply.`}`;
     try {
       kv.set(key(task), { at: now(), ids: list.map((a) => a.id), withdrawn: !!opts.withdraw });
       await (opts.send ? opts.send(task, msg) : sendToTask(task, msg, { fromWhale: true }));
@@ -91,13 +91,13 @@ Then reply with exactly one line per card, starting with its id: "A-123: current
       if (opts.withdraw) {
         const { taskEvent } = await import('./tasks.ts');
         for (const a of list) {
-          db.prepare("UPDATE actions SET state = 'withdrawn', decided_at = ?, reject_reason = ? WHERE id = ? AND state = 'pending'").run(now(), L(WITHDRAWN_ZH, WITHDRAWN_EN), a.id);
-          taskEvent(task, 'action', L(`${a.id} 已撤回，等 Agent 重新核对`, `${a.id} taken back while the session rechecks`), a.summary);
+          db.prepare("UPDATE actions SET state = 'withdrawn', decided_at = ?, reject_reason = ? WHERE id = ? AND state = 'pending'").run(now(), withdrawnWhy(), a.id);
+          taskEvent(task, 'action', tr('recheck.takenBackWhileThe', { id: a.id }), a.summary);
         }
       }
     } catch (e) {
       kv.set(key(task), null);
-      for (const a of list) saveFresh(`action:${a.id}`, { status: 'unknown', note: L(`未能让 Agent 重新核对：${(e as Error).message}`, `Could not get the session to recheck: ${(e as Error).message}`), at: now() });
+      for (const a of list) saveFresh(`action:${a.id}`, { status: 'unknown', note: tr('recheck.couldNotGetThe', { message: (e as Error).message }), at: now() });
     }
   }
   changed('actions');
@@ -115,9 +115,8 @@ export function recheckReply(task: string, reply: string) {
     // Only punctuation and spaces are skipped around the verdict: \\W would also eat Chinese text, which is not \\w in a JS regex.
     const m = new RegExp(`^[ \\t*_\`>•·-]*${id}[ \\t*_\`:：]*(current|updated|withdrawn)\\b[ \\t*_\`:：,，.。—–-]*(.*)$`, 'im').exec(reply);
     const f: Freshness = m
-      ? { status: m[1].toLowerCase() === 'current' ? 'ok' : 'stale', note: L(`${RECHECKED_ZH}：${m[1].toLowerCase() === 'current' ? '仍然适用' : m[1].toLowerCase() === 'updated' ? '已更新为新版本' : '已撤回'}${m[2] ? `，${m[2].trim().slice(0, 200)}` : ''}`,
-          `${RECHECKED_EN}: ${m[1].toLowerCase() === 'current' ? 'still fits' : m[1].toLowerCase() === 'updated' ? 'replaced with a new version' : 'withdrawn'}${m[2] ? `. ${m[2].trim().slice(0, 200)}` : ''}`), at: now() }
-      : { status: 'unknown', note: L(`Agent 已核对，但没有按格式回复：${reply.replace(/\s+/g, ' ').slice(0, 160)}`, `The session rechecked but did not reply in the expected format: ${reply.replace(/\s+/g, ' ').slice(0, 160)}`), at: now() };
+      ? { status: m[1].toLowerCase() === 'current' ? 'ok' : 'stale', note: tr('recheck.yesYesOtherOther', { justRechecked: justRechecked(), updated: !(m[1].toLowerCase() === 'current') ? m[1].toLowerCase() === 'updated' : '', current: m[1].toLowerCase() === 'current', n: m[2] ? m[2].trim().slice(0, 200) : '', hasN: !!m[2] }), at: now() }
+      : { status: 'unknown', note: tr('recheck.theSessionRecheckedBut', { reply: reply.replace(/\s+/g, ' ').slice(0, 160) }), at: now() };
     saveFresh(`action:${id}`, f);
   }
   changed('actions');
@@ -142,17 +141,17 @@ function settleWithdrawn(task: string, p: Pending, reply: string | null) {
       const why = m?.[2]?.trim().slice(0, 200) ?? '';
       const next = successor(id);
       if (next) {
-        saveFresh(`action:${next.id}`, { status: 'ok', at: now(), note: L(`${RECHECKED_ZH}：已重新提交（原卡片 ${id}）${why ? `，${why}` : ''}`, `${RECHECKED_EN}: put up again (it was ${id})${why ? `. ${why}` : ''}`) });
+        saveFresh(`action:${next.id}`, { status: 'ok', at: now(), note: tr('recheck.putUpAgainIt', { justRechecked: justRechecked(), id, why, hasWhy: !!why }) });
         continue;
       }
-      if (said === 'dropped' || said === 'withdrawn') { taskEvent(task, 'action', L(`${id} 核对后无需发送`, `${id}: not needed after the recheck`), why || null); continue; }
+      if (said === 'dropped' || said === 'withdrawn') { taskEvent(task, 'action', tr('recheck.notNeededAfterThe', { id }), why || null); continue; }
       // Nothing took its place and nobody said it is dropped: back it comes.
       const back = db.prepare("UPDATE actions SET state = 'pending', decided_at = NULL, reject_reason = NULL WHERE id = ? AND state = 'withdrawn'").run(id).changes > 0;
       if (!back) continue;
       saveFresh(`action:${id}`, { status: 'unknown', at: now(), note: reply === null
-        ? L('已让 Agent 重新核对，但它一直没有回应：卡片已恢复，内容未经核对', 'The session was asked to recheck and never answered: the card is back, unchecked')
-        : L(`Agent 核对后没有重新提交，也没有说明无需发送：卡片已恢复。它的回复：${reply.replace(/\s+/g, ' ').slice(0, 160)}`, `The session rechecked but neither put it up again nor said it is dropped: the card is back. Its reply: ${reply.replace(/\s+/g, ' ').slice(0, 160)}`) });
-      taskEvent(task, 'action', L(`${id} 已放回「待处理」（重新核对没有结果）`, `${id} is back on your list (the recheck gave no result)`), null);
+        ? tr('recheck.theSessionWasAsked')
+        : tr('recheck.theSessionRecheckedButNeither', { reply: reply.replace(/\s+/g, ' ').slice(0, 160) }) });
+      taskEvent(task, 'action', tr('recheck.isBackOnYour', { id }), null);
     }
     changed('actions'); changed('queue');
   });

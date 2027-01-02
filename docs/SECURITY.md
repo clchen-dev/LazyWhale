@@ -2,20 +2,62 @@
 
 ## What LazyWhale can do on your Mac
 
-- The server listens on `127.0.0.1` only and answers only requests for `localhost`. Anyone who can use your Mac account
-  can use the page.
-- Task sessions run with your rights. They read and write files and run commands without asking at each step
-  (`--dangerously-skip-permissions` in Claude Code).
-- Outward writes (messages, comments, pushes, pull requests) go through the action gate, a hook on every tool call, and
-  wait for your approval. The gate reads what a command says it does. It is a strong check against mistakes, not a
-  sandbox against a program that hides what it does: do not run tasks on code you would not run yourself.
+- Task sessions run with your rights. Claude Code asks before it runs a command or changes a file, and the question is a
+  card. "Don't ask again" on that card covers what the card names, for that session only.
+- In Settings → Autopilot you can choose **Ask only for risky steps**: a card then comes only before it deletes files outside
+  the task's folder, touches keys or secret folders, downloads or installs software, or changes this Mac's settings. It reads
+  the command, not what a script file does inside, so it helps against accidents and does not stop a program that hides.
+- Or **Bypass permissions**. It then runs any command and
+  reads, changes and deletes any file you can, also outside the task's folder and while you are away. Choose it only for
+  code you trust. An install from before this choice existed keeps working without asking until you change it.
+- These levels are Claude Code's. Codex, OpenCode and Grok run their commands in a sandbox without network. A command they
+  run outside it goes through the action gate: what it recognises as going out waits for you, an ordinary one runs.
 - Your data stays in `~/.local/state/lazywhale` and `~/.config/lazywhale`. What a task reads goes to the maker of the
-  agent it runs on, as it does when you use that agent yourself.
+  agent it runs on. The whole list: [PRIVACY.md](PRIVACY.md).
+
+## What leaves your Mac
+
+Every tool call of a session passes the action gate, a hook. Messages, comments, pushes, pull requests, uploads and
+other writes it recognises wait for your approval whichever of the two you chose, or go out by a rule you turned on (Settings → Autopilot). A connector
+tool whose name does not say that it reads counts as a write.
+
+**The gate reads what a call says. It is a strong check against mistakes, not a sandbox.** It does not see:
+
+- what a script file, a `make` target or a program does once it runs. A script is read only when the same command writes
+  it and runs it;
+- a program it does not know that sends something.
+
+Do not run tasks on code you would not run yourself. A real boundary needs a separate account or machine for the sessions.
+
+A message from somebody else does not start a session unless you turn on "Start replies by itself" (Settings →
+Autopilot). Such a session can only read until you take part in it, and everything it wants to send waits for you.
+
+## The page
+
+The page approves cards, starts tasks and types in terminals. The server listens on `127.0.0.1` only. A change, the live
+connection and every terminal need all of these:
+
+- the address of this Mac, or the one your own Tailscale account opens (docs/PHONE.md);
+- a request that comes from LazyWhale's own page;
+- the key of a browser you allowed. You allow each browser once, in a dialog on the Mac that shows the same number as the
+  page. Settings → About → Allowed browsers lists them, and removing one cuts it off at once.
+
+The first page opened on a LazyWhale that holds no data yet is allowed without a question. If a browser you have just
+opened on a new install asks for permission, another program was there first: open the list and remove what you do not know.
+
+What remains:
+
+- **Reading needs no key.** Any program and any other account on this Mac can read what the page shows: tasks, cards,
+  messages. Do not use LazyWhale on a Mac you share with people who must not see that.
+- A program that runs with your rights, a session included, can read your browser's files, change LazyWhale's database, or
+  click a dialog if you allowed it to control the Mac. The gate refuses sessions the ways it knows; that is a check on
+  the text of their commands, not a wall.
 
 ## Secrets
 
 Tokens belong in `~/.config/lazywhale/secrets/` (mode 600) or the Keychain, never in the repo. LazyWhale refuses a file
-write, a commit or a push by a task that carries one.
+write, a commit or a push by a task that carries one it recognises, and a command that sends a file holding one. When it
+cannot read what a commit, a push or a sent file holds, the call waits as a card.
 
 ## Reporting a problem
 

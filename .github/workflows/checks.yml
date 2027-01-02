@@ -12,14 +12,18 @@ permissions:
   contents: read
 
 concurrency:
-  # A second "/ci" on a pull request ends the first. Any other comment has a group of its own, so it ends nothing.
-  group: checks-${{ startsWith(github.event.comment.body, '/ci') && github.event.issue.number || github.run_id }}
+  # A second "/ci" on a pull request ends the first. Any other comment, and anyone else's, has a group of its own, so it
+  # ends nothing.
+  group: >-
+    checks-${{ (github.event.comment.body == '/ci' || startsWith(github.event.comment.body, '/ci ')) &&
+    contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
+    github.event.issue.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   start:
     if: >-
-      github.event.issue.pull_request && startsWith(github.event.comment.body, '/ci') &&
+      github.event.issue.pull_request && (github.event.comment.body == '/ci' || startsWith(github.event.comment.body, '/ci ')) &&
       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
     runs-on: ubuntu-latest
     permissions:
@@ -45,11 +49,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.start.outputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq tmux

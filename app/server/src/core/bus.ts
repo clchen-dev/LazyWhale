@@ -1,3 +1,6 @@
+import { logger } from './log.ts';
+
+
 /*
  * The core's message bus: how the core and the plugins talk without importing each other (docs/PLUGINS.md).
  *
@@ -15,7 +18,7 @@ type Fn = (...args: never[]) => unknown;
 
 const topics = new Map<string, Set<(payload: unknown) => void>>();
 const handlers = new Map<string, { owner: string; fn: Fn }>();
-let log: (msg: string, e: unknown) => void = (msg, e) => console.error(msg, e);
+let log: (msg: string, e: unknown) => void = (msg, e) => logger('bus').error(msg, e);
 
 /** Where listener errors go (the server's logger once it is up). */
 export const setBusLog = (f: typeof log) => { log = f; };

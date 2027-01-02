@@ -1,0 +1,7 @@
+{
+  "name": "lazywhale-chrome",
+  "private": true,
+  "dependencies": {
+    "@playwright/mcp": "0.0.88"
+  }
+}

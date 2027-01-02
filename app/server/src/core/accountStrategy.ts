@@ -1,5 +1,5 @@
 import type { AccountSettings, AccountStrategy, ClaudeAccount } from '@ws/shared';
-import { L } from '../i18n.ts';
+import { tr, pick } from '../i18n.ts';
 
 /*
  * The strategies: in which order task sessions use the Claude accounts.
@@ -32,13 +32,13 @@ interface Strategy {
 /** Saves the primary: the others first, then the primary, then the others to the end, then the rest of the primary. */
 const savePrimary: Strategy = {
   id: 'save-primary',
-  name: () => L('节省主账号额度', 'Save the primary'),
-  about: () => L('消息、连接器和报告只能使用主账号，所以任务优先使用其他账号。', 'Messages, connectors and reports need the primary, so tasks use the other accounts first.'),
+  name: () => tr('accountStrategy.saveThePrimary'),
+  about: () => tr('accountStrategy.messagesConnectorsAndReports'),
   steps: (s) => [
-    { id: 'secondary', text: L(`优先使用其他账号，用到 ${s.switchAt}% 为止。有多个时，新会话使用剩余额度最多的。`, `Use the other accounts first, up to ${s.switchAt}%. With several, a new session takes the one with the most left.`) },
-    { id: 'primary', text: L(`然后使用主账号，用到 ${s.switchAt}% 为止。`, `Then the primary, up to ${s.switchAt}%.`) },
-    { id: 'secondary-rest', text: L('再回到其他账号，直到额度用完。', 'Then the other accounts again, until they are used up.') },
-    { id: 'primary-rest', text: L(`最后使用主账号，用到 ${s.pauseAt}% 为止。`, `Last the primary, up to ${s.pauseAt}%.`) },
+    { id: 'secondary', text: tr('accountStrategy.useTheOtherAccounts', { switchAt: s.switchAt }) },
+    { id: 'primary', text: tr('accountStrategy.thenThePrimaryUp', { switchAt: s.switchAt }) },
+    { id: 'secondary-rest', text: tr('accountStrategy.thenTheOtherAccounts') },
+    { id: 'primary-rest', text: tr('accountStrategy.lastThePrimaryUp', { pauseAt: s.pauseAt }) },
   ],
   pick({ primary, added }, s, on) {
     // A session stays on its account as long as that one fits the step: the least used changes from minute to minute.

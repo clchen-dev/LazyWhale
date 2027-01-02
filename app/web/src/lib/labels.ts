@@ -1,4 +1,4 @@
-import type { TaskSummary } from '@ws/shared';
+import { DEV_TAG, type TaskSummary } from '@ws/shared';
 import { tr } from './i18n';
 
 /**
@@ -31,7 +31,14 @@ export const SYSTEM_LABELS = [
     on: (t) => t.resident && t.state !== 'dropped' && t.state !== 'archived',
     icon: CUP,
     // It only shows: a click on the row opens the task, where the button that turns it off stands on top.
-    hint: () => tr('常驻中：这个任务的会话不会休眠。要关闭，请打开任务，点上方的「常驻中」。', 'Kept awake: this task\'s session never sleeps. To turn it off, open the task and click Kept awake at the top.'),
+    hint: () => tr('labels.keptAwakeThisTasks'),
+  },
+  {
+    // Every request about LazyWhale itself goes to this one task. Kept as a tag, so you can give it to a task of yours.
+    key: 'develops-lazywhale',
+    on: (t) => t.tags.includes(DEV_TAG) && t.state !== 'dropped' && t.state !== 'archived',
+    icon: 'M15 6.500a4 4 0 0 0-5.300 4.900L4 17.100 6.900 20l5.700-5.700A4 4 0 0 0 17.500 9l-2.400 2.400-2.500-2.500z',
+    hint: () => tr('labels.takesRequestsAbout'),
   },
 ] as const satisfies readonly SystemLabelDef[];
 
@@ -41,6 +48,6 @@ export const systemLabel = (key: SystemLabelKey): SystemLabelDef => SYSTEM_LABEL
 
 /** The row's labels: the task's #tags first, then the LazyWhale labels that are on. */
 export const labelsOf = (t: TaskSummary): TaskLabel[] => [
-  ...t.tags.map((name): TaskLabel => ({ kind: 'user', name })),
+  ...t.tags.filter((name) => name !== DEV_TAG).map((name): TaskLabel => ({ kind: 'user', name })),
   ...SYSTEM_LABELS.filter((d) => d.on(t)).map((d): TaskLabel => ({ kind: 'system', key: d.key })),
 ];

@@ -1,4 +1,4 @@
-import { L } from '../i18n.ts';
+import { tr } from '../i18n.ts';
 import { clip, str, type ActionAdapter } from '../core/classify.ts';
 
 /**
@@ -32,11 +32,11 @@ export const gmail: ActionAdapter = {
     const ref = str(input.messageId ?? input.replyToMessageId ?? input.replyThreadId ?? input.threadId ?? input.draftId ?? input.id) || null;
     const text = mailText(input, to);
     if (/^(send|reply|forward)/.test(name)) {
-      const what = name.startsWith('reply') ? L('回复邮件', 'Reply to email') : name.startsWith('forward') ? L('转发邮件', 'Forward email') : L('发送邮件', 'Send email');
+      const what = name.startsWith('reply') ? tr('verb.mail_reply') : name.startsWith('forward') ? tr('verb.mail_forward') : tr('verb.mail_send');
       return { cls: 'mail.send', target: to.join(', ') || ref, summary: `${what}${to.length ? ` → ${clip(to.join(', '), 80)}` : ref ? ` ${ref}` : ''}`, payload: text || str(input) };
     }
-    if (/draft/.test(name)) return { cls: 'mail.draft', target: ref ?? (to.join(', ') || null), summary: L(`邮件草稿（${name}）${to.length ? ` → ${clip(to.join(', '), 80)}` : ''}`, `Email draft (${name})${to.length ? ` → ${clip(to.join(', '), 80)}` : ''}`), payload: text || str(input) };
-    return { cls: 'mail.modify', target: ref, summary: L(`修改邮件（${name}）${ref ? ` ${ref}` : ''}`, `Change mail (${name})${ref ? ` ${ref}` : ''}`), payload: str(input) };
+    if (/draft/.test(name)) return { cls: 'mail.draft', target: ref ?? (to.join(', ') || null), summary: tr('common.emailDraftOther', { name, to: to.length ? clip(to.join(', '), 80) : '', hasN: !!to.length }), payload: text || str(input) };
+    return { cls: 'mail.modify', target: ref, summary: tr('common.changeMailOther', { name, ref, hasRef: !!ref }), payload: str(input) };
   },
   fixtures: [
     { tool: 'mcp__claude_ai_Gmail__send_message', input: { to: ['a@example.com'], subject: 'Hi', body: 'x' }, expect: 'mail.send' },

@@ -1,12 +1,15 @@
+import { RELEASE_LINE } from '@ws/shared';
 import { clearStuck, dismiss, isStuck, markStuck, stuckIds } from './cardMarks.ts';
 import { evaluate, grantOn, hintOf, note, ruleOfGrant, ruleOn, ruleTitle, type AutoAnswer } from './autoRules.ts';
 import { match as planMatch, used as planUsed, RULE as PLAN_RULE } from './plans.ts';
 import { queuedActions } from './core/slots.ts';
 import { prodAccessReason } from './core/prodGuard.ts';
+import { neverRuns } from './core/neverRun.ts';
+import { getSettings } from './settings.ts';
 import { checkoutPlaceReason, lineMismatch } from './core/checkoutPlace.ts';
 import { reviewFormReason } from './adapters/github.ts';
 import { harnessStampReason, stampOf } from './core/harnessStamp.ts';
-import { L } from './i18n.ts';
+import { tr } from './i18n.ts';
 import { names } from './slackNames.ts';
 import { createHash } from 'node:crypto';
 import { freshOf } from './freshness.ts';
@@ -21,21 +24,26 @@ import { touched } from './follow.ts';
 import { gitDir, secretsInCall } from './secrets.ts';
 import { homedir } from 'node:os';
 import { backfill as backfillOrder, before, idsOf, implied, lastOut, notOut, premiseChanged, undecided, unsent, waitingAfter } from './order.ts';
-import { RELEASE_LINE, type ActionChoice, type ActionItem, type ActionState, type Level, type QueueItem } from '@ws/shared';
+import type { ActionChoice, ActionItem, ActionState, Level, QueueItem } from '@ws/shared';
 import { config, ME } from './config.ts';
 import { db, kv, now } from './db.ts';
 import { isRateLimit, pause as pauseGithub, pausedUntil as githubPausedUntil } from './core/ghLimit.ts';
 import { changed } from './bus.ts';
 import { kindOf, label as labelKind } from './catalogLive.ts';
-import { PREFIX, addedCall, passAdded, sorted, type AddedCall } from './core/addedTools.ts';
+import { PREFIX, addedCall, judgeLocal, passAdded, siteOnCard, sorted, type AddedCall } from './core/addedTools.ts';
 import { PR_CLASSES, REVIEW_CLASSES, ceilingOf, classOf, isUnseen, neutral, refusal } from './core/actions.ts';
 import { classifyCall, clip, looksLikeWrite, str, toCall, type Classified } from './core/classify.ts';
+import { isLimited, outsideRefusal } from './core/outside.ts';
 import { noteShadow } from './core/gateShadow.ts';
 import { classifyLegacy } from './gateLegacy.ts';
 import { simpleCommands } from './core/shellParts.ts';
 import { implicitWrite, pushFacts } from './core/explicit.ts';
+import { writesWhatItSends } from './core/sentFiles.ts';
 import { guardWhale, notePages, secondLook, shellWrite, writesToWhale as whaleWrite } from './core/gateHarden.ts';
 import { registerBuiltInActionAdapters } from './adapters/index.ts';
+import { logger } from './core/log.ts';
+
+const gateLog = logger('gate');
 
 registerBuiltInActionAdapters();
 
@@ -134,6 +142,7 @@ const toItem = (r: Row): ActionItem => ({
   rejectReason: r.reject_reason, result: r.result, createdAt: r.created_at, decidedAt: r.decided_at, executedAt: r.executed_at,
   targetUrl: targetUrl({ class: r.class, adapter: r.adapter, target: r.target, command: r.command, task: r.task }),
   what: whatOf(r), ...((k) => (k ? { kind: k } : {}))(kindOf(r.kind ?? null)), ...((m) => (m ? { lineMismatch: m } : {}))(r.class.startsWith('code.push') ? lineMismatch(commandOf(r), r.target) : null), ...ticketOf(r), ...(r.origin === 'follow' ? { followUp: true } : {}), earlier: r.state === 'pending' ? earlierOf(r) : null,
+  ...((w) => (w ? { site: w.site } : {}))(r.state === 'pending' && r.task ? siteOnCard(r.tool, r.payload) : null),
   rechecking: r.state === 'pending' && !!r.task && !!recheckOf(r.task)?.ids.includes(r.id),
   digest: r.task && PR_CLASSES.includes(classOf(r.class)) && !isPrClose(r) ? (() => { const d = digestOf(r.task); return d?.actionIds.includes(r.id) ? d : null; })() : null,
   prior: r.prior ? JSON.parse(r.prior) : null, samePatchAs: samePatchOf(r), follows: r.follows,
@@ -141,7 +150,7 @@ const toItem = (r: Row): ActionItem => ({
   ...orderOf(r), ...answersOf(r),
 });
 /**
- * The questions a waiting card rests on (order). Named by the session
+ * The questions a waiting card rests on. Named by the session
  * (`needs_answer`), and also found by LazyWhale: an open question of the same task whose id the brief names ("question
  * ask-ae30b33e still has to settle which lines get ports"). On M-247 a Jira edit could be approved while the question
  * that decided its content stood open beside it, and only a line of prose said so.
@@ -299,7 +308,7 @@ function matchProposal(session: string | null, c: Classified) {
 
 // ---------- the hook ----------
 
-export interface HookResult { decision: 'allow' | 'deny'; reason?: string; actionId?: string }
+export interface HookResult { decision: 'allow' | 'deny'; reason?: string; actionId?: string; /** You approved this very call on its card. */ approved?: boolean }
 
 const globRe = (p: string) => new RegExp('^' + p.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$');
 
@@ -353,14 +362,14 @@ export function artifactPublish(tool: string, input: Record<string, unknown>, mo
   const call = toCall(tool, input);
   if (call.kind !== 'connector' || !/^claude[-_]artifacts$/i.test(call.server) || !ARTIFACT_PUBLISH.test(call.name)) return null;
   if (str(input.shared_live) === 'public') return null;
-  return str(input.artifact_title ?? input.title ?? input.slug) || L('新页面', 'a new page');
+  return str(input.artifact_title ?? input.title ?? input.slug) || tr('gate.aNewPage');
 }
 
 /** What an allowed call still sends out, for the secret check: a connector tool that sounds like a write, or a curl/wget that posts. */
 function allowedOutward(tool: string, input: Record<string, unknown>): string | null {
   if (tool.startsWith(PREFIX)) return str(input);
   const call = toCall(tool, input);
-  if (call.kind === 'connector') return call.server !== 'lazywhale' && looksLikeWrite(call.name) ? str(input) : null;
+  if (call.kind === 'connector') return call.server !== 'lazywhale' && looksLikeWrite(call.name, call.server) ? str(input) : null;
   if (call.kind === 'shell' && /\b(curl|wget)\b/.test(call.command) && /(-X|--request)\s*(POST|PUT|PATCH|DELETE)|\s(-d|--data[\w-]*|-F|--form|--json|--post-data)\b/i.test(call.command)) return call.command;
   return null;
 }
@@ -380,6 +389,8 @@ export type GateRule = (call: { tool: string; input: Record<string, unknown>; cw
 const rules = new Map<string, GateRule>([
   // Always there: no session connects to production (core/prodGuard.ts).
   ['prod', ({ shell }) => (shell ? prodAccessReason(shell) : null)],
+  // The commands the user never lets a session run (core/neverRun.ts).
+  ['never-run', ({ shell }) => { const c = shell && neverRuns(shell, getSettings().neverRun); return c ? tr('gate.neverRun', { command: c, yourName: ME }) : null; }],
   // A task's session checks code out only inside the task's own folder (core/checkoutPlace.ts).
   ['checkout-place', ({ shell, cwd, task }) => (shell && task ? checkoutPlaceReason(shell, cwd, taskFolder(task)) : null)],
   // A PR review goes out as `gh pr review`, never through the API (adapters/github.ts reviewFormReason).
@@ -404,6 +415,33 @@ export function outwardParts(tool: string, input: Record<string, unknown>, cwd?:
   });
 }
 
+/** The classifier's answer after the second look: what it let through that is a write, and what no card may offer. */
+function lookedAgain(c: Classified, self: Classified | null, tool: string, input: Record<string, unknown>, cwd?: string): Classified {
+  if (c.decision === 'allow') return (self?.decision === 'gate' ? self : null) ?? secondLook(tool, input, cwd) ?? c;
+  if (c.decision !== 'gate') return c;
+  const again = secondLook(tool, input, cwd);
+  return again?.decision === 'refuse' ? again : c;
+}
+
+const sendsWhatItWrites = (file: string) => `LazyWhale rule: a command may not write the file it sends. ${file.split('/').pop()} is written by the same command, so the card would show ${ME} the text from before. Write the file first, as its own call, then send it with a second one.`;
+
+/** Why a call is no plain read or local step: what the classifier, LazyWhale's own guard or the second look makes of it. Null when it sends nothing. */
+export function sendsOut(tool: string, input: Record<string, unknown>, cwd?: string): string | null {
+  const self = guardWhale(tool, input, cwd);
+  if (self) return self.actionClass || 'whale';
+  const c = lookedAgain((config.gate.classifier === 'adapters' ? classifyCall : classifyLegacy)(tool, input, cwd), null, tool, input, cwd);
+  if (c.decision !== 'allow') return c.actionClass || 'other';
+  return allowedOutward(tool, input) === null ? null : 'allowed';
+}
+
+/** Whether a command would wait on a card: it sends something out, or may. Makes no card. What cannot be read counts. */
+export function goesOut(command: string, cwd?: string): boolean {
+  try {
+    const c = (config.gate.classifier === 'adapters' ? classifyCall : classifyLegacy)('Bash', { command }, cwd);
+    return c.decision === 'gate' || (c.decision === 'allow' && secondLook('Bash', { command }, cwd) !== null);
+  } catch { return true; }
+}
+
 /**
  * A grant: a plugin's own, narrow permission for a call to go out with no card. It is asked only for a call that would otherwise wait,
  * and never for one that goes out after other cards. `run`: it goes, and this is the reason kept on the action.
@@ -426,7 +464,7 @@ function askGrants(task: string | null, tool: string, input: Record<string, unkn
   let off: { run: string; off: true; name: string } | null = null;
   for (const [name, grant] of grants) {
     let r: ReturnType<GateGrant> = null;
-    try { r = grant({ task, tool, input, actionClass: c.actionClass, adapter: c.adapter, target: c.target ?? null, payload: c.payload }); } catch (e) { console.warn(`[gate] grant ${name} failed`, (e as Error).message); }
+    try { r = grant({ task, tool, input, actionClass: c.actionClass, adapter: c.adapter, target: c.target ?? null, payload: c.payload }); } catch (e) { gateLog.warn(`grant ${name} failed`, e); }
     if (r && 'run' in r) { if (grantOn(name)) return { run: r.run, name }; off ??= { run: r.run, off: true, name }; }
     if (r && 'hold' in r) out = { hold: r.hold, name };
   }
@@ -436,7 +474,7 @@ function askGrants(task: string | null, tool: string, input: Record<string, unkn
 const grantAnswer = (g: { run?: string; hold?: string; off?: boolean; name: string }): AutoAnswer | null => {
   const rule = ruleOfGrant(g.name);
   if (!rule) return null;
-  return g.off ? { rule, would: true, why: L(`自动规则「${ruleTitle(rule)}」未开启，所以需要你批准`, `The auto rule "${ruleTitle(rule)}" is off, so it waits for you`) } : { rule, would: false, why: L(`仍需你批准：${g.hold ?? ''}`, `Still yours: ${g.hold ?? ''}`) };
+  return g.off ? { rule, would: true, why: tr('gate.theAutoRuleIs', { rule: ruleTitle(rule) }) } : { rule, would: false, why: tr('gate.stillYoursOther', { hold: g.hold, hasHold: g.hold != null }) };
 };
 
 export function addRule(name: string, rule: GateRule): () => void {
@@ -455,14 +493,14 @@ export async function inspectCall(sessionId: string | null, task: string | null,
   const shell = tool === 'Bash' ? str(input.command) : '';
   for (const [name, rule] of rules) {
     let reason: string | null = null;
-    try { reason = await rule({ tool, input, cwd, task, shell }); } catch (e) { console.warn(`[gate] rule ${name} failed`, (e as Error).message); }
+    try { reason = await rule({ tool, input, cwd, task, shell }); } catch (e) { gateLog.warn(`rule ${name} failed`, e); }
     if (reason) return { ok: false, why: reason };
   }
   const self = guardWhale(tool, input, cwd, sessionId ?? undefined);
   if (self?.decision === 'refuse') return { ok: false, why: self.reason ?? self.summary };
   let c: Classified;
   try { c = config.gate.classifier === 'adapters' ? classifyCall(tool, input, cwd) : classifyLegacy(tool, input, cwd); } catch (e) { return { ok: false, why: `it could not be read (${(e as Error).message})` }; }
-  if (c.decision === 'allow') c = (self?.decision === 'gate' ? self : null) ?? secondLook(tool, input) ?? c;
+  c = lookedAgain(c, self, tool, input, cwd);
   if (c.decision === 'refuse') return { ok: false, why: c.reason ?? 'refused by a hard rule' };
   if (c.decision === 'allow') return { ok: false, why: 'it is not an outward write, so it needs no approval: leave it out of the plan and just run it' };
   const scan = await secretsInCall(tool, input, cwd, c.payload);
@@ -471,12 +509,14 @@ export async function inspectCall(sessionId: string | null, task: string | null,
   if (shell) {
     const writes = outwardParts(tool, input, cwd);
     if (writes.length > 1) return { ok: false, why: `it holds ${writes.length} outward writes in one command; each write is its own item` };
+    const fresh = writesWhatItSends(shell, cwd ?? homedir());
+    if (fresh) return { ok: false, why: sendsWhatItWrites(fresh) };
     const implicit = await implicitWrite(shell, cwd).catch(() => null);
     if (implicit) return { ok: false, why: implicit };
     if ((c.actionClass === 'code.push' || c.actionClass === 'code.push.force') && c.command === undefined) {
       const facts = await pushFacts(shell, cwd).catch(() => null);
       if (!facts) return { ok: false, why: 'LazyWhale could not work out which repository and branch this push goes to' };
-      c = { ...c, target: `${facts.slug}:${facts.dst}`, summary: `${c.actionClass === 'code.push.force' ? 'force push' : 'push'} ${facts.slug.split('/').pop()!} → ${facts.dst}`, payload: facts.text, command: c.payload };
+      c = { ...c, target: `${facts.slug}:${facts.dst}`, summary: `${c.actionClass === 'code.push.force' ? 'force push' : 'push'} ${facts.slug.split(' + ').map((x) => x.split('/').pop()!).join(' + ')} → ${facts.dst}`, payload: facts.text, command: c.payload };
     }
   }
   return { ok: true, c: { ...c, callInput: callInput(tool, input, c.payload) } };
@@ -490,20 +530,32 @@ export async function onPreToolUse(sessionId: string, task: string | null, tool:
     record(sessionId, task, tool, { decision: 'refuse', actionClass: 'tool.call', adapter: null, target: null, summary: added.refuse, payload: '', ceiling: 'L0', reason: added.refuse }, 'refused', added.refuse);
     return { decision: 'deny', reason: added.refuse };
   }
+  // A local tool LazyWhale set up (Chrome): its own rules look at the page as it is now (core/localPreset.ts).
+  if (added?.local) {
+    added.verdict = await judgeLocal(added, task, input);
+    if (added.verdict.do === 'refuse') {
+      const { reason, soft } = added.verdict;
+      if (!soft) record(sessionId, task, tool, { decision: 'refuse', actionClass: 'tool.call', adapter: null, target: `${added.serverName} · ${added.tool}`, summary: reason, payload: '', ceiling: 'L0', reason }, 'refused', reason);
+      return { decision: 'deny', reason };
+    }
+  }
   const r = await judgeCall(sessionId, task, tool, input, cwd, added);
-  if (added && r.decision === 'allow') passAdded(sessionId, tool, input, added.fp);
+  if (added && r.decision === 'allow') passAdded(sessionId, tool, input, added);
   return r;
 }
-const addedClass = (a: AddedCall, input: Record<string, unknown>): Classified => ({
+const addedClass = (a: AddedCall, input: Record<string, unknown>): Classified => a.verdict && a.verdict.do !== 'refuse' ? {
+  decision: a.verdict.do === 'ask' ? 'gate' : 'allow', actionClass: 'tool.call', adapter: null, ceiling: 'L0',
+  ...(a.verdict.do === 'ask' ? { target: `${a.serverName} · ${a.verdict.site}`, summary: a.verdict.summary, payload: JSON.stringify(sorted(a.verdict.payload), null, 2) } : { target: a.serverName, summary: a.tool, payload: '' }),
+} : ({
   decision: a.released ? 'allow' : 'gate', actionClass: 'tool.call', adapter: null, target: `${a.serverName} · ${a.tool}`,
-  summary: L(`使用「${a.serverName}」的 ${a.tool}`, `Use ${a.tool} of "${a.serverName}"`), payload: JSON.stringify(sorted(input), null, 2), ceiling: 'L0',
+  summary: tr('gate.useOf', { tool: a.tool, serverName: a.serverName }), payload: JSON.stringify(sorted(input), null, 2), ceiling: 'L0',
 });
 async function judgeCall(sessionId: string, task: string | null, tool: string, input: Record<string, unknown>, cwd: string | undefined, added: AddedCall | null): Promise<HookResult> {
   // A session never decides its own cards: a write to LazyWhale's own API (127.0.0.1:<port>) from a session is refused.
   const shell = tool === 'Bash' || tool === 'Monitor' ? str(input.command) : '';
   for (const [name, rule] of rules) {
     let reason: string | null = null;
-    try { reason = await rule({ tool, input, cwd, task, shell }); } catch (e) { console.warn(`[gate] rule ${name} failed`, (e as Error).message); }
+    try { reason = await rule({ tool, input, cwd, task, shell }); } catch (e) { gateLog.warn(`rule ${name} failed`, e); }
     if (reason) {
       record(sessionId, task, tool, { decision: 'refuse', actionClass: 'other', adapter: null, target: null, summary: reason, payload: '', ceiling: 'L0', reason }, 'refused', reason);
       return { decision: 'deny', reason };
@@ -522,25 +574,33 @@ async function judgeCall(sessionId: string, task: string | null, tool: string, i
   const legacy = classifyLegacy(tool, input, cwd);
   let fresh: Classified;
   try { fresh = classifyCall(tool, input, cwd); } catch (e) {
-    fresh = { decision: 'gate', actionClass: 'unknown.write', adapter: null, target: null, summary: L(`适配器出错：${(e as Error).message}`, `Adapter error: ${(e as Error).message}`), payload: str(input), ceiling: 'L1' };
+    fresh = { decision: 'gate', actionClass: 'unknown.write', adapter: null, target: null, summary: tr('gate.adapterError', { message: (e as Error).message }), payload: str(input), ceiling: 'L1' };
   }
   if (!added) noteShadow(tool, task, legacy, fresh);
   let c = added ? addedClass(added, input) : config.gate.classifier === 'adapters' ? fresh : legacy;
   // The second look, for either classifier: what it let through that is still an outward write (an unknown
   // connector's write, a curl to an outside host, a gh write, a push in another form, a nested claude run).
-  if (c.decision === 'allow' && !added) c = (self?.decision === 'gate' ? self : null) ?? secondLook(tool, input) ?? c;
+  // What the classifier would put on a card is looked at too: a merge in a spelling it does not know is refused.
+  if (!added) c = lookedAgain(c, self, tool, input, cwd);
+  // A message from outside started the task and the user has no part in it yet: it only reads (core/outside.ts).
+  if (c.decision !== 'refuse' && isLimited(task)) {
+    const reason = outsideRefusal(tool, input, c.decision, !!added);
+    if (reason) {
+      record(sessionId, task, tool, { decision: 'refuse', actionClass: 'other', adapter: c.adapter, target: c.target ?? null, summary: reason, payload: '', ceiling: 'L0', reason }, 'refused', reason);
+      return { decision: 'deny', reason };
+    }
+  }
   // Hard rule, before anything else (even an approved card or a push to your own branch): no secret goes into a file
   // in a repo, a commit, a push, or anything sent out. The card names the kind and where, never the value. A commit or
   // push the check could not read (git failed or timed out) is not let through as clean: it waits as a card.
   let unread: string[] = [];
   if (c.decision !== 'refuse') {
-    const scan = await secretsInCall(tool, input, cwd, c.decision === 'gate' ? c.payload : allowedOutward(tool, input));
+    const scan = await secretsInCall(tool, input, cwd, c.decision === 'gate' ? c.payload : allowedOutward(tool, input), c.decision === 'gate');
     const leaks = scan.findings;
     unread = scan.unscanned;
     if (leaks.length) {
       const list = leaks.slice(0, 5).map((f) => `${f.kind} in ${f.where} (${f.sample})`).join('; ');
-      const reason = L(`LazyWhale 安全规则：密钥和 token 不能写入仓库中的文件、提交、推送、PR 或对外发送的内容。发现：${list}。请从内容中移除；需要使用的 token 放在本机的 ${config.secretsDir}（权限 600）或钥匙串中，代码里只读取它的路径。`,
-        `LazyWhale security rule: secrets and tokens never go into a file in a repo, a commit, a push, a PR, or anything sent out. Found: ${list}. Take it out of the content; a token you need lives on this Mac in ${config.secretsDir} (mode 600) or the Keychain, and code reads it from there.`);
+      const reason = tr('gate.lazywhaleSecurityRuleSecrets', { list, secretsDir: config.secretsDir });
       record(sessionId, task, tool, { decision: 'refuse', actionClass: 'secret', adapter: c.adapter, target: c.target ?? null, summary: reason, payload: '', ceiling: 'L0', reason }, 'refused', reason);
       return { decision: 'deny', reason };
     }
@@ -548,7 +608,7 @@ async function judgeCall(sessionId: string, task: string | null, tool: string, i
   if (unread.length && c.decision === 'allow') {
     // The target is the repo the commit is made in, not the folder the call came from: the same commit made again from
     // another folder is the same card, so its approval is found (M-192: four cards for one approved commit).
-    c = { decision: 'gate', actionClass: 'code.commit', adapter: 'git', target: cwd || /\bcd\s|\s-C\s/.test(shell) ? gitDir(shell, cwd ?? homedir(), 'commit') : null, summary: L(`提交（密钥检查未能读取：${unread.join('、')}）`, `Commit (the secret check could not read ${unread.join(', ')})`), payload: shell || str(input), ceiling: 'L1' };
+    c = { decision: 'gate', actionClass: 'code.commit', adapter: 'git', target: cwd || /\bcd\s|\s-C\s/.test(shell) ? gitDir(shell, cwd ?? homedir()) : null, summary: tr('gate.commitTheSecretCheck', { unread: unread.join(tr('common.and')) }), payload: shell || str(input), ceiling: 'L1' };
   }
   // One outward write per command: the gate reads a command as one action, so a second write chained behind the first
   // would go out on the first one's approval (A-1493: two `gh pr review --approve` in one line, one card approved).
@@ -556,6 +616,16 @@ async function judgeCall(sessionId: string, task: string | null, tool: string, i
     const writes = outwardParts(tool, input, cwd);
     if (writes.length > 1) {
       const reason = `LazyWhale rule: one outward write per command. This command has ${writes.length} (${writes.map((w) => clip(w, 60)).join(' | ')}). Run each as its own call, so each gets its own card and ${ME}'s own approval; reads and local steps may stay chained with one of them.`;
+      record(sessionId, task, tool, { decision: 'refuse', actionClass: 'code.batch', adapter: c.adapter, target: null, summary: reason, payload: '', ceiling: 'L0', reason }, 'refused', reason);
+      return { decision: 'deny', reason };
+    }
+  }
+  // The card and the secret check read a body file as it is now. A command that writes the file first would send another
+  // text than the one you read.
+  if (shell && c.decision === 'gate') {
+    const file = writesWhatItSends(shell, cwd ?? homedir());
+    if (file) {
+      const reason = sendsWhatItWrites(file);
       record(sessionId, task, tool, { decision: 'refuse', actionClass: 'code.batch', adapter: c.adapter, target: null, summary: reason, payload: '', ceiling: 'L0', reason }, 'refused', reason);
       return { decision: 'deny', reason };
     }
@@ -571,7 +641,7 @@ async function judgeCall(sessionId: string, task: string | null, tool: string, i
   const approvedAsIs = !!db.prepare("SELECT 1 FROM actions WHERE fingerprint = ? AND state = 'approved' LIMIT 1").get(fingerprint(task, c.actionClass, c.target));
   if (shell && !approvedAsIs) {
     let implicit: string | null = null;
-    try { implicit = await implicitWrite(shell, cwd); } catch (e) { console.warn('[gate] explicit rule failed', (e as Error).message); }
+    try { implicit = await implicitWrite(shell, cwd); } catch (e) { gateLog.warn('explicit rule failed', e); }
     if (implicit) {
       record(sessionId, task, tool, { decision: 'refuse', actionClass: 'code.implicit', adapter: c.adapter, target: null, summary: implicit, payload: '', ceiling: 'L0', reason: implicit }, 'refused', implicit);
       return { decision: 'deny', reason: implicit };
@@ -583,8 +653,8 @@ async function judgeCall(sessionId: string, task: string | null, tool: string, i
   if ((c.actionClass === 'code.push' || c.actionClass === 'code.push.force') && shell && c.command === undefined && !approvedAsIs) {
     const facts = await pushFacts(shell, cwd).catch(() => null);
     if (facts) {
-      const repo = facts.slug.split('/').pop()!;
-      const n = facts.count === null ? '' : L(`（${facts.count > 30 ? '30+' : facts.count} 个提交）`, ` (${facts.count > 30 ? '30+' : facts.count} commit${facts.count === 1 ? '' : 's'})`);
+      const repo = facts.slug.split(' + ').map((x) => x.split('/').pop()!).join(' + ');
+      const n = facts.count === null ? '' : tr('gate.yesCommitOneOther', { count: facts.count, count2: facts.count > 30 });
       c = { ...c, target: `${facts.slug}:${facts.dst}`, summary: `${c.actionClass === 'code.push.force' ? 'force push' : 'push'} ${repo} → ${facts.dst}${n}`, payload: facts.text, command: c.payload };
     }
   }
@@ -593,19 +663,19 @@ async function judgeCall(sessionId: string, task: string | null, tool: string, i
   // a card still waiting for the same push is closed by it.
   const own = c.actionClass === 'code.push' && tool === 'Bash' && !unread.length ? ownBranchPush(str(input.command)) : null;
   if (own) {
-    const id = record(sessionId, task, tool, { ...c, actionClass: 'code.push.own' }, 'executed', L(`推送到你自己的分支 ${own}（gate.ownBranches），无需批准`, `Push to your own branch ${own} (gate.ownBranches): no card needed`));
+    const id = record(sessionId, task, tool, { ...c, actionClass: 'code.push.own' }, 'executed', tr('gate.pushToYourOwn', { own }));
     for (const w of db.prepare("SELECT id FROM actions WHERE fingerprint = ? AND state = 'pending'").all(fp) as { id: string }[]) {
-      supersede(w.id, id, L('推送到你自己的分支，无需批准', 'A push to your own branch no longer needs approval'));
+      supersede(w.id, id, tr('gate.aPushToYour'));
     }
     return { decision: 'allow', actionId: id };
   }
   // A Claude artifact page (config gate.artifacts): published without a card, logged as its own class.
   const page = c.actionClass === 'unknown.write' && !unread.length ? artifactPublish(tool, input) : null;
   if (page) {
-    const id = record(sessionId, task, tool, { ...c, actionClass: 'page.publish', target: page }, 'executed', L(`发布 artifact 页面「${page}」（gate.artifacts），无需批准`, `Publish the artifact page "${page}" (gate.artifacts): no card needed`));
+    const id = record(sessionId, task, tool, { ...c, actionClass: 'page.publish', target: page }, 'executed', tr('gate.publishTheArtifactPage', { page }));
     // Only this tool's cards: an unknown write has no target, so the fingerprint alone is every such card of the task.
     for (const w of db.prepare("SELECT id FROM actions WHERE fingerprint = ? AND state = 'pending' AND tool = ?").all(fp, tool) as { id: string }[]) {
-      supersede(w.id, id, L('发布 artifact 页面无需批准', 'Publishing an artifact page no longer needs approval'));
+      supersede(w.id, id, tr('gate.publishingAnArtifactPage'));
     }
     return { decision: 'allow', actionId: id };
   }
@@ -618,10 +688,18 @@ async function judgeCall(sessionId: string, task: string | null, tool: string, i
   const same = (a: string | null | undefined) => a != null && (added ? json(a) === json(c.payload) : norm(a) === norm(c.payload));
   // The card this call belongs to: the latest for its target. Each different call of an added tool is an action of its
   // own (two searches never replace one another), and only of that very tool (two servers may have one name).
+  // So is a connector write with no target: nothing says that it replaces the one before it. Where a class holds many
+  // different steps on one thing (trash a mail, mark it read), each tool has its own card.
+  const connector = toCall(tool, {}).kind === 'connector';
+  const each = !!added || (connector && c.target === null && c.actionClass === 'unknown.write');
+  const byTool = connector && ['mail.modify', 'files.write', 'unknown.write'].includes(c.actionClass);
   const cardOf = (where = ''): Row | undefined => {
-    if (!added) return db.prepare(`SELECT * FROM actions WHERE fingerprint = ? ${where} ORDER BY n DESC LIMIT 1`).get(fp) as Row | undefined;
+    if (byTool && !each) return db.prepare(`SELECT * FROM actions WHERE fingerprint = ? AND tool IN (?, ?) ${where} ORDER BY n DESC LIMIT 1`).get(fp, tool, UNSEEN_TOOL) as Row | undefined;
+    if (!each) return db.prepare(`SELECT * FROM actions WHERE fingerprint = ? ${where} ORDER BY n DESC LIMIT 1`).get(fp) as Row | undefined;
     return (db.prepare(`SELECT * FROM actions WHERE fingerprint = ? AND tool = ? ${where} ORDER BY n DESC LIMIT 200`).all(fp, tool) as unknown as Row[]).find((a) => same(a.edited_payload) || same(a.call_payload ?? a.payload));
   };
+  // An approval is for the tool on the card: copying a file and trashing it may look the same in everything else.
+  const sameTool = (a: Row) => a.tool === tool || (toCall(a.tool, {}).kind === 'shell' && toCall(tool, {}).kind === 'shell');
   // A connector call's fields the card does not show (a mail's HTML body or attachments, a Slack broadcast flag) must be
   // the same as in the call you approved.
   const sameInput = (k: string | null, ...shown: (string | null | undefined)[]) => sameCallInput(k, input, shown);
@@ -634,7 +712,7 @@ async function judgeCall(sessionId: string, task: string | null, tool: string, i
     if (last && last.state === 'expired' && last.tool !== SYSTEM_TOOL && isStuck(`action:${last.id}`)) {
       const asMade = same(last.call_payload) && (last.command == null || (c.command != null && norm(last.command) === norm(c.command)));
       const asEdited = same(last.edited_payload) && (last.command == null || repoOf(last.command) === repoOf(c.command ?? str(input.command)));
-      if (last.tool === UNSEEN_TOOL ? same(last.payload) || same(last.edited_payload) : (asMade || asEdited) && sameInput(last.call_input, last.payload, last.call_payload, last.edited_payload)) {
+      if (last.tool === UNSEEN_TOOL ? same(last.payload) || same(last.edited_payload) : sameTool(last) && (asMade || asEdited) && sameInput(last.call_input, last.payload, last.call_payload, last.edited_payload)) {
         db.prepare("UPDATE actions SET state = 'approved', decided_at = ? WHERE id = ? AND state = 'expired'").run(now(), last.id);
         clearStuck(`action:${last.id}`);
         ok = { ...last, state: 'approved' };
@@ -653,7 +731,7 @@ async function judgeCall(sessionId: string, task: string | null, tool: string, i
     // A card made from a declaration, for a step the gate could not see (holdUnseen), has no call to compare with:
     // only a call that sends what was declared (or your edit of it) may use its approval.
     const unseen = ok.tool === UNSEEN_TOOL;
-    if (unseen ? same(ok.payload) || same(ok.edited_payload) : (sameCall || sameEdit) && sameInput(ok.call_input, ok.payload, ok.call_payload, ok.edited_payload)) {
+    if (unseen ? same(ok.payload) || same(ok.edited_payload) : sameTool(ok) && (sameCall || sameEdit) && sameInput(ok.call_input, ok.payload, ok.call_payload, ok.edited_payload)) {
       // GitHub is refusing this account's calls right now: the call would only fail and use the approval up. It is
       // kept, and LazyWhale says when to make the call (resumeGithubWrites).
       // It goes out after other cards (order.ts): not while one of them is still to be sent. The approval stays.
@@ -670,20 +748,20 @@ async function judgeCall(sessionId: string, task: string | null, tool: string, i
       if (wait) { keepForGithub(ok.id); return { decision: 'deny', reason: githubWaitText(ok.id, wait) }; }
       db.prepare("UPDATE actions SET state = 'executed', executed_at = ? WHERE id = ?").run(now(), ok.id);
       changed('actions');
-      return { decision: 'allow', actionId: ok.id };
+      return { decision: 'allow', actionId: ok.id, approved: true };
     }
-    replaces = { id: ok.id, why: L('Agent 实际发送的内容与你批准的不一致，已按新内容重新等你批准', 'What the session sent after your approval differs from what you approved; the new call waits for your approval again') };
+    replaces = { id: ok.id, why: tr('gate.whatTheSessionSent') };
     voided = ok;
   }
   const waiting = cardOf("AND state = 'pending'");
   if (waiting) {
-    if (same(waiting.call_payload ?? waiting.payload) && sameInput(waiting.call_input, waiting.payload, waiting.call_payload)) {
+    if ((sameTool(waiting) || waiting.tool === UNSEEN_TOOL) && same(waiting.call_payload ?? waiting.payload) && sameInput(waiting.call_input, waiting.payload, waiting.call_payload)) {
       // The same call again, and a grant's checks pass by now (the session concluded, or recorded its evidence, after
       // the card was made): the card itself goes out.
       const g = !unread.length && !notOut(before(waiting.needs, waiting.id)).length ? askGrants(task, tool, input, c) : null;
       if (g?.run && !g.off) {
         db.prepare("UPDATE actions SET state = 'executed', executed_at = ?, reason = ?, granted = ? WHERE id = ? AND state = 'pending'").run(now(), g.run, g.name, waiting.id);
-        if (task) void import('./tasks.ts').then((t) => t.taskEvent(task, 'action', L(`${waiting.id} 自动执行：${clip(waiting.summary, 90)}`, `${waiting.id} ran by itself: ${clip(waiting.summary, 90)}`), g.run ?? null));
+        if (task) void import('./tasks.ts').then((t) => t.taskEvent(task, 'action', tr('gate.ranByItself', { id: waiting.id, summary: clip(waiting.summary, 90) }), g.run ?? null));
         changed('actions'); changed('queue');
         return { decision: 'allow', actionId: waiting.id };
       }
@@ -691,11 +769,11 @@ async function judgeCall(sessionId: string, task: string | null, tool: string, i
       const r = !unread.length && !g && !notOut(before(waiting.needs, waiting.id)).length
         ? await evaluate({ task, tool, cls: c.actionClass, target: c.target ?? null, payload: c.payload, command: c.command ?? null, callInput: c.callInput ?? null, input, cwd: cwd ?? null, fingerprint: fp, asks: !!waiting.choice }, true).catch(() => null) : null;
       if (r?.would && r.rule && ruleOn(r.rule)) {
-        const why = L(`由自动规则「${ruleTitle(r.rule)}」放行：${r.why}`, `Let through by the auto rule "${ruleTitle(r.rule)}": ${r.why}`);
+        const why = tr('gate.letThroughByThe', { rule: ruleTitle(r.rule), why: r.why });
         const went = db.prepare("UPDATE actions SET state = 'executed', executed_at = ?, reason = ?, granted = ? WHERE id = ? AND state = 'pending'").run(now(), why, r.rule, waiting.id);
         if (went.changes) {
           note(waiting.id, r);
-          if (task) void import('./tasks.ts').then((t) => t.taskEvent(task, 'action', L(`${waiting.id} 自动执行：${clip(waiting.summary, 90)}`, `${waiting.id} ran by itself: ${clip(waiting.summary, 90)}`), why));
+          if (task) void import('./tasks.ts').then((t) => t.taskEvent(task, 'action', tr('gate.ranByItself', { id: waiting.id, summary: clip(waiting.summary, 90) }), why));
           changed('actions'); changed('queue');
           return { decision: 'allow', actionId: waiting.id };
         }
@@ -703,7 +781,7 @@ async function judgeCall(sessionId: string, task: string | null, tool: string, i
       return { decision: 'deny', reason: heldText(waiting.id, waiting.summary, true), actionId: waiting.id };
     }
     // The session changed what it wants to send: the old card goes, the new version waits in its place.
-    replaces = { id: waiting.id, why: L('内容有变化', 'The content changed') };
+    replaces = { id: waiting.id, why: tr('gate.theContentChanged') };
   }
   // What the session declared for this call, read once here: whether it goes out after other cards decides below.
   const given = matchProposal(sessionId, c) ?? undefined;
@@ -722,7 +800,7 @@ async function judgeCall(sessionId: string, task: string | null, tool: string, i
     if (inPlan?.wait) return { decision: 'deny', reason: inPlan.wait };
     const item = inPlan && !inPlan.near ? inPlan : null;
     if (item && ruleOn(PLAN_RULE)) {
-      const why = L(`计划 ${item.plan} 的第 ${item.idx} 项，你已批准这个计划`, `Item ${item.idx} of plan ${item.plan}, which you approved`);
+      const why = tr('gate.itemOfPlanWhich', { number: item.idx, plan: item.plan });
       const id = record(sessionId, task, tool, c, 'executed', why, given);
       db.prepare('UPDATE actions SET granted = ? WHERE id = ?').run(PLAN_RULE, id);
       note(id, { rule: PLAN_RULE, would: true, why });
@@ -742,27 +820,27 @@ async function judgeCall(sessionId: string, task: string | null, tool: string, i
     if (g?.hold) notGranted = ` ${g.hold}`;
     auto = g ? grantAnswer(g) : null;
     // A rule judged from the call itself: a mechanical step on the task's own things, or a step you approved before.
-    if (!auto) auto = await evaluate({ task, tool, cls: c.actionClass, target: c.target ?? null, payload: c.payload, command: c.command ?? null, callInput: c.callInput ?? null, input, cwd: cwd ?? null, fingerprint: fp, asks: !!given?.choice }, true).catch((e) => { console.warn('[gate] auto rules failed', (e as Error).message); return null; });
+    if (!auto) auto = await evaluate({ task, tool, cls: c.actionClass, target: c.target ?? null, payload: c.payload, command: c.command ?? null, callInput: c.callInput ?? null, input, cwd: cwd ?? null, fingerprint: fp, asks: !!given?.choice }, true).catch((e) => { gateLog.warn('auto rules failed', e); return null; });
     if (auto?.would && auto.rule && ruleOn(auto.rule)) {
-      const why = L(`由自动规则「${ruleTitle(auto.rule)}」放行：${auto.why}`, `Let through by the auto rule "${ruleTitle(auto.rule)}": ${auto.why}`);
+      const why = tr('gate.letThroughByThe', { rule: ruleTitle(auto.rule), why: auto.why });
       const id = record(sessionId, task, tool, c, 'executed', why, given);
       db.prepare('UPDATE actions SET granted = ? WHERE id = ?').run(auto.rule, id);
       note(id, auto);
       if (item) planUsed(item, id, true);
       if (replaces) supersede(replaces.id, id, replaces.why);
-      if (task) void import('./tasks.ts').then((t) => t.taskEvent(task, 'action', L(`${id} 自动执行：${clip(c.summary, 90)}`, `${id} ran by itself: ${clip(c.summary, 90)}`), why));
+      if (task) void import('./tasks.ts').then((t) => t.taskEvent(task, 'action', tr('gate.ranByItself', { id, summary: clip(c.summary, 90) }), why));
       return { decision: 'allow', actionId: id };
     }
     // What the card says of the plan: an item whose rule is off would have gone out; a call close to an item says
     // what differs, unless another rule already answers for it.
-    if (item) auto = { rule: PLAN_RULE, would: true, why: L(`计划 ${item.plan} 的第 ${item.idx} 项，你已批准这个计划`, `Item ${item.idx} of plan ${item.plan}, which you approved`) };
+    if (item) auto = { rule: PLAN_RULE, would: true, why: tr('gate.itemOfPlanWhich', { number: item.idx, plan: item.plan }) };
     else if (inPlan?.near && !auto?.would) auto = { rule: PLAN_RULE, would: false, why: inPlan.near };
   } else {
-    auto = { rule: null, would: false, why: held.length ? L(`仍需你批准：它要在 ${held.join('、')} 之后发送`, `Still yours: it goes out after ${held.join(', ')}`) : unread.length ? L('仍需你批准：密钥检查未能读取它要发送的内容', 'Still yours: the secret check could not read what it sends') : L('仍需你批准：它与你批准的那一条不一致', 'Still yours: it differs from the call you approved') };
+    auto = { rule: null, would: false, why: held.length ? tr('gate.stillYoursItGoes', { held: held.join(tr('common.and')) }) : unread.length ? tr('gate.stillYoursTheSecret') : tr('gate.stillYoursItDiffers') };
   }
-  const reason = L('等你批准。', 'Waits for your approval.');
-  const why = unread.length ? L(`${reason}${notGranted} 密钥检查未能读取 ${unread.join('、')}（git 出错、超时或内容太大），所以没有自动放行。`, `${reason} The secret check could not read ${unread.join(', ')} (git failed, timed out or had too much to show), so it was not let through on its own.`) : reason + notGranted;
-  const id = record(sessionId, task, tool, c, 'pending', replaces ? L(`${why}（取代 ${replaces.id}：${replaces.why}）`, `${why} (replaces ${replaces.id}: ${replaces.why})`) : why, given);
+  const reason = tr('gate.waitsForYourApproval');
+  const why = unread.length ? tr('gate.theSecretCheckCould', { reason, unread: unread.join(tr('common.and')), notGranted }) : reason + notGranted;
+  const id = record(sessionId, task, tool, c, 'pending', replaces ? tr('gate.replaces', { why, id: replaces.id, why2: replaces.why }) : why, given);
   note(id, auto);
   if (inPlan && !inPlan.near) planUsed(inPlan, id, false);
   if (replaces) supersede(replaces.id, id, replaces.why);
@@ -791,13 +869,13 @@ export function holdUnseen(sessionId: string, task: string | null): string[] {
     if (db.prepare("SELECT 1 FROM actions WHERE session = ? AND created_at >= ? AND state != 'refused'").get(sessionId, p.created_at)) continue;
     db.prepare('UPDATE proposals SET used = 1 WHERE id = ?').run(p.id);
     const c: Classified = { decision: 'gate', actionClass: cls, adapter: null, target: p.target, summary: clip(p.target ? `${cls}: ${p.target}` : p.content, 120), payload: p.content, ceiling: ceilingOf(cls) } as Classified;
-    const id = record(sessionId, task, UNSEEN_TOOL, c, 'pending', L('审批系统无法拦截这一步（比如在浏览器中点击），所以根据 Agent 的申报生成卡片。批准后由 Agent 自行完成。', 'The gate cannot hold this step (a click in a browser, for example), so the card is made from what the session declared. Once approved, the session does it itself.'), p);
+    const id = record(sessionId, task, UNSEEN_TOOL, c, 'pending', tr('gate.theGateCannotHold'), p);
     // The gate never saw a call, so there is no call text to compare a later one with.
     db.prepare('UPDATE actions SET call_payload = NULL WHERE id = ?').run(id);
     // The same step declared again (the plan before it changed: another person is asked first, say): the older card
     // leaves your list, or the two would wait side by side for one job (M-562's two land cards, 2026-12-08).
     for (const w of db.prepare("SELECT id, payload FROM actions WHERE fingerprint = ? AND state = 'pending' AND tool = ? AND id != ?").all(fingerprint(task, cls, p.target), UNSEEN_TOOL, id) as { id: string; payload: string }[]) {
-      supersede(w.id, id, w.payload === p.content ? L('Agent 重新申报了这一步', 'The session declared this step again') : L('内容有变化', 'The content changed'));
+      supersede(w.id, id, w.payload === p.content ? tr('gate.theSessionDeclaredThis') : tr('gate.theContentChanged'));
     }
     made.push(id);
   }
@@ -896,10 +974,10 @@ export async function holdSystem(a: { task: string | null; actionClass: string; 
   // `card`: the caller's own rule says this one is yours to send. A grant runs only while its auto rule is switched
   // on (autoRules.ts); switched off, the write waits as a card that says so.
   const auto = !a.card && !!a.grant && grantOn(a.grant);
-  const why = a.why ?? L('LazyWhale 自己要执行的对外操作', 'An outward write LazyWhale wants to make itself');
+  const why = a.why ?? tr('gate.anOutwardWriteLazywhale');
   const id = record(null, a.task, SYSTEM_TOOL, c, auto ? 'approved' : 'pending', why);
   db.prepare('UPDATE actions SET system = ?, call_payload = NULL, granted = ? WHERE id = ?').run(JSON.stringify(a.run), auto ? a.grant ?? null : null, id);
-  { const rule = a.grant ? ruleOfGrant(a.grant) : null; if (rule && !a.card) note(id, auto ? { rule, would: true, why } : { rule, would: true, why: L(`自动规则「${ruleTitle(rule)}」未开启，所以需要你批准`, `The auto rule "${ruleTitle(rule)}" is off, so it waits for you`) }); }
+  { const rule = a.grant ? ruleOfGrant(a.grant) : null; if (rule && !a.card) note(id, auto ? { rule, would: true, why } : { rule, would: true, why: tr('gate.theAutoRuleIs', { rule: ruleTitle(rule) }) }); }
   if (!auto) return { id, state: 'pending' };
   db.prepare('UPDATE actions SET decided_at = ? WHERE id = ?').run(now(), id);
   return { id, state: (await runSystem(id)) ? 'executed' : 'failed' };
@@ -917,11 +995,11 @@ async function runSystem(id: string): Promise<boolean> {
   } catch (e) { out = { ok: false, text: (e as Error).message }; }
   if (out.ok) {
     db.prepare("UPDATE actions SET state = 'executed', executed_at = ?, result = ? WHERE id = ?").run(now(), out.text, id);
-    if (r.task) void import('./tasks.ts').then((t) => t.taskEvent(r.task!, 'action', L(`${id} LazyWhale 已执行：${r.summary}`, `${id} carried out by LazyWhale: ${r.summary}`), null));
+    if (r.task) void import('./tasks.ts').then((t) => t.taskEvent(r.task!, 'action', tr('gate.carriedOutByLazywhale', { id, summary: r.summary }), null));
   } else {
-    db.prepare("UPDATE actions SET state = 'expired', result = ? WHERE id = ?").run(L(`操作失败：${out.text}`, `It did not work: ${out.text}`).slice(0, 1500), id);
+    db.prepare("UPDATE actions SET state = 'expired', result = ? WHERE id = ?").run(tr('gate.itDidNotWork', { text: out.text }).slice(0, 1500), id);
     markStuck(`action:${id}`);
-    if (r.task) void import('./tasks.ts').then((t) => t.taskEvent(r.task!, 'action', L(`${id} LazyWhale 执行失败：${r.summary}`, `${id} failed when LazyWhale ran it: ${r.summary}`), out.text));
+    if (r.task) void import('./tasks.ts').then((t) => t.taskEvent(r.task!, 'action', tr('gate.failedWhenLazywhaleRan', { id, summary: r.summary }), out.text));
   }
   changed('actions');
   return out.ok;
@@ -929,7 +1007,7 @@ async function runSystem(id: string): Promise<boolean> {
 
 /** An older version is out of date: it leaves your queue, and its timeline says which action replaced it. */
 function supersede(oldId: string, newId: string, why: string) {
-  db.prepare("UPDATE actions SET state = 'superseded', decided_at = ?, reject_reason = ?, replaced_by = ? WHERE id = ?").run(now(), L(`被 ${newId} 取代：${why}`, `Replaced by ${newId}: ${why}`), newId, oldId);
+  db.prepare("UPDATE actions SET state = 'superseded', decided_at = ?, reject_reason = ?, replaced_by = ? WHERE id = ?").run(now(), tr('gate.replacedBy', { newId, why }), newId, oldId);
   // What went after the old version goes after the new one (order.ts follows replaced_by); and a new version that
   // says nothing itself goes out after the same cards the old one did.
   db.prepare("UPDATE actions SET needs = (SELECT needs FROM actions WHERE id = ?) WHERE id = ? AND (needs IS NULL OR needs = '[]')").run(oldId, newId);
@@ -937,7 +1015,7 @@ function supersede(oldId: string, newId: string, why: string) {
   db.prepare("UPDATE actions SET origin = (SELECT origin FROM actions WHERE id = ?) WHERE id = ? AND origin IS NULL").run(oldId, newId);
   changed('actions');
   const a = getAction(oldId);
-  if (a?.taskId) void import('./tasks.ts').then((t) => t.taskEvent(a.taskId!, 'action', L(`${oldId} 已作废，由 ${newId} 取代`, `${oldId} is void, replaced by ${newId}`), why));
+  if (a?.taskId) void import('./tasks.ts').then((t) => t.taskEvent(a.taskId!, 'action', tr('gate.isVoidReplacedBy', { oldId, newId }), why));
 }
 
 /** The session takes back an action it no longer wants (pending, or approved but not yet sent). */
@@ -947,9 +1025,9 @@ export function withdrawAction(id: string, task: string | null, reason: string):
   // Only the task's own session: a call that names no task acts on no card.
   if (!task || a.taskId !== task) return { ok: false, error: `${id} belongs to ${a.taskId}, not ${task ?? 'a session with no task'}` };
   if (a.state !== 'pending' && a.state !== 'approved') return { ok: false, error: `${id} is already ${a.state}` };
-  db.prepare("UPDATE actions SET state = 'withdrawn', decided_at = ?, reject_reason = ? WHERE id = ?").run(now(), L(`Agent 已撤回：${reason}`, `Withdrawn by the session: ${reason}`), id);
+  db.prepare("UPDATE actions SET state = 'withdrawn', decided_at = ?, reject_reason = ? WHERE id = ?").run(now(), tr('gate.withdrawnByTheSession', { reason }), id);
   changed('actions');
-  if (a.taskId) void import('./tasks.ts').then((t) => t.taskEvent(a.taskId!, 'action', L(`${id} 已被 Agent 撤回`, `${id} withdrawn by the session`), reason));
+  if (a.taskId) void import('./tasks.ts').then((t) => t.taskEvent(a.taskId!, 'action', tr('gate.withdrawnByTheSession2', { id }), reason));
   return { ok: true };
 }
 
@@ -969,7 +1047,7 @@ export function actionDone(id: string, task: string | null, result: string): { o
   if (a.tool !== UNSEEN_TOOL) return { ok: false, error: `${id} is a call the gate sees itself: make the call and LazyWhale marks it done. action_done is only for steps the gate cannot see` };
   if (a.state === 'pending') return { ok: false, error: `${id} is not approved yet. If you already did this step, say so to ${ME} plainly and call withdraw_action; never do a held step before its approval` };
   if (a.state !== 'approved' && !a.stuck) return { ok: false, error: `${id} is already ${a.state}` };
-  settle(id, result.trim().slice(0, 1500) || 'done', L('Agent 报告已完成', 'the session reported it done'));
+  settle(id, result.trim().slice(0, 1500) || 'done', tr('gate.theSessionReportedIt'));
   return { ok: true };
 }
 
@@ -980,7 +1058,7 @@ export function settle(id: string, result: string, how: string) {
   clearStuck(`action:${id}`);
   changed('actions');
   const a = getAction(id);
-  if (a?.taskId) void import('./tasks.ts').then((t) => t.taskEvent(a.taskId!, 'action', L(`${id} 已完成（${how}）：${a.summary}`, `${id} is done (${how}): ${a.summary}`), result));
+  if (a?.taskId) void import('./tasks.ts').then((t) => t.taskEvent(a.taskId!, 'action', tr('gate.isDone', { id, how, summary: a.summary }), result));
 }
 
 /** the user set the card aside (he handled it in the session himself): it leaves his page; the session is not told. */
@@ -988,9 +1066,9 @@ export function ignoreAction(id: string): { ok: boolean; error?: string } {
   const a = getAction(id);
   if (!a) return { ok: false, error: `no action ${id}` };
   if (a.state !== 'pending' && a.state !== 'approved') return { ok: false, error: `${id} is already ${a.state}` };
-  db.prepare("UPDATE actions SET state = 'ignored', decided_at = ?, reject_reason = ? WHERE id = ?").run(now(), L('你已忽略', 'You ignored it'), id);
+  db.prepare("UPDATE actions SET state = 'ignored', decided_at = ?, reject_reason = ? WHERE id = ?").run(now(), tr('common.youIgnoredIt'), id);
   changed('actions');
-  if (a.taskId) void import('./tasks.ts').then((t) => t.taskEvent(a.taskId!, 'action', L(`${id} 已由你忽略`, `You ignored ${id}`), null));
+  if (a.taskId) void import('./tasks.ts').then((t) => t.taskEvent(a.taskId!, 'action', tr('gate.youIgnored', { id }), null));
   return { ok: true };
 }
 
@@ -1018,7 +1096,7 @@ function record(sessionId: string | null, task: string | null, tool: string, c: 
   if (p?.background || p?.does) db.prepare('UPDATE actions SET background = ?, does = ? WHERE id = ?').run(p.background ?? null, p.does ?? null, id);
   if (task) db.prepare('UPDATE actions SET harness = (SELECT harness FROM tasks WHERE id = ?) WHERE id = ?').run(task, id);
   // Which catalog action it is (catalogLive.ts): a label only, nothing is decided by it yet.
-  try { labelKind(id); } catch (e) { console.warn('catalog label failed:', (e as Error).message); }
+  try { labelKind(id); } catch (e) { gateLog.warn('catalog label failed:', e); }
   // The cards it goes out after: what the session said, else the one relation LazyWhale knows itself (order.ts implied).
   if (p?.asks) db.prepare('UPDATE actions SET asks = ? WHERE id = ?').run(p.asks, id);
   { const said = idsOf(p?.needs); db.prepare('UPDATE actions SET needs = ? WHERE id = ?').run(JSON.stringify(said.length ? said : state === 'pending' ? implied(task, c.actionClass, n) : []), id); }
@@ -1036,7 +1114,7 @@ function record(sessionId: string | null, task: string | null, tool: string, c: 
   if (classOf(c.actionClass) === 'code.comment') void import('./prFollow.ts').then((m) => m.namePr(id));
   // Check it against GitHub / Jira / Slack right away, so the card shows its state from the start.
   if (state === 'pending') setTimeout(() => void import('./freshness.ts').then((f) => f.checkCards([`action:${id}`])), 3000);
-  if (task) void import('./tasks.ts').then((t) => t.taskEvent(task, 'action', L(`${id} ${state === 'refused' ? '被硬性规则拒绝' : state === 'executed' ? '自动执行' : '等你批准'}：${clip(c.summary, 90)}`, `${id} ${state === 'refused' ? 'refused by a hard rule' : state === 'executed' ? 'run automatically' : 'waiting for your approval'}: ${clip(c.summary, 90)}`), null));
+  if (task) void import('./tasks.ts').then((t) => t.taskEvent(task, 'action', tr('gate.yesYesOther', { id, executed: !(state === 'refused') ? state === 'executed' : '', refused: state === 'refused', summary: clip(c.summary, 90) }), null));
   return id;
 }
 
@@ -1087,8 +1165,8 @@ export function onToolFailure(sessionId: string, tool: string, error: string) {
     const until = pauseGithub();
     keepForGithub(r.id);
     changed('actions');
-    if (r.task) void import('./tasks.ts').then((t) => t.taskEvent(r.task!, 'action', L(`${r.id} 被 GitHub 限流，批准仍然有效，稍后自动重试`, `${r.id} was refused by GitHub's rate limit; the approval is kept and it is tried again later`),
-      L(`GitHub 暂时拒绝这个账号的请求（与内容无关）。大约 ${new Date(until).toISOString().slice(11, 16)} UTC 之后，LazyWhale 会让 Agent 原样重新发送，无需你再次批准。`, `GitHub refuses this account's requests for now (not because of the content). After about ${new Date(until).toISOString().slice(11, 16)} UTC LazyWhale has the session send it again as it is; you need not approve it again.`)));
+    if (r.task) void import('./tasks.ts').then((t) => t.taskEvent(r.task!, 'action', tr('gate.wasRefusedByGithubs', { id: r.id }),
+      tr('gate.githubRefusesThisAccounts', { time: new Date(until).toISOString().slice(11, 16) })));
     return;
   }
   // Any other failure is the action's outcome: without it the next call's answer would be recorded as this one's.
@@ -1106,7 +1184,7 @@ export async function resumeGithubWrites(): Promise<string[]> {
     const r = db.prepare('SELECT * FROM actions WHERE id = ?').get(id) as Row | undefined;
     if (!r || r.state !== 'approved') continue;
     db.prepare("UPDATE actions SET decided_at = ? WHERE id = ?").run(now(), id);
-    if (r.task) { const t = await import('./tasks.ts'); t.taskEvent(r.task, 'action', L(`GitHub 已恢复，正在让 Agent 重新发送 ${id}`, `GitHub answers again: the session is told to send ${id}`), null); t.reopen(r.task, 'lazywhale'); }
+    if (r.task) { const t = await import('./tasks.ts'); t.taskEvent(r.task, 'action', tr('gate.githubAnswersAgainThe', { id }), null); t.reopen(r.task, 'lazywhale'); }
     if (r.session) {
       const { sendOrQueue } = await import('./sessions.ts');
       await sendOrQueue(r.session, `LazyWhale: GitHub's rate limit has passed. Action ${id} (${r.summary}) is still approved: make that call now${r.edited_payload ? `, with this text instead of yours (keep the target the same):\n\n${r.edited_payload}` : `, exactly as you made it.${verbatim(r)}`} It goes through once. If GitHub refuses it again for its rate, stop and wait: LazyWhale will tell you again.`, { notify: false, action: id }).catch(() => undefined);
@@ -1123,17 +1201,23 @@ export async function resumeGithubWrites(): Promise<string[]> {
  * the user picked an option on an action's choice. The option that sends approves the action as drafted; any other
  * sends the session back to act on that option ('redirected': neither an approval nor a rejection for promotion).
  */
-export async function choose(id: string, option: number): Promise<{ ok: boolean; error?: string }> {
+export async function choose(id: string, option: number, opts: Pick<DecideOpts, 'editedPayload' | 'anyway'> = {}): Promise<{ ok: boolean; error?: string }> {
   const a = getAction(id);
-  if (!a) return { ok: false, error: L('没有找到这个操作', 'No such action') };
+  if (!a) return { ok: false, error: tr('common.noSuchAction') };
   const o = a.choice?.options[option];
-  if (!o) return { ok: false, error: L(`${id} 没有第 ${option + 1} 个选项`, `${id} has no option ${option + 1}`) };
-  if (a.state !== 'pending') return { ok: false, error: L(`${id} 已经是 ${a.state}`, `${id} is already ${a.state}`) };
-  db.prepare('UPDATE actions SET chosen = ? WHERE id = ?').run(o.label, id);
-  if (o.sends) return decide(id, 'approve', { choiceNote: `On "${a.choice!.question}" they chose "${o.label}".` });
-  db.prepare("UPDATE actions SET state = 'redirected', decided_at = ?, reject_reason = ? WHERE id = ?").run(now(), L(`你选择了：${o.label}`, `You chose: ${o.label}`), id);
+  if (!o) return { ok: false, error: tr('gate.hasNoOption', { id, option: option + 1 }) };
+  if (a.state !== 'pending') return { ok: false, error: tr('common.isAlready', { id, state: a.state }) };
+  if (o.sends) {
+    const r = settleDecision(id, 'approve', { ...opts, choiceNote: `On "${a.choice!.question}" they chose "${o.label}".` });
+    if (!r.ok) return { ok: false, error: r.error };
+    db.prepare('UPDATE actions SET chosen = ? WHERE id = ?').run(o.label, id);
+    changed('actions');
+    await r.next?.();
+    return { ok: true };
+  }
+  db.prepare("UPDATE actions SET state = 'redirected', chosen = ?, decided_at = ?, reject_reason = ? WHERE id = ?").run(o.label, now(), tr('gate.youChose', { label: o.label }), id);
   changed('actions');
-  if (a.taskId) void import('./tasks.ts').then((t) => t.taskEvent(a.taskId!, 'action', L(`${id} 不发送，你选择了：${o.label}`, `${id} not sent, you chose: ${o.label}`), null));
+  if (a.taskId) void import('./tasks.ts').then((t) => t.taskEvent(a.taskId!, 'action', tr('gate.notSentYouChose', { id, label: o.label }), null));
   // Your choice puts the task back to work: a finished one is open again.
   if (a.taskId) (await import('./tasks.ts')).reopen(a.taskId, 'lazywhale');
   if (a.sessionId) {
@@ -1143,7 +1227,13 @@ export async function choose(id: string, option: number): Promise<{ ok: boolean;
   return { ok: true };
 }
 
-type DecideOpts = { editedPayload?: string; reason?: string; choiceNote?: string; follows?: { id: string; pr: string } };
+interface DecideOpts {
+  editedPayload?: string; reason?: string; follows?: { id: string; pr: string };
+  /** The option picked on the card's own question (set by `choose` only): without it a card with a question is not approved. */
+  choiceNote?: string;
+  /** Approve although a question the card rests on is still open: only when the user said so for this card. */
+  anyway?: boolean;
+}
 
 export async function decide(id: string, decision: 'approve' | 'reject', opts: DecideOpts = {}): Promise<{ ok: boolean; error?: string }> {
   const r = settleDecision(id, decision, opts);
@@ -1165,7 +1255,7 @@ export function approveAll(ids: string[]): { approved: string[]; failed: { id: s
     approved.push(id);
     if (r.next) tell.push(r.next);
   }
-  void (async () => { for (const t of tell) await t().catch((e) => console.warn('[gate] approve all:', e instanceof Error ? e.message : e)); })();
+  void (async () => { for (const t of tell) await t().catch((e) => gateLog.warn('approve all:', e instanceof Error ? e.message : e)); })();
   return { approved, failed };
 }
 
@@ -1175,15 +1265,24 @@ export function approveAll(ids: string[]): { approved: string[]; failed: { id: s
  */
 function settleDecision(id: string, decision: 'approve' | 'reject', opts: DecideOpts): { ok: boolean; error?: string; next?: () => Promise<void> } {
   const a = getAction(id);
-  if (!a) return { ok: false, error: L('没有找到这个操作', 'No such action') };
+  if (!a) return { ok: false, error: tr('common.noSuchAction') };
   // Approving what is already approved is not an error: "approve all" may reach a port that just followed its source.
   if (decision === 'approve' && (a.state === 'approved' || a.state === 'executed')) return { ok: true };
-  if (a.state !== 'pending') return { ok: false, error: L(`${id} 已经是 ${a.state}`, `${id} is already ${a.state}`) };
+  if (a.state !== 'pending') return { ok: false, error: tr('common.isAlready', { id, state: a.state }) };
   // A card that goes out after others is approved after them (order.ts). Rejecting it is always open.
-  if (decision === 'approve' && a.blockedBy?.length) return { ok: false, error: L(`${id} 需要在 ${a.blockedBy.join('、')} 之后发送：请先决定${a.blockedBy.length === 1 ? '它' : '它们'}，或拒绝这张卡片`, `${id} goes out after ${a.blockedBy.join(', ')}: decide ${a.blockedBy.length === 1 ? 'that one' : 'those'} first, or reject this one`) };
+  if (decision === 'approve' && a.blockedBy?.length) return { ok: false, error: tr('gate.goesOutAfterDecide', { id, blockedBy: a.blockedBy.join(tr('common.and')), n: a.blockedBy.length }) };
+  if (decision === 'approve') {
+    // What the card sends depends on an answer that is not there yet (answersOf); an approval by rule waits as well.
+    const open = a.needsAnswer?.filter((q) => q.open) ?? [];
+    if (open.length && !opts.anyway) return { ok: false, error: tr('gate.answerItsQuestionFirst', { id, question: open[0]!.question }) };
+    // A card that asks something itself is decided by one of its options, never by a plain approval.
+    if (a.choice && opts.choiceNote === undefined) return { ok: false, error: tr('gate.pickOneOfIts', { id }) };
+    // An emptied text is not "no edit": the original would go out.
+    if (opts.editedPayload !== undefined && !opts.editedPayload.trim()) return { ok: false, error: tr('gate.theTextIsEmpty', { id }) };
+  }
   const edited = opts.editedPayload?.trim() && opts.editedPayload.trim() !== a.payload.trim() ? opts.editedPayload.trim() : null;
   // A write of LazyWhale's own runs the exact command on the card: its text cannot be edited into another one.
-  if (a.tool === SYSTEM_TOOL && edited) return { ok: false, error: L(`${id} 是 LazyWhale 自己要执行的固定命令，不能修改；如果不对，请拒绝`, `${id} is a fixed command LazyWhale runs itself and cannot be edited; reject it if it is wrong`) };
+  if (a.tool === SYSTEM_TOOL && edited) return { ok: false, error: tr('gate.isAFixedCommand', { id }) };
   const f = decision === 'approve' ? opts.follows ?? null : null;
   db.prepare('UPDATE actions SET state = ?, decided_at = ?, edited_payload = ?, reject_reason = ?, follows = ? WHERE id = ?')
     .run(decision === 'approve' ? 'approved' : 'rejected', now(), edited, decision === 'reject' ? opts.reason ?? null : null, f?.id ?? null, id);
@@ -1192,10 +1291,9 @@ function settleDecision(id: string, decision: 'approve' | 'reject', opts: Decide
   log({ source: f ? 'lazywhale' : 'you', kind: 'decision', task: a.taskId, subject: id, payload: { action: id, class: a.actionClass, decision, edited: !!edited, reason: opts.reason ?? null, follows: f?.id ?? null, read: a.news?.state ?? null } });
   if (a.taskId && !f) touched(a.taskId);
   if (!f && a.brief?.memory?.length) void import('./memory.ts').then((m) => m.decided(id, decision === 'reject' ? 'reject' : edited ? 'edit' : 'approve'));
-  const fName = f ? `${f.id}${f.pr ? `（${f.pr.split('/').pop()}）` : ''}` : '';
   if (a.taskId) void import('./tasks.ts').then((t) => t.taskEvent(a.taskId!, 'action',
-    f ? L(`${id} 自动批准：改动与你批准过的 ${fName} 完全一致：${a.summary}`, `${id} approved automatically: its changes are identical to ${f.id}${f.pr ? ` (${f.pr.split('/').pop()})` : ''}, which you approved: ${a.summary}`)
-      : L(`${id} ${decision === 'approve' ? (edited ? '你修改后批准' : '你已批准') : '你已拒绝'}：${a.summary}`, `${id} ${decision === 'approve' ? (edited ? 'you approved it with your edits' : 'you approved it') : 'you rejected it'}: ${a.summary}`), decision === 'reject' ? opts.reason ?? null : edited));
+    f ? tr('gate.approvedAutomaticallyItsChanges', { id, id2: f.id, pr: f.pr ? f.pr.split('/').pop() : '', hasPr: !!f.pr, summary: a.summary })
+      : tr('gate.yesOtherOther', { id, hasEdited: (decision === 'approve') ? !!edited : '', approve: decision === 'approve', summary: a.summary }), decision === 'reject' ? opts.reason ?? null : edited));
   return { ok: true, next: async () => {
   // Your decision puts the task back to work (it sends the action, or redoes it): a finished one is open again.
   // (Not for a write of LazyWhale's own: no session has anything to do for it.)
@@ -1223,22 +1321,22 @@ function settleDecision(id: string, decision: 'approve' | 'reject', opts: Decide
  */
 export async function retryApproved(id: string): Promise<{ ok: boolean; error?: string }> {
   const r = db.prepare('SELECT * FROM actions WHERE id = ?').get(id) as Row | undefined;
-  if (!r) return { ok: false, error: L('没有找到这个操作', 'No such action') };
-  if (r.state !== 'expired' || !isStuck(`action:${id}`)) return { ok: false, error: L(`${id} 不是批准后未执行的操作`, `${id} is not an approved action that was left unrun`) };
+  if (!r) return { ok: false, error: tr('common.noSuchAction') };
+  if (r.state !== 'expired' || !isStuck(`action:${id}`)) return { ok: false, error: tr('gate.isNotAnApproved', { id }) };
   db.prepare("UPDATE actions SET state = 'approved', decided_at = ? WHERE id = ?").run(now(), id);
   clearStuck(`action:${id}`);
   changed('actions');
   if (r.tool === SYSTEM_TOOL) { await runSystem(id); return { ok: true }; }
   // A step the gate cannot see may well have been done: ask before anything is done twice.
   if (r.tool === UNSEEN_TOOL) {
-    if (r.task) { const t = await import('./tasks.ts'); t.taskEvent(r.task, 'action', L(`${id} 未收到完成回报，你让 LazyWhale 询问 Agent`, `${id} was never reported done; you had LazyWhale ask the session`), null); t.reopen(r.task, 'lazywhale'); }
+    if (r.task) { const t = await import('./tasks.ts'); t.taskEvent(r.task, 'action', tr('gate.wasNeverReportedDone', { id }), null); t.reopen(r.task, 'lazywhale'); }
     if (r.session) {
       const { sendOrQueue } = await import('./sessions.ts');
       await sendOrQueue(r.session, `LazyWhale: ${ME} approved action ${id} (${r.summary}) earlier and LazyWhale never heard that it was done. First check whether it was (the job list, the PR's state, the page itself): do not do it twice. If it was done, call action_done with id ${id} and the outcome now. If it was not, it is approved again: do it once now. ${DONE_HINT(id)}`, { notify: false, action: id }).catch(() => undefined);
     }
     return { ok: true };
   }
-  if (r.task) { const t = await import('./tasks.ts'); t.taskEvent(r.task, 'action', L(`${id} 批准后未执行，你让它重试`, `${id} was approved but not run; you asked for a retry`), null); t.reopen(r.task, 'lazywhale'); }
+  if (r.task) { const t = await import('./tasks.ts'); t.taskEvent(r.task, 'action', tr('gate.wasApprovedButNot', { id }), null); t.reopen(r.task, 'lazywhale'); }
   if (r.session) {
     const { sendOrQueue } = await import('./sessions.ts');
     await sendOrQueue(r.session, `LazyWhale: action ${id} (${r.summary}) was approved by ${ME} earlier and you did not make the call, so the approval ran out. It is approved again now. Make that call now${r.edited_payload ? `, with this text instead of yours (keep the target the same):\n\n${r.edited_payload}` : `, exactly as you made it.${verbatim(r)}`} It goes through once. Then continue.`, { notify: false, action: id }).catch(() => undefined);
@@ -1248,7 +1346,7 @@ export async function retryApproved(id: string): Promise<{ ok: boolean; error?: 
 
 /** Give up on a stuck approval: it stays expired and leaves the waiting list. */
 export function dismissStuck(id: string): { ok: boolean; error?: string } {
-  if (!isStuck(`action:${id}`)) return { ok: false, error: L(`${id} 不在等待重试`, `${id} is not waiting for a retry`) };
+  if (!isStuck(`action:${id}`)) return { ok: false, error: tr('gate.isNotWaitingFor', { id }) };
   dismiss(`action:${id}`);
   changed('actions');
   return { ok: true };
@@ -1258,7 +1356,7 @@ export function dismissStuck(id: string): { ok: boolean; error?: string } {
 export function dismissStuckAll(ids: string[]): { dismissed: string[]; failed: { id: string; error: string }[] } {
   const dismissed: string[] = [], failed: { id: string; error: string }[] = [];
   for (const id of [...new Set(ids)]) {
-    if (!isStuck(`action:${id}`)) { failed.push({ id, error: L(`${id} 不在等待重试`, `${id} is not waiting for a retry`) }); continue; }
+    if (!isStuck(`action:${id}`)) { failed.push({ id, error: tr('gate.isNotWaitingFor', { id }) }); continue; }
     dismiss(`action:${id}`);
     dismissed.push(id);
   }

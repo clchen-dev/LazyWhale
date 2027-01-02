@@ -1,4 +1,4 @@
-import { L } from './i18n.ts';
+import { tr } from './i18n.ts';
 import { originFor } from './follow.ts';
 import { randomUUID } from 'node:crypto';
 import type { QueueItem } from '@ws/shared';
@@ -7,6 +7,10 @@ import { changed } from './bus.ts';
 import { freshOf } from './freshness.ts';
 import { ME } from './config.ts';
 import { restingOn } from './gate.ts';
+import { onAnswer as onInUse } from './core/inUse.ts';
+import { logger } from './core/log.ts';
+
+const log = logger('mcpApi');
 
 /*
  * What the LazyWhale MCP tools (app/server/src/mcp-stdio.ts) do on the server: questions to you that wait for an answer
@@ -20,10 +24,10 @@ export function ask(a: { task: string | null; question: string; detail?: string;
   const id = 'ask-' + randomUUID().slice(0, 8);
   db.prepare('INSERT INTO asks (id, task, question, detail, options, blocking, source, status, created_at, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run(id, a.task, a.question, a.detail ?? null, JSON.stringify(a.options ?? []), a.blocking === false ? 0 : 1, a.source ?? null, 'open', now(), originFor(a.task));
-  if (a.task) void import('./tasks.ts').then((t) => t.taskEvent(a.task!, 'note', L(`向你提问：${a.question}`, `Question for you: ${a.question}`), a.detail ?? null, { next: a.question, owner: 'you' }));
+  if (a.task) void import('./tasks.ts').then((t) => t.taskEvent(a.task!, 'note', tr('mcpApi.questionForYou', { question: a.question }), a.detail ?? null, { next: a.question, owner: 'you' }));
   changed('queue');
   // Does a note in memory already answer it? The card then shows that answer (memory.ts).
-  if (a.source !== 'LazyWhale') void import('./memory.ts').then((m) => m.suggest(id)).catch((e) => console.warn(`memory: no suggestion for ${id}`, (e as Error).message));
+  if (a.source !== 'LazyWhale') void import('./memory.ts').then((m) => m.suggest(id)).catch((e) => log.warn(`memory: no suggestion for ${id}`, e));
   return id;
 }
 
@@ -35,19 +39,24 @@ export function getAsk(id: string) {
   return r ? { id: r.id, status: r.status as 'open' | 'answered' | 'dismissed' | 'ignored' | 'withdrawn', answer: r.answer } : null;
 }
 
-/** Resolves when you answer, or with null after `ms`. */
-export function waitForAnswer(id: string, ms: number): Promise<string | null> {
+/** Resolves when you answer, or with null after `ms` or once the one who waits is gone (`signal`): an answer after that is typed into the session. */
+export function waitForAnswer(id: string, ms: number, signal?: AbortSignal): Promise<string | null> {
   const r = getAsk(id);
   if (!r || r.status !== 'open') return Promise.resolve(r?.answer ?? null);
+  if (signal?.aborted) return Promise.resolve(null);
   return new Promise((resolve) => {
     const set = waiters.get(id) ?? new Set();
     const done = (a: string | null) => { clearTimeout(t); set.delete(fn); resolve(a); };
     const fn = (a: string) => done(a);
     const t = setTimeout(() => done(null), ms);
+    signal?.addEventListener('abort', () => done(null), { once: true });
     set.add(fn);
     waiters.set(id, set);
   });
 }
+
+/** How many calls wait for this question's answer now. */
+export const waitingFor = (id: string) => waiters.get(id)?.size ?? 0;
 
 /** `byWhale`: LazyWhale answered from a note the user marked 以后直接回答 (memory.ts); the timeline says so and names the note. */
 export function answerAsk(id: string, answer: string | null, opts: { byWhale?: string } = {}) {
@@ -55,9 +64,9 @@ export function answerAsk(id: string, answer: string | null, opts: { byWhale?: s
   if (!r || r.status !== 'open') return false;
   db.prepare('UPDATE asks SET answer = ?, status = ?, answered_at = ? WHERE id = ?').run(answer, answer === null ? 'dismissed' : 'answered', now(), id);
   if (r.suggest) void import('./memory.ts').then((m) => m.answered(id, answer, !!opts.byWhale));
-  if (r.task && answer !== null && opts.byWhale) void import('./tasks.ts').then((t) => t.taskEvent(r.task!, 'answer', L(`LazyWhale 根据记忆「${opts.byWhale}」代你回答：${r.question}`, `LazyWhale answered for you from the note "${opts.byWhale}": ${r.question}`), answer, { source: 'LazyWhale' }));
-  else if (r.task && answer !== null) void import('./tasks.ts').then((t) => { t.taskEvent(r.task!, 'answer', L(`你已回答：${r.question}`, `You answered: ${r.question}`), answer, { source: r.source }); t.markYouReplied(r.task!); if (r.source !== 'LazyWhale') void import('./follow.ts').then((f) => f.touched(r.task!)); });
-  const waiting = (waiters.get(id)?.size ?? 0) > 0;
+  if (r.task && answer !== null && opts.byWhale) void import('./tasks.ts').then((t) => t.taskEvent(r.task!, 'answer', tr('mcpApi.lazywhaleAnsweredForYou', { byWhale: opts.byWhale, question: r.question }), answer, { source: 'LazyWhale' }));
+  else if (r.task && answer !== null) void import('./tasks.ts').then((t) => { t.taskEvent(r.task!, 'answer', tr('mcpApi.youAnswered', { question: r.question }), answer, { source: r.source }); t.markYouReplied(r.task!); if (r.source !== 'LazyWhale') void import('./follow.ts').then((f) => f.touched(r.task!)); });
+  const waiting = waitingFor(id) > 0;
   // The cards that rest on this answer: the session checks each against it (the answer may change what they send).
   let rests = '';
   if (r.task && answer !== null) {
@@ -70,7 +79,8 @@ export function answerAsk(id: string, answer: string | null, opts: { byWhale?: s
   // Nobody is waiting for the reply (the session asked with wait_seconds 0 and has gone idle): type it into the
   // task's session, or it would never see it.
   // LazyWhale's own question about a task it followed up (follow.ts) is answered to LazyWhale, not typed into the session.
-  if (r.source === 'LazyWhale') void import('./follow.ts').then((f) => f.onAnswer(id, answer)).then((mine) => { if (!mine && !waiting && answer !== null && r.task) void deliverAnswer(r.task, r.question, answer, now()); });
+  if (onInUse(id, answer)) { /* which agent does the work (core/inUse.ts) */ }
+  else if (r.source === 'LazyWhale') void import('./follow.ts').then((f) => f.onAnswer(id, answer)).then((mine) => { if (!mine && !waiting && answer !== null && r.task) void deliverAnswer(r.task, r.question, answer, now()); });
   else if (!waiting && said != null && r.task) void deliverAnswer(r.task, r.question, said, now());
   changed('queue');
   return true;
@@ -87,7 +97,7 @@ export function closeAsk(id: string, how: 'ignored' | 'withdrawn', reason: strin
   db.prepare('UPDATE asks SET status = ?, answered_at = ? WHERE id = ?').run(how, now(), id);
   for (const fn of waiters.get(id) ?? []) fn(how === 'ignored' ? `(${ME} set this question aside without answering; they may have told you directly in the session)` : '(withdrawn)');
   waiters.delete(id);
-  if (r.task) void import('./tasks.ts').then((t) => t.taskEvent(r.task!, 'note', how === 'ignored' ? L(`你已忽略问题：${r.question}`, `You ignored the question: ${r.question}`) : L(`Agent 收回了问题：${r.question}`, `The session withdrew the question: ${r.question}`), how === 'withdrawn' ? reason : null));
+  if (r.task) void import('./tasks.ts').then((t) => t.taskEvent(r.task!, 'note', how === 'ignored' ? tr('mcpApi.youIgnoredTheQuestion', { question: r.question }) : tr('mcpApi.theSessionWithdrewThe', { question: r.question }), how === 'withdrawn' ? reason : null));
   changed('queue');
   return { ok: true };
 }

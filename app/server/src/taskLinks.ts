@@ -73,17 +73,19 @@ async function pr(repo: string, n: string): Promise<PrInfo | null> {
   };
 }
 
-async function ticket(k: string): Promise<TicketInfo | null> {
+/** A ticket; null: Jira has no such key (or is not used here); 'unread': it could not be asked. */
+async function ticket(k: string): Promise<TicketInfo | null | 'unread'> {
+  if (!config.signals.jiraSite) return null;
   try {
     // The token or Claude Code's Atlassian connector, whichever is set up (signals/jira.ts).
     const { ticketFacts } = await import('./signals/jira.ts');
-    const f = (await ticketFacts([k], { llm: 'user' })).get(k);
-    if (!f) return null;
+    const got = await ticketFacts([k], { llm: 'user' }), f = got.get(k);
+    if (!f) return got.has(k) ? null : 'unread';
     return {
       key: f.key, title: f.summary, url: `https://${config.signals.jiraSite}/browse/${f.key}`,
       status: f.status ?? '?', statusCategory: f.statusCategory, priority: f.priority, assignee: f.assignee, type: f.type,
     };
-  } catch { return null; }
+  } catch { return 'unread'; }
 }
 
 const busy = new Map<string, Promise<TaskLinks>>();
@@ -94,14 +96,18 @@ export async function taskLinks(task: string, fresh = false): Promise<TaskLinks>
   if (busy.has(task)) return busy.get(task)!;
   const p = (async () => {
     const s = sources(task);
-    const prs = (await Promise.all(prRefs(task).map((x) => pr(x.repo, x.n).catch(() => null)))).filter((x): x is PrInfo => !!x)
+    const refs = prRefs(task), read = await Promise.all(refs.map((x) => pr(x.repo, x.n).catch(() => null)));
+    const prs = read.filter((x): x is PrInfo => !!x)
       .sort((a, b) => a.repo.localeCompare(b.repo) || a.base.localeCompare(b.base) || Number(a.n) - Number(b.n));
     // The tickets named by the task itself and by its PR titles. Only when there are none do the timeline's mentions
     // count: a session that compares with other tickets names them in passing.
     const own = findKeys(s.primary, prs.map((x) => x.title).join(' '));
-    const keys = (own.length ? own : findKeys(s.rest)).slice(0, MAX_TICKETS + 4);
-    const tickets = (await Promise.all(keys.map((k) => ticket(k)))).filter((x): x is TicketInfo => !!x).slice(0, MAX_TICKETS);
-    const out: TaskLinks = { at: now(), tickets, prs };
+    const all = own.length ? own : findKeys(s.rest), keys = all.slice(0, MAX_TICKETS + 4);
+    const got = await Promise.all(keys.map((k) => ticket(k)));
+    const found = got.filter((x): x is TicketInfo => !!x && x !== 'unread');
+    const unread = [...refs.filter((_, i) => !read[i]).map((x) => `${x.repo}#${x.n}`), ...keys.filter((_, i) => got[i] === 'unread'),
+      ...found.slice(MAX_TICKETS).filter((t) => t.statusCategory !== 'done').map((t) => t.key), ...all.slice(keys.length)];
+    const out: TaskLinks = { at: now(), tickets: found.slice(0, MAX_TICKETS), prs, ...(unread.length ? { unread } : {}) };
     kv.set(key(task), out);
     return out;
   })().finally(() => busy.delete(task));

@@ -26,10 +26,16 @@ const SIGN: Record<string, string> = {
   Space: 'Space', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\',
   Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/', Backquote: '`', PageUp: 'Page Up', PageDown: 'Page Down',
 };
+const IN_WORDS: Record<string, () => string> = {
+  AltRight: () => (MAC ? tr('shortcuts.theRightOption') : tr('shortcuts.theRightAlt')),
+  MetaRight: () => (MAC ? tr('shortcuts.theRightCommand') : tr('shortcuts.theRightWin')),
+  ControlRight: () => tr('shortcuts.theRightControl'),
+  ShiftRight: () => tr('shortcuts.theRightShift'),
+};
 const SIDE: Record<string, () => string> = {
-  AltRight: () => (MAC ? tr('右 ⌥ Option', 'Right ⌥ Option') : tr('右 Alt', 'Right Alt')),
-  MetaRight: () => (MAC ? tr('右 ⌘ Command', 'Right ⌘ Command') : tr('右 Win', 'Right Win')),
-  ControlRight: () => tr('右 ⌃ Control', 'Right ⌃ Control'),
+  AltRight: () => (MAC ? tr('shortcuts.rightOption') : tr('shortcuts.rightAlt')),
+  MetaRight: () => (MAC ? tr('shortcuts.rightCommand') : tr('shortcuts.rightWin')),
+  ControlRight: () => tr('shortcuts.rightControl'),
 };
 const MODS = MAC ? { Ctrl: '⌃', Alt: '⌥', Shift: '⇧', Meta: '⌘' } : { Ctrl: 'Ctrl', Alt: 'Alt', Shift: 'Shift', Meta: 'Win' };
 /** One sign per key, in the order a Mac writes them: ⌃ ⌥ ⇧ ⌘ K. Empty: off. */
@@ -40,6 +46,6 @@ export function signs(keys: string): string[] {
 /** In a sentence or a tooltip: ⌘K, or the right ⌥ Option. '' when it is off. */
 export function keyWords(id: ShortcutId): string {
   const s = signs(now[id]);
-  if (HELD.includes(id) && SIDE[now[id]]) return tr(s[0]!.replace('右 ', '右侧的 '), s[0]!.replace('Right', 'the right'));
+  if (HELD.includes(id) && SIDE[now[id]]) return IN_WORDS[now[id]]!();
   return s.join(s.some((x) => x.length > 1) ? ' ' : '');
 }

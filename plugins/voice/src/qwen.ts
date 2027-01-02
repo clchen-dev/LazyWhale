@@ -1,10 +1,10 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { cfg, dataDir, L } from './host.ts';
+import type { Program } from '@lazywhale/plugin-sdk';
+import { cfg, chinese, ctx, spoken, dataDir, tr } from './host.ts';
 import { squash } from './voiceDict.ts';
 
 /*
@@ -37,13 +37,13 @@ function envReady(): boolean {
 export function qwenMissing(): string[] {
   const { qwenPython, qwenModel } = cfg();
   const missing: string[] = [];
-  if (!envReady()) missing.push(L(`运行环境 ${qwenPython}`, `its Python environment ${qwenPython}`));
-  if (!existsSync(join(qwenModel, 'config.json')) || !existsSync(join(qwenModel, 'model.safetensors'))) missing.push(L(`模型 ${qwenModel}`, `its model ${qwenModel}`));
+  if (!envReady()) missing.push(tr('itsPythonEnvironment', { qwenPython }));
+  if (!existsSync(join(qwenModel, 'config.json')) || !existsSync(join(qwenModel, 'model.safetensors'))) missing.push(tr('itsModel', { qwenModel }));
   return missing;
 }
 
 interface Answer { ready?: boolean; id?: number; text?: string; error?: string }
-interface Worker { child: ChildProcessWithoutNullStreams; ready: Promise<void>; failed: (e: Error) => void; waiting: Map<number, { ok: (text: string) => void; bad: (e: Error) => void }>; stderr: string }
+interface Worker { child: Program; ready: Promise<void>; failed: (e: Error) => void; waiting: Map<number, { ok: (text: string) => void; bad: (e: Error) => void }> }
 let worker: Worker | null = null;
 let seq = 0;
 /** Recordings it is doing or that wait for it to load. */
@@ -53,11 +53,11 @@ let idle: ReturnType<typeof setTimeout> | undefined;
 function start(): Worker {
   if (worker) return worker;
   // -I: Python takes no code from the current folder or the user's own packages. Offline: the model is already here.
-  const child = spawn(cfg().qwenPython, ['-I', WORKER, cfg().qwenModel], { cwd: dataDir(), env: { ...process.env, HF_HUB_OFFLINE: '1' }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = ctx.programs.start('recognizer', cfg().qwenPython, ['-I', WORKER, cfg().qwenModel], { cwd: dataDir(), env: { HF_HUB_OFFLINE: '1' }, stdout: 'read' });
   let loaded!: () => void, failed!: (e: Error) => void;
-  const w: Worker = { child, ready: new Promise<void>((ok, bad) => { loaded = ok; failed = bad; }), failed: (e) => failed(e), waiting: new Map(), stderr: '' };
+  const w: Worker = { child, ready: new Promise<void>((ok, bad) => { loaded = ok; failed = bad; }), failed: (e) => failed(e), waiting: new Map() };
   w.ready.catch(() => undefined); // a warm-up nobody waits for may fail; the recognition that follows reports it
-  const slow = setTimeout(() => end(w, new Error(L('模型一分钟没加载完', 'the model did not load within a minute'))), limits.loadMs);
+  const slow = setTimeout(() => end(w, new Error(tr('theModelDidNot'))), limits.loadMs);
   const gone = (e: Error) => {
     clearTimeout(slow);
     if (worker === w) worker = null;
@@ -65,10 +65,7 @@ function start(): Worker {
     for (const p of w.waiting.values()) p.bad(e);
     w.waiting.clear();
   };
-  child.stderr.on('data', (d) => { w.stderr = (w.stderr + String(d)).slice(-600); });
-  child.stdin.on('error', () => undefined); // it ended before reading: 'exit' says why
-  child.on('error', gone);
-  child.on('exit', (code) => gone(new Error(w.stderr.trim().split('\n').pop()?.slice(0, 200) || L(`识别进程停了（${code}）`, `the recognizer stopped (${code})`))));
+  void child.ended.then((e) => gone(new Error((e.error ?? e.said.split('\n').pop()!).slice(0, 200) || tr('theRecognizerStopped', { code: e.code }))));
   createInterface({ input: child.stdout }).on('line', (line) => {
     let a: Answer;
     try { a = JSON.parse(line) as Answer; } catch { return; }
@@ -88,7 +85,7 @@ function end(w: Worker, why: Error) {
   w.failed(why);
   for (const p of w.waiting.values()) p.bad(why);
   w.waiting.clear();
-  w.child.kill('SIGKILL');
+  void w.child.stop(0);
 }
 
 function rest() {
@@ -100,7 +97,7 @@ function rest() {
 /** Ends the worker and frees its memory (idle, whisper picked again, the plugin stopped). */
 export function stopQwen() {
   clearTimeout(idle);
-  if (worker) end(worker, new Error(L('识别进程停了', 'the recognizer was stopped')));
+  if (worker) end(worker, new Error(tr('theRecognizerWasStopped')));
 }
 /** Whisper was picked: ends the worker, unless it is still busy with a recording. */
 export const releaseQwen = () => { if (!busy) stopQwen(); };
@@ -121,7 +118,7 @@ export async function qwenHear(wav: string, context: string, opts: { signal?: Ab
   busy++;
   clearTimeout(idle);
   let late: ReturnType<typeof setTimeout> | undefined;
-  const drop = () => end(w, new Error(L('已取消', 'Cancelled')));
+  const drop = () => end(w, new Error(tr('cancelled')));
   opts.signal?.addEventListener('abort', drop, { once: true });
   try {
     if (opts.signal?.aborted) drop();
@@ -129,8 +126,8 @@ export async function qwenHear(wav: string, context: string, opts: { signal?: Ab
     const id = ++seq;
     return await new Promise<string>((ok, bad) => {
       w.waiting.set(id, { ok, bad });
-      late = setTimeout(() => end(w, new Error(L('识别超时', 'it took too long'))), opts.timeoutMs ?? 120_000);
-      w.child.stdin.write(`${JSON.stringify({ id, wav, context, language: LANGUAGE[cfg().lang] ?? null })}\n`);
+      late = setTimeout(() => end(w, new Error(tr('itTookTooLong'))), opts.timeoutMs ?? 120_000);
+      w.child.stdin.write(`${JSON.stringify({ id, wav, context, language: LANGUAGE[spoken()] ?? null })}\n`);
     });
   } finally {
     clearTimeout(late);
@@ -145,7 +142,7 @@ const TICKET = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
 /** The words this recognizer may be given: never a ticket key, which makes it read the whole list back instead of listening. */
 export const qwenTerms = (terms: string[]) => terms.filter((t) => !TICKET.test(t));
 /** The word list first and the sentence after it: the other way round it sometimes translated Chinese into English. */
-export const qwenContext = (terms: string[]) => (terms.length ? `术语：${terms.join(', ')}。${STEER}` : '');
+export const qwenContext = (terms: string[]) => (!terms.length ? '' : chinese() ? `术语：${terms.join(', ')}。${STEER}` : `Terms: ${terms.join(', ')}.`);
 
 const RUN = 4;
 /** Whether the text is the word list read back: the steering sentence, or RUN listed words in a row in the list's order. */
@@ -177,7 +174,7 @@ export function chineseNumber(s: string): string {
 const MEASURE = /^\s*(个|多|条|次|张|行|天|年|月|日|周|秒|毫秒|分钟|小时|种|份|名|位|人|台|家|块|元|倍|项|页|段|篇|封|轮|遍|批|组|套|层|步|字)/;
 
 /**
- * Ticket keys said with a Chinese number come back as "INC 幺四六零三二" or "B U G两万一千五百七十": written as the key.
+ * Ticket keys said with a Chinese number come back as "INC 幺四六零三二" or "D E V B U G两万一千五百七十": written as the key.
  * Only after a project key LazyWhale knows, and only for a number of three characters or more that starts with a digit (万一 is a
  * word). An amount of something is not a key either: "QA 一百二十个 case" stays.
  */

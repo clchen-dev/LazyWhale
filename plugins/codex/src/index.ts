@@ -1,8 +1,9 @@
-import { execFile, spawn } from 'node:child_process';
-import { accessSync, constants, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { accessSync, constants, mkdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
-import { definePlugin, type ExecutorCheck, type ExecutorUsage, type GateAnswer, type GateCall, type SessionEvent, type SessionRef, type SessionSpec } from '@lazywhale/plugin-sdk';
+import { definePlugin, type AgentAnswer, type AgentQuestion, type ExecutorCheck, type ExecutorSignIn, type ExecutorUsage, type GateAnswer, type GateCall, type SessionEvent, type SessionRef, type SessionSpec } from '@lazywhale/plugin-sdk';
+import { askSettings, question } from './question.ts';
 import { connect, obj, Rpc, type Obj } from './rpc.ts';
 import { loose, looseThread, settings, TESTED } from './settings.ts';
 import { commandStep, filesStep, plain, toolStep } from './steps.ts';
@@ -15,10 +16,10 @@ import { limitsOf, tokensOf } from './usage.ts';
  */
 
 const run = (cmd: string, args: string[]) => new Promise<string>((ok, no) => { execFile(cmd, args, { timeout: 10_000 }, (e, out) => (e ? no(e) : ok(out))); });
-/** LazyWhale's own copy first, in a version it was tested with (scripts/setup.sh puts it there), then the one you installed. */
+/** `own`: where LazyWhale puts the one it installs (app/server/src/core/agentInstall.ts), before the user's own. */
 function findCodex(own: string): string | null {
-  const dirs = [join(own, 'cli'), ...(process.env.PATH ?? '').split(delimiter), '/opt/homebrew/bin', '/usr/local/bin', join(homedir(), '.local/bin')];
-  for (const d of dirs) if (isAbsolute(d)) { const f = join(d, 'codex'); try { accessSync(f, constants.X_OK); return f; } catch { /* not here */ } }
+  const dirs = [own, ...(process.env.PATH ?? '').split(delimiter), '/opt/homebrew/bin', '/usr/local/bin', join(homedir(), '.local/bin')];
+  for (const d of dirs) if (isAbsolute(d)) { const f = join(d, 'codex'); try { accessSync(f, constants.X_OK); return realpathSync(f); } catch { /* not here */ } }
   return null;
 }
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -43,11 +44,7 @@ The project's instruction files were not loaded for you: before anything else re
 export default definePlugin({
   async activate(ctx) {
     const talks = new Map<string, Talk>(), opening = new Map<string, Promise<void>>();
-    const memoDir = join(ctx.dataDir, 'sessions');
-    mkdirSync(memoDir, { recursive: true });
-    const memoFile = (id: string) => join(memoDir, `${id}.json`);
-    const readMemo = (id: string): Memo | null => { try { return JSON.parse(readFileSync(memoFile(id), 'utf8')) as Memo; } catch { return null; } };
-    const saveMemo = (id: string, m: Memo) => { writeFileSync(`${memoFile(id)}.new`, JSON.stringify(m)); renameSync(`${memoFile(id)}.new`, memoFile(id)); };
+    const readMemo = (id: string) => ctx.storage.get<Memo>(`sessions/${id}`), saveMemo = (id: string, m: Memo) => { ctx.storage.set(`sessions/${id}`, m); };
     // In the order they happened, whatever each one takes.
     let events: Promise<unknown> = Promise.resolve();
     const emit = (id: string, e: SessionEvent) => { events = events.then(() => ctx.executors.event(id, e)).catch((err) => ctx.log.warn(`${e.kind}: ${(err as Error).message}`)); };
@@ -55,46 +52,102 @@ export default definePlugin({
     // ----- can it be used -----
 
     /** Starts a Codex of its own for a few questions about the account, and ends it. */
-    async function ask<T>(bin: string, home: string, f: (rpc: Rpc) => Promise<T>): Promise<T> {
-      const p = spawn(bin, ['app-server'], { env: { ...process.env, CODEX_HOME: home }, cwd: home, stdio: ['pipe', 'pipe', 'ignore'] });
+    async function ask<T>(bin: string, home: string, f: (rpc: Rpc) => Promise<T>, told: (method: string, p: Obj) => void = () => undefined, set: string[] = []): Promise<T> {
+      const p = ctx.programs.start('questions', bin, ['app-server', ...set.flatMap((x) => ['-c', x])], { env: { CODEX_HOME: home }, cwd: home, stdout: 'read' });
+      let ended = false;
       try {
-        const rpc = new Rpc((t) => { p.stdin.write(`${t}\n`); }, { told: () => undefined, asked: async () => { throw new Error('not here'); }, closed: () => undefined });
+        const rpc = new Rpc((t) => { p.stdin.write(`${t}\n`); }, { told, asked: async () => { throw new Error('not here'); }, closed: () => { ended = true; told('closed', {}); } });
         let buf = '';
         p.stdout.on('data', (d) => { buf += d; for (let i; (i = buf.indexOf('\n')) >= 0; buf = buf.slice(i + 1)) rpc.got(buf.slice(0, i)); });
-        p.stdin.on('error', () => undefined);
-        p.on('error', () => rpc.end()); p.on('exit', () => rpc.end());
+        void p.ended.then(() => rpc.end());
         await rpc.hello();
         return await f(rpc);
-      } finally { p.kill('SIGKILL'); }
+      } catch (e) {
+        if (!ended) throw e;
+        // What it says when it does not start, as with a setting it does not take.
+        throw new Error([(e as Error).message, (await p.ended).said.slice(-600).trim()].filter(Boolean).join(': '));
+      } finally { void p.stop(0); }
     }
-    let checked: { home: string; at: number; result: ExecutorCheck } | null = null;
+    let checked: { home: string; bin: string | null; at: number; result: ExecutorCheck } | null = null;
     async function look(home: string): Promise<ExecutorCheck> {
-      const bin = findCodex(ctx.dataDir);
-      if (!bin) return { ok: false, problem: { zh: '这台 Mac 上没有安装 Codex。请在懒鲸的文件夹中运行 scripts/setup.sh --agent codex。', en: 'Codex is not installed on this Mac. Run scripts/setup.sh --agent codex in the LazyWhale folder.' } };
+      const bin = findCodex(join(ctx.dataDir, 'bin'));
+      if (!bin) return { ok: false, problem: ctx.tr('codexIsNotInstalled'), need: 'install' };
       const version = /(\d+\.\d+\.\S+)/.exec(await run(bin, ['--version']))?.[1] ?? '';
-      if (!TESTED.includes(version)) return { ok: false, version, problem: { zh: `懒鲸尚未测试过 Codex ${version}，已测试的版本是 ${TESTED.join('、')}。在懒鲸的文件夹中运行 scripts/setup.sh --agent codex，会为懒鲸单独安装已测试的版本，不影响你自己的 Codex。`, en: `Codex ${version} has not been tested with LazyWhale; ${TESTED.join(', ')} has. Run scripts/setup.sh --agent codex in the LazyWhale folder: it installs a tested copy for LazyWhale and leaves yours as it is.` } };
+      if (!TESTED.includes(version)) return { ok: false, version, problem: ctx.tr('codexHasNotBeen', { version, TESTED: TESTED.join(ctx.tr('and')) }), need: 'version' };
       const a = await ask(bin, home, (rpc) => rpc.request('account/read', { refreshToken: false }, 10_000));
       if (a.requiresOpenaiAuth && !a.account) {
-        const how = `CODEX_HOME=${shq(home)} codex login`;
-        return { ok: false, version, problem: { zh: `Codex 未登录。请在终端运行一次：${how}`, en: `Codex is not signed in. Run this once in a terminal: ${how}` } };
+        return { ok: false, version, problem: ctx.tr('codexIsNotSigned'), need: 'signIn' };
       }
-      return { ok: true, version };
+      const a1 = obj(a.account);
+      return { ok: true, version, ...(a.account ? { who: typeof a1.email === 'string' ? a1.email : a1.type === 'apiKey' ? 'API key' : 'ChatGPT' } : {}) };
     }
     async function check(home: string): Promise<ExecutorCheck> {
-      if (checked && checked.home === home && Date.now() - checked.at < (checked.result.ok ? 30_000 : 2000)) return checked.result;
+      // One that was removed or put back since is looked at again at once.
+      const bin = findCodex(join(ctx.dataDir, 'bin'));
+      if (checked && checked.home === home && checked.bin === bin && Date.now() - checked.at < (checked.result.ok ? 30_000 : 2000)) return checked.result;
       const result = await look(home);
-      checked = { home, at: Date.now(), result };
+      checked = { home, bin, at: Date.now(), result };
       return result;
+    }
+
+    /**
+     * ChatGPT's own page, opened by the user: Codex waits for its answer on a port of this Mac and keeps the login in
+     * LazyWhale's folder for it. Nothing of it passes through here but the address.
+     */
+    let signing: { state: ExecutorSignIn; end: () => void } | null = null;
+    const IDLE: ExecutorSignIn = { state: 'idle', url: null, error: null };
+    function startSignIn(home: string): ExecutorSignIn {
+      if (signing && signing.state.state !== 'failed') return signing.state;
+      const bin = findCodex(join(ctx.dataDir, 'bin'));
+      if (!bin) return { state: 'failed', url: null, error: ctx.tr('codexIsNotInstalled') };
+      const over = new AbortController(), mine = signing = { state: { state: 'starting', url: null, error: null } as ExecutorSignIn, end: () => over.abort() };
+      const late = setTimeout(() => over.abort(new Error(ctx.tr('notSignedInInTime'))), 600_000);
+      let told: (p: Obj) => void = () => undefined;
+      const done = new Promise<Obj>((r) => { told = r; });
+      ask(bin, home, async (rpc) => {
+        const r = await rpc.request('account/login/start', { type: 'chatgpt' });
+        mine.state = { state: 'open', url: String(r.authUrl), error: null };
+        const gone = new Promise<never>((_, no) => { over.signal.addEventListener('abort', () => no(over.signal.reason), { once: true }); });
+        const p = await Promise.race([done, gone]).catch(async (e) => { await rpc.request('account/login/cancel', { loginId: r.loginId }, 2000).catch(() => undefined); throw e; });
+        if (p.success !== true) throw new Error(String(p.error ?? '') || ctx.tr('signInDidNotWork'));
+      }, (method, p) => { if (method === 'account/login/completed' || method === 'closed') told(p); }).then(() => { if (signing === mine) signing = null; }, (e: Error) => {
+        if (signing !== mine) return;
+        mine.state = { state: 'failed', url: null, error: e.message };
+      }).finally(() => { clearTimeout(late); checked = null; });
+      return mine.state;
+    }
+    async function signIn(home: string, act: 'start' | 'state' | 'cancel'): Promise<ExecutorSignIn> {
+      if (act === 'start') return startSignIn(home);
+      if (act === 'cancel') { const s = signing; signing = null; s?.end(); }
+      return signing?.state ?? IDLE;
+    }
+
+    async function signOut(home: string): Promise<void> {
+      const bin = findCodex(join(ctx.dataDir, 'bin'));
+      if (!bin) throw new Error(ctx.tr('codexIsNotInstalled'));
+      try { await ask(bin, home, (rpc) => rpc.request('account/logout', undefined, 15_000)); } finally { checked = null; used = null; }
+    }
+
+    /** LazyWhale's own short questions (question.ts), in an empty folder, so that no project's instructions are read. */
+    async function answer(home: string, q: AgentQuestion, signal: AbortSignal): Promise<AgentAnswer> {
+      const c = await check(home), bin = findCodex(join(ctx.dataDir, 'bin'));
+      if (!c.ok || !bin) return { ok: false, why: 'setup', problem: c.problem ?? ctx.tr('codexIsNotInstalled') };
+      const cwd = join(ctx.dataDir, 'ask'), heard = { told: (_m: string, _p: Obj): void => undefined };
+      mkdirSync(cwd, { recursive: true });
+      const late = AbortSignal.any([signal, AbortSignal.timeout(q.timeoutMs)]);
+      try { return await ask(bin, home, (rpc) => question(rpc, heard, q, cwd, late), (m, p) => heard.told(m, p), askSettings()); } catch (e) {
+        return { ok: false, why: 'other', problem: late.aborted && !signal.aborted ? ctx.tr('noAnswerInTime') : (e as Error).message };
+      }
     }
 
     /** From OpenAI, by way of Codex. Kept a minute: two parts of the page ask for it. */
     let used: { home: string; at: number; result: Promise<ExecutorUsage> } | null = null;
     async function lookUsage(home: string): Promise<ExecutorUsage> {
-      const c = await check(home), bin = findCodex(ctx.dataDir);
-      if (!c.ok || !bin) throw new Error(c.problem ? ctx.l(c.problem.zh, c.problem.en) : 'codex is not installed');
+      const c = await check(home), bin = findCodex(join(ctx.dataDir, 'bin'));
+      if (!c.ok || !bin) throw new Error(c.problem ?? 'codex is not installed');
       const [limits, tokens] = await ask(bin, home, (rpc) => Promise.allSettled([rpc.request('account/rateLimits/read', undefined, 15_000), rpc.request('account/usage/read', {}, 15_000)]));
       for (const r of [limits, tokens]) if (r.status === 'rejected') ctx.log.warn(`usage: ${(r.reason as Error).message}`);
-      if (limits.status === 'rejected' && tokens.status === 'rejected') throw new Error(ctx.l('Codex 暂未提供用量。使用 API key 登录时无法读取，使用 ChatGPT 账号登录才有。', 'Codex gave no usage. It has none to give when signed in with an API key, only with a ChatGPT account.'));
+      if (limits.status === 'rejected' && tokens.status === 'rejected') throw new Error(ctx.tr('codexGaveNoUsage'));
       return { plan: null, limits: null, ...(limits.status === 'fulfilled' ? limitsOf(limits.value) : {}), tokens: tokens.status === 'fulfilled' ? tokensOf(tokens.value) : null };
     }
     function usage(home: string): Promise<ExecutorUsage> {
@@ -204,14 +257,14 @@ export default definePlugin({
           const { t } = at;
           if (!t || talks.get(s.id) !== t) return;
           talks.delete(s.id); t.memo.busy = false; t.save();
-          emit(s.id, { kind: 'ended', text: ctx.l('Codex 的进程已停止。发送消息即可重新启动。', 'The Codex process stopped. A message starts it again.') });
+          emit(s.id, { kind: 'ended', text: ctx.tr('theCodexProcessStopped') });
         },
       });
       try {
         const { rpc } = c;
         const version = await rpc.hello();
-        if (!TESTED.includes(version)) throw new Error(ctx.l(`懒鲸尚未测试过 Codex ${version}。`, `Codex ${version} has not been tested with LazyWhale.`));
-        const unsafe = (what: string) => new Error(ctx.l(`Codex 没有按懒鲸的限制运行，所以没有启动：${what}`, `Codex does not run within LazyWhale's limits, so it was not started: ${what}`));
+        if (!TESTED.includes(version)) throw new Error(ctx.tr('codexHasNotBeenTested', { version }));
+        const unsafe = (what: string) => new Error(ctx.tr('codexDoesNotRun', { what }));
         const [read, features] = await Promise.all([rpc.request('config/read', { cwd: s.cwd, includeLayers: true }), rpc.request('experimentalFeature/list', { limit: 1000 })]);
         const bad = features.nextCursor ? 'the list of features' : loose(s, read, features.data);
         if (bad) throw unsafe(bad);
@@ -252,7 +305,7 @@ export default definePlugin({
       if (!p) { p = begin(s).finally(() => opening.delete(s.id)); opening.set(s.id, p); }
       return p;
     }
-    const talk = (r: SessionRef): Talk => { const t = talks.get(r.id); if (!t) throw new Error(ctx.l('尚未连接这个 Codex。', 'Not connected to this Codex.')); return t; };
+    const talk = (r: SessionRef): Talk => { const t = talks.get(r.id); if (!t) throw new Error(ctx.tr('notConnectedToThis')); return t; };
 
     async function deliver(t: Talk, text: string) {
       const input = [{ type: 'text', text, text_elements: [] }], threadId = t.memo.thread;
@@ -262,9 +315,9 @@ export default definePlugin({
     }
 
     ctx.executors.provide('codex', {
-      check, usage,
+      check, usage, signIn, signOut, ask: answer,
       async launchSpec(s) {
-        const command = findCodex(ctx.dataDir);
+        const command = findCodex(join(ctx.dataDir, 'bin'));
         if (!command) throw new Error('codex is not installed');
         return { command, args: ['app-server', '--listen', `unix://${s.socket}`, ...(await settings(s)).flatMap((x) => ['-c', x])], env: { CODEX_HOME: s.home } };
       },

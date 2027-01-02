@@ -1,3 +1,5 @@
+import type { Text } from '@lazywhale/language';
+export type { Text } from '@lazywhale/language';
 // Types shared by the LazyWhale server and its page. The server is the only writer; the page receives these over /api
 // and the /ws event stream.
 
@@ -5,12 +7,13 @@ import type { PetWhere } from '@lazywhale/pets-contract';
 import type { VoiceEngine } from '@lazywhale/voice-contract';
 
 export * from '@lazywhale/cron-contract';
+export * from './cronWords.ts';
+export * from './branches.ts';
 export * from '@lazywhale/pets-contract';
 export * from '@lazywhale/voice-contract';
 export * from './login.ts';
 export * from './waiting.ts';
 export * from './taskNo.ts';
-export * from './branches.ts';
 export * from './shortcuts.ts';
 import type { Shortcuts } from './shortcuts.ts';
 
@@ -42,7 +45,11 @@ export interface TemplateInfo {
 export interface TicketInfo { key: string; title: string; url: string; status: string; statusCategory: string | null; priority: string | null; assignee: string | null; type: string | null }
 /** A PR a task is about, read live. myReview: the user's latest review state on it, if any. */
 export interface PrInfo { repo: string; n: string; title: string; url: string; base: string; author: string; state: 'OPEN' | 'DRAFT' | 'MERGED' | 'CLOSED'; reviewDecision: string | null; myReview: string | null; additions: number; deletions: number }
-export interface TaskLinks { at: string; tickets: TicketInfo[]; prs: PrInfo[] }
+export interface TaskLinks {
+  at: string; tickets: TicketInfo[]; prs: PrInfo[];
+  /** Tickets and PRs the task names that are not in the lists because they could not be read (or are too many), so nothing is known of them. */
+  unread?: string[];
+}
 
 /** A task found by the board's search box. `where`: which part of the task matched; `snippet`: the text around it. */
 export interface SearchHit { id: string; title: string; state: TaskState; updatedAt: string; where: string; snippet: string }
@@ -53,7 +60,7 @@ export interface TaskSummary {
   title: string;
   goal: string;
   template: string;
-  /** De-duplication key of what started it: "gh:web-platform#2806", "jira:INC-146658", "slack:C1/1730…", or null. */
+  /** De-duplication key of what started it: "gh:web-platform#2806", "jira:INC-2021", "slack:C1/1730…", or null. */
   sourceKey: string | null;
   sourceUrl: string | null;
   state: TaskState;
@@ -214,8 +221,8 @@ export interface ActionBrief {
 export type MemoryKind = 'process' | 'people' | 'standard' | 'answer' | 'routing';
 export interface MemoryRef { id: number; name: string }
 /** One thing the user corrected: `ref` is the action or question it happened on. */
-export interface MemoryCorrection { ref: string; kind: 'reject' | 'edit' | 'choice' | 'answer'; task: string | null; taskTitle: string | null; at: string; cls: string | null; context: string; said: string }
-export interface MemoryEvidence { ref: string; kind: string; task: string | null; at: string; quote: string }
+export interface MemoryCorrection { ref: string; kind: 'reject' | 'edit' | 'choice' | 'answer'; task: string | null; taskTitle: string | null; at: string; cls: string | null; context: string; /** Only what the user typed, or the option they picked. */ said: string; /** `said` is an option a session worded. */ picked?: true }
+export interface MemoryEvidence { ref: string; kind: string; task: string | null; at: string; quote: string; /** The quote is an option a session worded; the user picked it. */ picked?: true }
 export interface MemoryDraft {
   title: string; description: string; kind: MemoryKind; body: string; slug: string; question?: string; answer?: string;
   applies: { classes?: string[]; templates?: string[]; terms?: string[] };
@@ -247,6 +254,10 @@ export interface MemoryNote {
   draft: MemoryDraft | null; evidence: MemoryEvidence[]; applies: { classes?: string[]; templates?: string[]; terms?: string[] };
   createdAt: string; updatedAt: string;
   body?: string; oldBody?: string; stale?: boolean;
+  /** You had confirmed it, and somebody else changed it since: it no longer counts as confirmed. */
+  lapsed?: boolean;
+  /** Which text this shows (of a candidate: of the note it changes). Sent back with a confirm or an edit, so a newer text is never replaced unseen. */
+  hash?: string | null;
 }
 /** One thing LazyWhale did to the notes by itself (automatic mode). skipped: not written, the text looked like it held a credential. */
 export interface MemoryChange {
@@ -272,6 +283,8 @@ export interface MemoryStats {
 }
 export interface MemoryView {
   dir: string; status: MemoryStatus; stats: MemoryStats;
+  /** Long notes that were there before LazyWhale: left as they are unless the user wants them shortened too. */
+  older: { long: number; shorten: boolean };
   candidates: MemoryNote[]; /** Automatic mode: what LazyWhale did, newest first. */ changes: MemoryChange[]; watching: MemoryNote[]; unseen: MemoryNote[]; review: MemoryNote[]; all: MemoryNote[];
   /** With a search: the ids of the notes whose name, description or text contain it. */
   hits: number[] | null;
@@ -292,50 +305,50 @@ export type ActionState = 'pending' | 'approved' | 'rejected' | 'executed' | 'ex
  * A class has one or more of these (a review either requests changes or only comments); levels stay per class.
  */
 export const ACTION_VERBS = {
-  approve: { en: 'Approve', zh: 'Approve', tone: 'ok' },
-  request_changes: { en: 'Request changes', zh: 'Request changes', tone: 'bad' },
-  review_comment: { en: 'Review comment', zh: '评审意见', tone: 'plain' },
-  pr_comment: { en: 'Comment on PR', zh: '评论 PR', tone: 'plain' },
-  pr_close: { en: 'Close PR', zh: '关闭 PR', tone: 'bad' },
-  pr_reopen: { en: 'Reopen PR', zh: '重新打开 PR', tone: 'code' },
-  pr_ready: { en: 'Mark PR ready', zh: '标记为可评审', tone: 'code' },
-  pr_reviewers: { en: 'Add reviewers', zh: '添加评审人', tone: 'msg' },
-  pr_edit: { en: 'Edit PR', zh: '修改 PR', tone: 'code' },
-  pr_open: { en: 'Open PR', zh: '创建 PR', tone: 'code' },
-  push: { en: 'Push', zh: 'Push', tone: 'code' },
-  force_push: { en: 'Force push', zh: 'Force push', tone: 'bad' },
-  issue: { en: 'Issue', zh: '写入 issue', tone: 'code' },
-  code_api: { en: 'GitHub API write', zh: 'GitHub API 写入', tone: 'code' },
-  post: { en: 'Post message', zh: '发消息', tone: 'msg' },
-  reply_thread: { en: 'Reply in thread', zh: '回复讨论串', tone: 'msg' },
-  dm: { en: 'Direct message', zh: '私信', tone: 'msg' },
-  react: { en: 'Add reaction', zh: '添加表情', tone: 'plain' },
-  canvas: { en: 'Write canvas', zh: '编辑 canvas', tone: 'msg' },
-  mail_send: { en: 'Send email', zh: '发送邮件', tone: 'msg' },
-  mail_reply: { en: 'Reply to email', zh: '回复邮件', tone: 'msg' },
-  mail_forward: { en: 'Forward email', zh: '转发邮件', tone: 'msg' },
-  mail_draft: { en: 'Save draft', zh: '保存草稿', tone: 'plain' },
-  mail_modify: { en: 'Change mail', zh: '修改邮件标记', tone: 'plain' },
-  ticket_comment: { en: 'Comment on ticket', zh: '评论工单', tone: 'ticket' },
-  ticket_transition: { en: 'Move ticket', zh: '变更工单状态', tone: 'ticket' },
-  ticket_edit: { en: 'Edit ticket', zh: '修改工单', tone: 'ticket' },
-  ticket_create: { en: 'Create ticket', zh: '创建工单', tone: 'ticket' },
-  ticket_link: { en: 'Link tickets', zh: '关联工单', tone: 'ticket' },
-  ticket_worklog: { en: 'Log time', zh: '登记工时', tone: 'ticket' },
-  ticket_api: { en: 'Jira API write', zh: 'Jira API 写入', tone: 'ticket' },
-  doc_write: { en: 'Write page', zh: '编辑页面', tone: 'ticket' },
-  doc_comment: { en: 'Comment on page', zh: '评论页面', tone: 'ticket' },
-  land: { en: 'Land', zh: 'Land', tone: 'code' },
-  retry_job: { en: 'Retry job', zh: '重试 job', tone: 'code' },
-  page_publish: { en: 'Publish page', zh: '发布页面', tone: 'ticket' },
-  files_write: { en: 'Change shared file', zh: '修改共享文件', tone: 'ticket' },
-  api_write: { en: 'API write', zh: 'API 写入', tone: 'code' },
-  tool_call: { en: 'Use a tool', zh: '使用工具', tone: 'code' },
-  unknown_write: { en: 'Unknown write', zh: '未知的写入操作', tone: 'bad' },
-  config_change: { en: 'Change LazyWhale settings', zh: '修改 LazyWhale 设置', tone: 'code' },
-  stack_force: { en: 'Force a shared tool', zh: '强制操作共用工具', tone: 'bad' },
-  other: { en: 'Other', zh: '其他', tone: 'plain' },
-} as const satisfies Record<string, { en: string; zh: string; tone: 'ok' | 'bad' | 'plain' | 'msg' | 'ticket' | 'code' }>;
+  approve: { tone: 'ok' },
+  request_changes: { tone: 'bad' },
+  review_comment: { tone: 'plain' },
+  pr_comment: { tone: 'plain' },
+  pr_close: { tone: 'bad' },
+  pr_reopen: { tone: 'code' },
+  pr_ready: { tone: 'code' },
+  pr_reviewers: { tone: 'msg' },
+  pr_edit: { tone: 'code' },
+  pr_open: { tone: 'code' },
+  push: { tone: 'code' },
+  force_push: { tone: 'bad' },
+  issue: { tone: 'code' },
+  code_api: { tone: 'code' },
+  post: { tone: 'msg' },
+  reply_thread: { tone: 'msg' },
+  dm: { tone: 'msg' },
+  react: { tone: 'plain' },
+  canvas: { tone: 'msg' },
+  mail_send: { tone: 'msg' },
+  mail_reply: { tone: 'msg' },
+  mail_forward: { tone: 'msg' },
+  mail_draft: { tone: 'plain' },
+  mail_modify: { tone: 'plain' },
+  ticket_comment: { tone: 'ticket' },
+  ticket_transition: { tone: 'ticket' },
+  ticket_edit: { tone: 'ticket' },
+  ticket_create: { tone: 'ticket' },
+  ticket_link: { tone: 'ticket' },
+  ticket_worklog: { tone: 'ticket' },
+  ticket_api: { tone: 'ticket' },
+  doc_write: { tone: 'ticket' },
+  doc_comment: { tone: 'ticket' },
+  land: { tone: 'code' },
+  retry_job: { tone: 'code' },
+  page_publish: { tone: 'ticket' },
+  files_write: { tone: 'ticket' },
+  api_write: { tone: 'code' },
+  tool_call: { tone: 'code' },
+  unknown_write: { tone: 'bad' },
+  config_change: { tone: 'code' },
+  stack_force: { tone: 'bad' },
+  other: { tone: 'plain' },
+} as const satisfies Record<string, { tone: 'ok' | 'bad' | 'plain' | 'msg' | 'ticket' | 'code' }>;
 export type ActionVerb = keyof typeof ACTION_VERBS;
 /** An action as "verb · object": `object` is what it touches in words a person reads (repo #PR, #channel, a name, a ticket key). */
 /**
@@ -374,6 +387,8 @@ export interface CatalogShape {
 }
 
 export interface ActionItem {
+  /** A local tool's act on a web site, while it waits: the whole site can be allowed for the task. */
+  site?: string;
   /** The catalog action it is (id and title), or `custom` when it is in no entry; absent when not labelled. */
   kind?: { id: string; title: string; custom: boolean };
   /** A push run in the folder of one release line (ports/<line>/<repo>) whose branch belongs to another line. */
@@ -569,7 +584,25 @@ export interface TaskEvent {
 }
 
 /** What a new task can run on (GET /api/executors). `problem`: why it cannot be used now, in the user's words. */
-export interface ExecutorInfo { id: string; title: string; version: string | null; problem: string | null }
+export interface ExecutorInfo { id: string; title: string; version: string | null; problem: string | null; /** The account, for an agent that can be signed out here. */ who?: string | null; /** Its problem lasts until the user sets something up. */ setup?: boolean }
+/** One thing that can do the work: an agent, or a model API of the user's own. `problem`: why it cannot be chosen now. */
+export interface AgentChoice { id: string; title: string; model: string | null; problem: string | null; /** As in ExecutorInfo. */ setup?: boolean; /** An API that answers questions while tasks cannot run on it yet, and nothing else can do both: it may be in use. */ answers?: boolean }
+/** What goes on for one agent in the setup guide. `url`: the page to sign in on. */
+export interface GuideWork { doing: 'install' | 'signIn'; percent: number | null; url: string | null; error: string | null }
+/**
+ * A coding agent as the setup guide shows it (app/server/src/core/guide.ts). `state`: what is the one next step. version: there
+ * is another one than the plugin knows; problem: `problem` says it and nothing here helps. `tested` is the version that
+ * would be installed, `bytes` its download, `command` the same by hand.
+ */
+export interface GuideAgent {
+  id: string; title: string; plugin: string | null;
+  state: 'ready' | 'none' | 'install' | 'version' | 'signIn' | 'needsApi' | 'off' | 'problem';
+  version: string | null; tested: string | null; bytes: number | null; command: string | null; problem: string | null;
+  /** The account, when the agent names it. */ who: string | null; canSignIn: boolean; work: GuideWork | null;
+}
+export interface GuideState { agents: GuideAgent[]; /** macOS's developer tools, or another git. */ git: boolean }
+/** What does the work now (GET /api/in-use). `auto`: change by itself when it has no quota left. */
+export interface InUse { id: string; auto: boolean; choices: AgentChoice[] }
 /** How much of an agent's account is used (GET /api/executors/:id/usage), as the agent itself says; the same as in app/packages/plugin-sdk. What it does not tell is null. */
 export interface ExecutorUsage {
   plan: string | null;
@@ -625,6 +658,8 @@ export interface SessionMessage {
   /** A step (role tool): what sort it is, and what the agent says it is for, when the executor tells. */
   kind?: StepKind;
   what?: string;
+  /** Pictures pasted into the agent's own terminal with this message: their addresses, after the page's base. */
+  pictures?: string[];
 }
 export type StepKind = 'read' | 'edit' | 'run' | 'search' | 'web' | 'agent' | 'other';
 
@@ -647,6 +682,26 @@ export interface PastTalk {
   lastAt: string;
 }
 /** A piece of one, its end first. A message's sessionId says which of its conversations it is in; `earlier` asks for the piece before. */
+/** Phone access (plugins/tailscale): how far it is. */
+export interface PhoneAccessState {
+  /** Where this Mac stands with Tailscale. */
+  mac: 'missing' | 'closed' | 'signed-out' | 'off' | 'starting' | 'approval' | 'tagged' | 'no-names' | 'ready';
+  login: string | null; device: string | null;
+  /** Why no address leads to LazyWhale: every port is taken, somebody closed it by hand, or Tailscale said no (`error`). */
+  problem: 'busy' | 'gone' | 'failed' | null; error: string | null;
+  address: string | null;
+  /** The same by the full name, when `address` has the one-word one. */
+  full: string | null;
+  https: { able: boolean; on: boolean };
+  /** The phones signed in with the same account. */
+  phones: { name: string; online: boolean; openedAt: string | null }[];
+  /** Phones are there, but only of other accounts. */
+  strangers: boolean;
+}
+/** A browser that may change something (app/server/src/core/browsers.ts). `here`: the one that asks. */
+export interface AllowedBrowser { id: string; name: string; at: string; seen: string; here?: boolean }
+/** Notifications on the user's phones (app/server/src/push.ts). `key`: what a phone's browser joins with. */
+export interface PhonePush { key: string; phones: { id: string; name: string; addedAt: string }[] }
 /** Exporting conversations (plugins/history): the one that runs, the last one, and the look for passwords. */
 export interface TalkExportState {
   job: { stage: 'write' | 'zip'; done: number; total: number; title: string } | null;
@@ -686,15 +741,12 @@ export interface Orphan {
   ageDays: number | null;
 }
 
-/** Something that happened outside: a review request, a mention, an assignment, a DM, an email. */
-export type SignalSource = 'github' | 'jira' | 'slack' | 'confluence' | 'gmail' | 'mygmail' | 'qqmail';
-/** Every source, in the order the Messages tab shows them. */
-export const SIGNAL_SOURCES: readonly SignalSource[] = ['slack', 'gmail', 'mygmail', 'qqmail', 'jira', 'github', 'confluence'];
-/**
- * A watcher of the watch hub: one per source, plus `channels`, which reads whole Slack channels (settings
- * signals.slackChannels) and stores their messages as Slack signals with a category.
- */
-export type WatchId = SignalSource | 'channels';
+/** Where something that happened outside came from (a review request, a mention, a DM, an email): the name of a connector's part, as its plugin declares it (`slack`, `jira`). */
+export type SignalSource = string;
+/** What the message watcher looks at: a source, or a part whose messages are shown as another's (`channels`, which reads whole Slack channels, as Slack's). */
+export type WatchId = string;
+/** How often a watched item may be looked at, in minutes, when the user picks it (Settings → Message watcher); 0 is automatic. */
+export const WATCH_EVERY: readonly number[] = [5, 15, 30, 60];
 /**
  * reply: someone answered in a Slack or email thread you took part in. mail: an email from a person with you in To;
  * cc: the same with you only in Cc. channel: a message in a Slack channel LazyWhale reads in full, not addressed to you.
@@ -783,16 +835,25 @@ export interface ConnectorHealth {
 
 /** What an app connected on the page itself asks for: a mail address and a code made for this at the mail service. */
 export interface AppConnect { example: string; code: string; steps: string[]; url: string }
-/** One app on the Connections page (app/server/src/plugins/watchers/connections.ts). */
+/** Something the app needs to know about the user; `value` null: still missing. */
+export interface AppSetup { key: string; title: string; steps: string[]; example: string; value: string | null }
+/** How an app is signed in: through Claude, with a token, on a sign-in page, with an address and a code given on the page, by its own program on this Mac, or some way of its plugin's own. */
+export type SignInWay = 'claude' | 'token' | 'oauth' | 'code' | 'cli' | 'own';
+/** What an app is for: the Connectors page groups by it. */
+export type ConnectorCategory = 'chat' | 'mail' | 'work' | 'code' | 'design' | 'other';
+/** One sign-in on the Connectors page (app/server/src/plugins/watchers/connections.ts). It may bring several things: Atlassian has Jira and Confluence. */
 export interface AppConnection {
-  id: SignalSource;
+  id: string;
   name: string;
-  /** paused: its switch is off (never turned on yet when lastOkAt is null); off: its plugin is off; none: no account given yet (`connect`). */
-  state: 'ok' | 'bad' | 'retrying' | 'starting' | 'paused' | 'off' | 'none';
+  category: ConnectorCategory;
+  /** Whether it can be reached, watched or not. starting: nobody asked it yet; off: its plugins are off; none: not connected yet; setup: something has to be filled in or installed first. */
+  state: 'ok' | 'bad' | 'retrying' | 'starting' | 'off' | 'none' | 'setup';
+  /** All it needs is you to sign in: said plainly, not as a fault. */
+  signedOut: boolean;
   /** The account it reads as, when LazyWhale knows it. */
   account: string | null;
-  /** How it is connected: gh, an API token, through Claude, or an address and a code given on the page. */
-  via: { kind: 'gh' | 'token' | 'claude' | 'code'; text: string };
+  /** How it is connected. */
+  via: { kind: SignInWay; text: string };
   /** What is wrong, or what a working one misses, in plain words; null when there is nothing to say. */
   text: string | null;
   /** The message behind `text`, as the program gave it, when it says more. */
@@ -800,11 +861,40 @@ export interface AppConnection {
   fixUrl: string | null;
   fixCommand: string | null;
   lastOkAt: string | null;
-  /** What it brings in, one plain line each. */
-  reads: string[];
-  /** Its looks: Slack has two (what is sent to you, and the channels read in full). */
-  looks: { source: WatchId; label: string; running: boolean; lastOkAt: string | null; nextAt: string | null; everyMs: number; minMs: number | null; maxMs: number | null }[];
+  /** Where its sign-in is kept and ended, when that is not this page. */
+  manageUrl: string | null;
+  /** What it brings. `on`: its plugin is on; `watched`: the message watcher looks at it. */
+  parts: { id: WatchId; title: string; /** Its name is worth showing beside what it reads (Jira, Confluence). */ named?: boolean; reads: string[]; on: boolean; watched: boolean }[];
   connect: AppConnect | null;
+  setup: AppSetup[];
+}
+/** One line of Settings → Message watcher: something with new messages to look at, and how often. */
+export interface WatchItem {
+  id: WatchId;
+  title: string;
+  reads: string[];
+  /** Its row on the Connectors page, and how that one is doing. */
+  app: string;
+  appName: string;
+  appState: AppConnection['state'];
+  signedOut: boolean;
+  /** Its name under its app (Jira under Atlassian); null when the app has no parts with names. */
+  part: string | null;
+  on: boolean;
+  /** Minutes the user picked; 0: automatic. */
+  every: number;
+  /** What automatic comes to now, in minutes. */
+  auto: { min: number; max: number };
+  /** What can be picked: never faster than the app allows. */
+  choices: number[];
+  /** Each look runs Claude once. */
+  costs: boolean;
+  lastOkAt: string | null;
+  nextAt: string | null;
+  running: boolean;
+  error: string | null;
+  /** Why it is not looked at now, when the app itself said so (WatchHealth.problem). */
+  problem: WatchHealth['problem'];
 }
 /** One key a tool server takes: a variable of its program, or a header of its address. Its value lives in the Keychain. */
 export interface ToolKey { where: 'env' | 'header'; name: string }
@@ -813,13 +903,13 @@ export type ApiFormat = 'chat' | 'responses' | 'messages';
 /** A company (or a program on this Mac) whose models can be used with a key (app/server/src/core/apiProviders.ts). */
 export interface ApiProvider {
   id: string;
-  title: { zh: string; en: string };
+  title: Text;
   /** On this Mac: no key, no cost. */
   local: boolean;
   /** Where a key is made. */
   keyPage: string | null;
   /** One address, or one per region: a key of one is not good for the other. */
-  sites: { id: string; title: { zh: string; en: string }; base: string }[];
+  sites: { id: string; title: Text; base: string }[];
 }
 /** What the user fills in to add a model API. `provider` 'custom': url and format too. */
 export interface ApiDraft { provider: string; site?: string; name?: string; url?: string; format?: ApiFormat; key?: string; model?: string }
@@ -871,7 +961,7 @@ export interface AddedTool {
   /** It was released, and its definition changed since: it asks again. */
   changed: boolean;
 }
-/** A tool server the user added on the Connections page (core/addedTools.ts). */
+/** A tool server the user added on the Connectors page (core/addedTools.ts). */
 export interface AddedServer {
   id: string;
   name: string;
@@ -887,6 +977,24 @@ export interface AddedServer {
   /** Which tasks get its tools. */
   scope: 'all' | string[];
   tools: AddedTool[];
+  error: string | null;
+  detail: string | null;
+  checkedAt: string | null;
+}
+/** What is left to do before a local tool works: in words, with a button that opens it on the Mac (or a link). */
+export interface LocalToolStep { id: string; text: string; button: string; link?: string; /** It ends with a key typed in on the page. */ key?: boolean }
+/** A tool on this Mac that LazyWhale can set up itself (app/server/src/core/localTools.ts). */
+export interface LocalTool {
+  id: string;
+  name: string;
+  about: string;
+  /** off: not set up; failed: installing it went wrong; step: something is left for the user; ready: tasks have it while `on`. */
+  state: 'off' | 'installing' | 'failed' | 'step' | 'ready';
+  step: LocalToolStep | null;
+  on: boolean;
+  tools: number;
+  /** What the user allowed without a card. */
+  sites: { task: string; site: string }[];
   error: string | null;
   detail: string | null;
   checkedAt: string | null;
@@ -916,6 +1024,8 @@ export interface WatchHealth {
   quiet?: number;
   failures: number;
   error: string | null;
+  /** The app's own answer, when that is why it is not looked at now. sign-in: it no longer takes the login, and the looks stopped until the user signs in; rate-limit: it asked to wait until nextAt. */
+  problem?: 'sign-in' | 'rate-limit' | null;
   /** New messages from the last good look. */
   fresh: number;
   /** The connector it reads through, when it reads through one (not with an API token); null before the first check. */
@@ -930,12 +1040,14 @@ export interface Connection {
   /** Full name, as the top bar and the doctor say it. */
   name: string;
   health: Health;
-  /** The service it belongs under: network, github, slack, gmail or atlassian. Without one it stands alone. */
+  /** The service it belongs under: network, ai, github, slack, gmail or atlassian. Without one it stands alone. */
   of?: string;
   /** The service's own check (signed in, connector connected), shown on the service's row. */
   own?: boolean;
   /** Its name under the service, when the full one would repeat it. */
   short?: string;
+  /** Everything needs it, it is no app's: shown first on the Connectors page, where each app has a row of its own. */
+  base?: boolean;
 }
 
 /** One commit as a release note (scripts/commit-msg.mjs reads the message): what the Update page shows. */
@@ -956,7 +1068,9 @@ export interface UpdateNotes { pending: ReleaseNote[]; /** On a branch of your o
 
 /** LazyWhale's own code: what is running, and what origin has that it doesn't. */
 export interface UpdateInfo {
-  /** The commit the server started on (short sha); inside the Mac app, the app's version. */
+  /** Not a Git checkout (the Mac app's engine, or a copy of the program): LazyWhale has nothing to look for, whoever put it here updates it. */
+  copy?: boolean;
+  /** The commit the server started on (short sha). */
   version: string;
   /** It runs inside the Mac app, which updates itself from its menu. */
   inApp?: boolean;
@@ -984,6 +1098,8 @@ export interface UpdateInfo {
   error: string | null;
   /** How the last update ended, shown once after the restart. */
   last: string | null;
+  /** That line says the update worked. */
+  lastOk?: boolean;
 }
 
 export interface Status {
@@ -1000,6 +1116,8 @@ export interface Status {
     account?: { name: string | null; email: string | null; org: string | null } | null;
   } | null;
   /** How many auto rules are switched on, of how many (autoRules.ts): the "Auto 5/10" at the top of the page. */
+  /** How much Claude Code's sessions ask before a step. */
+  permission?: PermissionLevel;
   auto?: { on: number; total: number; narrowed?: number; /** The broad row (autopilot) is on. */ pilot?: boolean };
   /** Watch only (LAZYWHALE_OBSERVE=1): this LazyWhale reads and changes nothing; the page says so. */
   observe?: boolean;
@@ -1019,7 +1137,7 @@ export interface DoctorReport {
   observe: boolean;
   config: { level: 'error' | 'warn'; key: string; text: string }[];
   checks: DoctorCheck[];
-  plugins: { id: string; name: { en: string; zh: string }; state: 'running' | 'off' | 'failed'; core: boolean; why: string | null; tools: string[]; cards: string[] }[];
+  plugins: { id: string; name: Text; state: 'running' | 'off' | 'failed'; core: boolean; why: string | null; tools: string[]; cards: string[] }[];
   bad: number;
   warn: number;
   at: string;
@@ -1037,17 +1155,21 @@ export interface BudgetReading { id: BudgetId; value: number; unit: '%' | 'MB' |
 export interface BudgetStatus { readings: BudgetReading[]; viewers: number; at: string }
 
 /** One setting of a plugin (the plugin SDK's SettingDef) and its value. */
-export type PluginSetting = { key: string; title: { en: string; zh: string }; description?: { en: string; zh: string } } & (
+export type PluginSetting = { key: string; title: Text; description?: Text } & (
   | { type: 'boolean'; default: boolean; value: boolean }
   | { type: 'number'; default: number; value: number; min?: number; max?: number }
-  | { type: 'text'; default: string; value: string; placeholder?: { en: string; zh: string } }
-  | { type: 'choice'; default: string; value: string; options: { value: string; label: { en: string; zh: string } }[] });
+  | { type: 'text'; default: string; value: string; placeholder?: Text }
+  | { type: 'choice'; default: string; value: string; options: { value: string; label: Text }[] });
+
+export type LogLevel = 'info' | 'warn' | 'error';
+/** One line of the log (app/server/src/core/log.ts). `from`: a module of LazyWhale's, or a plugin's id. */
+export interface LogLine { at: string; level: LogLevel; from: string; text: string; data?: Record<string, unknown>; /** The plugin's call it was written in. */ call?: string; task?: string }
 
 /** A plugin of the server (app/server/src/plugins/<id>, docs/PLUGINS.md), as Settings → About lists it. */
 export interface PluginInfo {
   id: string;
-  name: { en: string; zh: string };
-  description: { en: string; zh: string };
+  name: Text;
+  description: Text;
   /** Part of LazyWhale: it cannot be turned off. */
   core: boolean;
   /** Turned on. One that is on can still have failed, or be held back (`error` says why). */
@@ -1056,6 +1178,8 @@ export interface PluginInfo {
   retiring?: boolean;
   state: 'running' | 'off' | 'failed';
   error: string | null;
+  /** It runs, but something only the user can give is missing (ctx.health). */
+  needs?: string | null;
   /** The requests it answers on the bus, the topics it listens to, and its HTTP routes. */
   offers: string[];
   listens: string[];
@@ -1068,12 +1192,23 @@ export interface PluginInfo {
   requires?: string[];
   /** The agents it lets tasks run on. Such a plugin is listed on the Models page, not among the plugins. */
   agents?: { id: string; title: string }[];
-  /** The apps it reads. Such a plugin stands on the Connections page while it is on. */
+  /** The apps it reads. Such a plugin stands on the Connectors page while it is on. */
   connectors?: string[];
   /** Its own settings, with what each is set to; the page draws them. */
   settings?: PluginSetting[];
   /** Set for a plugin in the extension host, a process beside the server: its own details. */
   hosted?: { version: string; builtIn: boolean; /** The group it runs in. */ process: string; pid: number | null; /** The last exception it did not catch; it goes on. */ lastError: string | null; permissions: string[] };
+}
+
+/** What a plugin in the extension host did in the last `days`, and what runs for it now (app/server/src/core/pluginUsage.ts). */
+export interface PluginUsage {
+  days: number; calls: number; failed: number; avgMs: number;
+  slowest: { what: string; ms: number } | null;
+  model: { calls: number; failed: number; costUsd: number; tokens: number };
+  /** `cpu`: percent of one core. */
+  programs: { name: string; pid: number; cpu: number; memoryMb: number }[];
+  /** The process it shares with `others` more plugins. */
+  process: { cpu: number; memoryMb: number; others: number } | null;
 }
 
 /**
@@ -1091,6 +1226,9 @@ export interface Checkout {
   dirty: number; unpushed: number;
 }
 
+/** A web page the task made for the user: a file on this Mac. */
+export interface TaskPage { path: string; title: string; /** When it last changed. */ at: string }
+
 export interface TaskDetail {
   task: TaskSummary;
   events: TaskEvent[];
@@ -1099,34 +1237,54 @@ export interface TaskDetail {
   sessions: SessionSummary[];
   /** The task's LazyWhale chat (概况 tab). */
   chat: DispatchEntry[];
+  /** The newest first. */
+  pages: TaskPage[];
   /** Its conversations as kept on this Mac for good; null before the first turn. */
   kept: { count: number; bytes: number; lastAt: string } | null;
 }
 
-/** Switches on the page. autoReview: a review request starts its review task on its own (queued by the review limit). */
 /** The folder the user's projects are in, as Settings shows it. `fixed`: the config file names a repo instead. `first`: the one LazyWhale starts with. */
 export interface Projects { path: string; first: string; fixed: boolean; problem: string | null }
 
+/** ask: before each step; risky: only before the steps of core/risky.ts; all: never (Claude Code's bypass). What goes out is the action gate's in each. */
+export type PermissionLevel = 'ask' | 'risky' | 'all';
+/** The longest `ownRules`, and the most `neverRun` entries. */
+export const OWN_RULES_MAX = 1000, NEVER_RUN_MAX = 50;
 export interface Settings {
-  /** The language of the page and of everything LazyWhale and its Claude calls write to you. English by default. */
-  lang: 'en' | 'zh';
-  autoReview: boolean;
+  /** The language of the page and of everything LazyWhale and its Claude calls write to you: a language file's name (en, zh, …). */
+  lang: string;
+  /** What was picked for it: a language file's name, or 'system' (this computer's language, the one to start with). */
+  langChoice: string;
   /** How many review tasks may hold a session at once (the `review` tag's limit). */
   reviewLimit: number;
   /** How many builds and test runs of task sessions go at once; the rest wait in line (scripts/lazywhale-heavy). */
   heavyLimit: number;
-  /** The folder the user's projects are in; '' is the first one (server/src/projects.ts). Changed with /api/projects, which checks it. */
+  /** Notifications on this computer. A phone has its own switch (push.ts). */
+  notify: boolean;
+  /** The folder the user's projects are in; '' is the first one (app/server/src/projects.ts). Changed with /api/projects, which checks it. */
   projects: string;
-  /** A permission prompt from a session is read by a model first; a safe one is allowed without asking. */
-  autoPermit: boolean;
   /** report_done with something left (`left`) keeps the task open: it sleeps when idle instead of being cleaned up. */
   keepUnfinished: boolean;
-  /** A direct question to you (signal verdict `ask`) starts its reply task at once; off, the task waits for Start. */
+  /** A direct question to you (signal verdict `ask`) starts its reply task at once, and its session only reads until you take part; off (the default), the task waits for Start. */
   autoReply: boolean;
+  /** A message one Claude Code session sends another reaches it with no question in its terminal (crossSessionInbound); off, Claude Code decides per message. On by default. */
+  sessionMessages: boolean;
+  /** Rules of the user's own, told to every session (templates.ts sessionRole); '' by default. */
+  ownRules: string;
+  /** Commands no session may run (app/server/src/core/neverRun.ts): a program, or a program and words after it. None by default. */
+  neverRun: string[];
+  /** What was chosen on the page; null: not yet, and then the config file's claude.skipPermissions and what an older install had decide (app/server/src/settings.ts permissionLevel). */
+  permission: PermissionLevel | null;
+  /** Before there were levels: false is 'all'. Read, never set. */
+  askFirst: boolean;
   /** Memory writes notes by itself, each change listed with an Undo (app/server/src/memory.ts noteAuto); off, every note waits for you to confirm it. On by default. */
   memoryAuto: boolean;
-  /** Which apps are read (slack, gmail, github, jira, confluence). The config file only says how each starts. */
-  channels: Partial<Record<SignalSource, boolean>>;
+  /** The message watcher as a whole; off, nothing looks for new messages. */
+  watching: boolean;
+  /** Which items it looks at (slack, channels, gmail, github, jira, confluence …). The config file only says how each starts. */
+  channels: Partial<Record<WatchId, boolean>>;
+  /** How often, in minutes, for the items where the user picked it (WATCH_EVERY); the others are automatic. */
+  watchEvery: Partial<Record<WatchId, number>>;
   /** The terminal's colors: the UI style's own (light and dark), LazyWhale's dark palette, or Solarized (light, dark, or following the system like iTerm). */
   termTheme: TermTheme;
   /** The UI style (a folder under themes/ or the user's themes folder, app/server/src/themes.ts): 'lazywhale', the one LazyWhale comes with, by default. */
@@ -1139,6 +1297,8 @@ export interface Settings {
   plugins: Record<string, boolean>;
   /** What the plugins' own settings (PluginInfo.settings) are set to, by plugin; one not here has its default. */
   pluginSettings: Record<string, Record<string, boolean | number | string>>;
+  /** What the user filled in about themselves on the Connectors page (me.email, me.slackUserId); wins over the config file. */
+  filled: Record<string, string>;
   /** Which pet (a folder under pets/ or the user's pets folder, app/server/src/pets.ts). */
   pet: string;
   /** Where it shows: on the desktop, above every app (desktop/, a small window of its own), or inside the page. */
@@ -1237,7 +1397,7 @@ export interface Snapshot {
 }
 
 /** Where a click on a desktop notification takes you: a task page, a tab of the LazyWhale page, or a settings section. */
-export type NoteLink = { page: 'task'; id: string } | { page: 'inbox'; tab: 'now' | 'signals' | 'status' } | { page: 'settings'; section: string } | { page: 'machine' };
+export type NoteLink = { page: 'task'; id: string } | { page: 'inbox'; tab: 'now' | 'signals' | 'status'; task?: string } | { page: 'settings'; section: string } | { page: 'machine' };
 
 /**
  * One desktop notification (app/server/src/notify.ts). The same `tag` replaces an earlier one instead of adding a second,
@@ -1249,14 +1409,20 @@ export interface DesktopNote { title: string; subtitle: string | null; body: str
  * Browser → server messages on /ws. `missed`: a notification this page could not show after all; it goes elsewhere.
  * `shown`: the answer to a note with `ack`: the browser showed it (ok), or failed with `error`.
  */
-export type PageMessage = { type: 'notifier'; on: boolean; missed?: DesktopNote } | { type: 'shown'; ack: string; ok: boolean; error?: string }
+export type PageMessage = { type: 'notifier'; on: boolean; /** The page is in the Mac app's window; `denied`: macOS does not allow it. */ app?: boolean; denied?: boolean; missed?: DesktopNote } | { type: 'shown'; ack: string; ok: boolean; error?: string }
   /** What this connection is (a LazyWhale page or the pet window) and whether it can be seen now; sent on connect and on every change. */
   | { type: 'client'; kind: 'page' | 'pet'; visible: boolean };
 
-/** The settings page's test notification: where it went and, for a page, whether the browser said it showed it (null: no answer). */
-export interface NoteTest { via: 'page' | 'macos' | 'off'; shown: boolean | null; error?: string }
+/** Who shows the next notification: the Mac app, a browser page, macOS for LazyWhale (osascript), or nobody: the app is open and macOS does not allow it. */
+export type NoteVia = 'app' | 'page' | 'macos' | 'blocked';
+export interface NoteStatus { on: boolean; via: NoteVia }
+
+/** The settings page's test notification: where it went and, for a page, whether it was shown (null: no answer). */
+export interface NoteTest { via: NoteVia | 'off'; shown: boolean | null; error?: string }
 
 /** Server → browser events on /ws. */
+/** Why the server is about to stop. */
+export type Leaving = 'update' | 'restart';
 export type ServerEvent =
   | { type: 'snapshot'; data: Snapshot }
   | { type: 'tasks'; data: TaskSummary[] }
@@ -1280,6 +1446,8 @@ export type ServerEvent =
   | { type: 'session-messages'; id: string }
   | { type: 'session-message'; data: SessionMessage }
   | { type: 'session-activity'; data: SessionActivity[] }
+  /** The server stops now and comes back: the page says why (app/server/src/core/leaving.ts). */
+  | { type: 'leaving'; why: Leaving }
   /** Sent to one page only: the one that shows desktop notifications. */
   | { type: 'notify'; data: DesktopNote };
 
@@ -1311,7 +1479,7 @@ export interface DailyItem {
   text: string;
   /** Only links found in LazyWhale's own records; the label comes from the URL. Tickets first, then Slack, then PRs, then the rest. */
   links: DailyLink[];
-  /** The item's main ticket (from its links or its task's source), e.g. "INC-146716". */
+  /** The item's main ticket (from its links or its task's source), e.g. "INC-2024". */
   ticket?: string | null;
   /** The area it is grouped under (config `status.areas` id, from the ticket's Jira project), or "other". */
   area?: string;
@@ -1422,7 +1590,7 @@ export interface GateShadow {
 /**
  * Text pasted into a terminal or a Claude session, without its control characters (tab and new line kept). A message
  * from Slack, Jira or a mail, or text copied from a web page, could otherwise carry the end-of-paste marker (ESC [201~)
- * and turn what follows into keystrokes: Enter, Esc, a `!command`.
+ * and turn what follows into keystrokes: Enter, Esc, a `!command` (docs/SECURITY-UPGRADE.md S10).
  */
 export const pasteSafe = (text: string) => text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
 
@@ -1475,3 +1643,9 @@ export interface AutoNarrowed { at: string; action: string; why: string; how: 'm
 /** The daily look (app/server/src/outcomes.ts): a few of the writes that went out alone, for a look after the fact. */
 export interface AutoLook { day: string; items: { id: string; task: string | null; summary: string; rule: string | null; ruleTitle: string | null; at: string; bad: string | null }[] }
 export interface AutoRulesView { days: number; rules: AutoRuleView[]; on: number; total: number; canRestore: boolean; readyTasks: number }
+
+/** What is to happen with a request about LazyWhale itself: changed on this Mac, asked of its developers on GitHub, or both. */
+export const FEEDBACK_HOW = ['local', 'official', 'both'] as const;
+export type FeedbackHow = (typeof FEEDBACK_HOW)[number];
+/** The tag of the one task that works on LazyWhale itself (app/server/src/feedback.ts). */
+export const DEV_TAG = 'lazywhale-dev';

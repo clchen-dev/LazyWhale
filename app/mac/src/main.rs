@@ -12,7 +12,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+use tauri::menu::{CheckMenuItem, CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::webview::{DownloadEvent, NewWindowResponse};
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
@@ -25,11 +25,13 @@ struct Settings {
     folder: Option<String>,
     /// The fetched engine in use; None = the one inside the app.
     version: Option<String>,
+    /// Updates go to the newest test version, not only to stable ones.
+    test: bool,
     port: u16,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Settings { source: "release".into(), folder: None, version: None, port: 8860 }
+        Settings { source: "release".into(), folder: None, version: None, test: false, port: 8860 }
     }
 }
 
@@ -39,13 +41,25 @@ struct Engine(Mutex<Option<Child>>);
 #[derive(Default)]
 struct Guest(AtomicBool);
 
-/// The newest release, as GitHub describes it: its tag, its files and their checksums.
+/// The newest stable release, as GitHub describes it: its tag, its files and their checksums. Every merge is a test version
+/// (a pre-release on GitHub, which "latest" leaves out) until somebody makes it the stable one (.github/workflows/stable.yml).
 const FEED: &str = "https://api.github.com/repos/clchen-dev/LazyWhale/releases/latest";
+/// The newest releases of both kinds.
+const ALL: &str = "https://api.github.com/repos/clchen-dev/LazyWhale/releases?per_page=30";
 const FILES: &str = "https://github.com/clchen-dev/LazyWhale/releases/download/";
+/// The public half of the key a release is signed with (scripts/sign-release.mjs). GitHub alone is not believed: whoever
+/// could replace a file there could replace its checksum too.
+const UPDATE_KEY: &str = include_str!("../update-key.txt");
+/// Counted up when this app itself changes in a way an engine needs. An update brings only a new engine, so a release
+/// with a higher number tells the person to download the app again.
+const SHELL: &str = include_str!("../shell.txt");
 /// As in the name of a release's file: LazyWhale-<version>-<platform>.dmg.
 const PLATFORM: &str = if cfg!(target_arch = "aarch64") { "macos-arm64" } else { "macos-x64" };
 
 fn checking() -> bool { std::env::var_os("LAZYWHALE_MAC_CHECK").is_some() }
+
+/// "Get Test Versions" in the menu.
+struct TestItem(CheckMenuItem<tauri::Wry>);
 
 /// Only one start, switch or update at a time.
 #[derive(Default)]
@@ -117,12 +131,34 @@ fn stop(app: &AppHandle) {
     c.wait().ok();
 }
 
-/// tar marks every file from a downloaded pack as downloaded too, and macOS then kills the engine although you have
-/// already allowed the app. So the mark is taken off this one folder. Only for a pack that is ours: covered by the
-/// app's own signature, or checked against the release's sum.
 fn unpack(pack: &Path, to: &Path) -> Result<(), String> {
-    run("/usr/bin/tar", &["-xJf", pack.to_str().unwrap(), "-C", to.to_str().unwrap()])?;
-    run("/usr/bin/xattr", &["-dr", "com.apple.quarantine", to.to_str().unwrap()]).map(|_| ())
+    run("/usr/bin/tar", &["-xJf", pack.to_str().unwrap(), "-C", to.to_str().unwrap()]).map(|_| ())
+}
+
+/// Who signed a program, as Apple names them: the team of a Developer ID. None for a build without an Apple account.
+fn team(of: &Path) -> Option<String> {
+    let o = Command::new("/usr/bin/codesign").args(["-dv", of.to_str()?]).output().ok()?;
+    team_in(&String::from_utf8_lossy(&o.stderr))
+}
+fn team_in(said: &str) -> Option<String> {
+    said.lines().find_map(|l| l.strip_prefix("TeamIdentifier=")).map(str::trim).filter(|t| t.len() == 10 && t.chars().all(|c| c.is_ascii_alphanumeric())).map(String::from)
+}
+/// The app in one piece, as it was signed and under this app's name; with a team, by that team's Developer ID.
+fn sealed(bundle: &Path, id: &str, by: Option<&str>) -> Result<(), String> {
+    let path = bundle.to_str().ok_or("a path that is not text")?;
+    let mut must = format!("-R=identifier \"{id}\"");
+    // The two fields are Apple's marks for a Developer ID and its issuer.
+    if let Some(t) = by { must += &format!(" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"{t}\"") }
+    let mut args = vec!["--verify", &must];
+    // Not for the app itself: --strict also refuses what Finder adds to an app, such as a colour tag.
+    if by.is_some() { args.push("--strict") }
+    args.push(path);
+    run("/usr/bin/codesign", &args).map(|_| ()).map_err(|_| "it is not signed by the maker of this app, or was changed after it was signed".to_string())
+}
+/// This app's own folder: …/LazyWhale.app.
+fn own_bundle() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().and_then(|p| p.canonicalize()).map_err(|e| e.to_string())?;
+    exe.ancestors().nth(3).map(Path::to_path_buf).ok_or_else(|| "the app is not in one piece".to_string())
 }
 
 /// The engine that came with the app is packed inside it: unpacked at the first start of this app version.
@@ -133,9 +169,13 @@ fn unpack_own(app: &AppHandle, engines: &Path) -> Result<PathBuf, String> {
     let tmp = engines.join("own");
     std::fs::remove_dir_all(&tmp).ok();
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
-    let exe = std::env::current_exe().and_then(|p| p.canonicalize()).map_err(|e| e.to_string())?;
-    let pack = exe.parent().and_then(Path::parent).ok_or("the app is not in one piece")?.join("Resources/engine.txz");
-    unpack(&pack, &tmp)?;
+    let bundle = own_bundle()?;
+    sealed(&bundle, &app.config().identifier, None)?;
+    unpack(&bundle.join("Contents/Resources/engine.txz"), &tmp)?;
+    // A browser marks the app as downloaded, tar hands that mark to each file it unpacks, and macOS then kills the engine
+    // although you have already allowed the app. So it is taken off this one folder, whose content the seal just covered.
+    // A fetched update never gets the mark.
+    run("/usr/bin/xattr", &["-dr", "com.apple.quarantine", tmp.to_str().unwrap()])?;
     std::fs::rename(&tmp, &to).map_err(|e| e.to_string())?;
     log(app, format!("unpacked in {} ms", t.elapsed().as_millis()));
     Ok(to)
@@ -268,31 +308,65 @@ fn run(cmd: &str, args: &[&str]) -> Result<String, String> {
     if o.status.success() { Ok(String::from_utf8_lossy(&o.stdout).trim().to_string()) } else { Err(format!("{cmd}: {}", String::from_utf8_lossy(&o.stderr).trim())) }
 }
 
-struct Release { version: String, url: String, sha256: String }
+#[derive(Debug)]
+struct Release { version: String, url: String, sha256: String, shell: u32 }
 
-/// What GitHub says about a release, down to the one file for this kind of computer.
-fn release_for(feed: &str, platform: &str) -> Result<Release, String> {
+/// What the maker signed about a release. It is a comment in the release's notes: <!-- lazywhale-update:v1 text.signature -->
+#[derive(Deserialize)]
+struct Signed { version: String, shell: u32, files: std::collections::HashMap<String, String> }
+fn signed(notes: &str, key: &str) -> Result<Signed, String> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine as _};
+    use ed25519_dalek::{Signature, VerifyingKey};
+    let no = || "the release is not signed by the maker of LazyWhale".to_string();
+    let key: [u8; 32] = B64.decode(key.trim()).ok().and_then(|k| k.try_into().ok()).ok_or_else(no)?;
+    let key = VerifyingKey::from_bytes(&key).map_err(|_| no())?;
+    let (text, signature) = notes.split_once("<!-- lazywhale-update:v1 ").and_then(|(_, r)| r.split_once(" -->")).and_then(|(l, _)| l.split_once('.')).ok_or_else(no)?;
+    let (text, signature) = (B64.decode(text).map_err(|_| no())?, Signature::from_slice(&B64.decode(signature).map_err(|_| no())?).map_err(|_| no())?);
+    key.verify_strict(&[b"lazywhale-update:v1:", &text[..]].concat(), &signature).map_err(|_| no())?;
+    serde_json::from_slice(&text).map_err(|_| no())
+}
+
+/// The newest of the releases GitHub lists, test versions too. It lists them by when they were made, which is not always the order of their versions.
+fn newest(list: &str) -> Result<String, String> {
+    let all: Vec<serde_json::Value> = serde_json::from_str(list).map_err(|_| "the list of releases is written in a way this app does not know".to_string())?;
+    let version = |r: &serde_json::Value| r["tag_name"].as_str().and_then(|t| t.strip_prefix('v')).filter(|v| v.split('.').all(|p| p.parse::<u64>().is_ok())).map(nums);
+    all.into_iter().filter(|r| r["draft"] != true && version(r).is_some()).max_by_key(version).map(|r| r.to_string()).ok_or_else(|| "there is no version to download yet".into())
+}
+
+/// What to say when there is nothing to fetch. Somebody who leaves the test versions stays on the one they have until a stable one is newer.
+fn nothing_newer(now: &str, newest: &str, test: bool) -> String {
+    if !test && nums(now) > nums(newest) { return format!("{now} is a test version, newer than the stable version {newest}. The next stable version that is newer will be offered here.") }
+    format!("{now} is the newest version.")
+}
+
+/// The file of a release for this kind of computer: GitHub says where it is, the signed text says what it must be.
+fn release_for(feed: &str, platform: &str, key: &str) -> Result<Release, String> {
     #[derive(Deserialize)]
-    struct Asset { name: String, browser_download_url: String, digest: Option<String> }
+    struct Asset { name: String, browser_download_url: String }
     #[derive(Deserialize)]
-    struct Feed { tag_name: String, assets: Vec<Asset> }
+    struct Feed { tag_name: String, #[serde(default)] body: Option<String>, assets: Vec<Asset> }
     let unknown = || "the release is described in a way this app does not know".to_string();
     let feed: Feed = serde_json::from_str(feed).map_err(|_| unknown())?;
     let version = feed.tag_name.strip_prefix('v').unwrap_or_default().to_string();
     if !version.starts_with(|c: char| c.is_ascii_digit()) || !version.chars().all(|c| c.is_ascii_digit() || c == '.') { return Err(unknown()) }
+    let signed = signed(feed.body.as_deref().unwrap_or_default(), key)?;
+    // An older release, signed in its time, under a newer name.
+    if signed.version != version { return Err("the release is not the one its signature is for".into()) }
     let name = format!("LazyWhale-{version}-{platform}.dmg");
     let f = feed.assets.into_iter().find(|a| a.name == name).ok_or("the newest release has no build for this Mac")?;
-    let sha256 = f.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).filter(|d| d.len() == 64).ok_or_else(unknown)?.to_string();
+    let sha256 = signed.files.get(platform).filter(|d| d.len() == 64 && d.chars().all(|c| c.is_ascii_hexdigit())).ok_or("the newest release has no signed build for this Mac")?.to_lowercase();
     if !f.browser_download_url.starts_with(FILES) { return Err(unknown()) }
-    Ok(Release { version, url: f.browser_download_url, sha256 })
+    Ok(Release { version, url: f.browser_download_url, sha256, shell: signed.shell })
 }
 
-/// Unpacks the engine out of a downloaded disk image, without the image showing up in Finder.
-fn unpack_dmg(dmg: &Path, to: &Path) -> Result<(), String> {
+/// Unpacks the engine out of a downloaded disk image, without the image showing up in Finder. An app signed with a
+/// Developer ID takes it only from an app of the same team.
+fn unpack_dmg(dmg: &Path, to: &Path, id: &str, by: Option<&str>) -> Result<(), String> {
     let at = dmg.with_extension("mount");
     std::fs::create_dir_all(&at).map_err(|e| e.to_string())?;
     run("/usr/bin/hdiutil", &["attach", "-quiet", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", at.to_str().unwrap(), dmg.to_str().unwrap()])?;
-    let done = unpack(&at.join("LazyWhale.app/Contents/Resources/engine.txz"), to);
+    let bundle = at.join("LazyWhale.app");
+    let done = sealed(&bundle, id, by).and_then(|_| unpack(&bundle.join("Contents/Resources/engine.txz"), to));
     run("/usr/bin/hdiutil", &["detach", "-quiet", "-force", at.to_str().unwrap()]).ok();
     std::fs::remove_dir(&at).ok();
     done
@@ -301,69 +375,173 @@ fn unpack_dmg(dmg: &Path, to: &Path) -> Result<(), String> {
 /// Fetches the newest release beside the one in use, checks it, and switches to it.
 fn update(app: &AppHandle) -> Result<String, String> {
     let mut s = load(app);
-    let feed = run("/usr/bin/curl", &["-fsSL", "--proto", "=https", FEED]).map_err(|_| "the list of releases could not be read".to_string())?;
-    let Release { version, url, sha256 } = release_for(&feed, PLATFORM)?;
+    let feed = run("/usr/bin/curl", &["-fsSL", "--proto", "=https", if s.test { ALL } else { FEED }])
+        .map_err(|e| if !s.test && e.contains("404") { "there is no stable version yet".to_string() } else { "the list of releases could not be read".to_string() })?;
+    let feed = if s.test { newest(&feed)? } else { feed };
+    let new = release_for(&feed, PLATFORM, UPDATE_KEY)?;
     let own = own_version(app);
     let now = s.version.clone().filter(|v| nums(v) > nums(&own)).unwrap_or(own);
-    if nums(&version) <= nums(&now) { return Ok(format!("{now} is the newest version.")) }
-    let dir = support(app).join("engines");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let (pack, tmp, done) = (dir.join("new.dmg"), dir.join("new"), dir.join(&version));
-    std::fs::remove_dir_all(&tmp).ok();
-    std::fs::remove_dir_all(&done).ok();
-    run("/usr/bin/curl", &["-fsSL", "--proto", "=https", "-o", pack.to_str().unwrap(), &url])?;
-    let sum = run("/usr/bin/shasum", &["-a", "256", pack.to_str().unwrap()])?;
-    if !sum.starts_with(&sha256) { std::fs::remove_file(&pack).ok(); return Err("the download is damaged or was changed".into()) }
-    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
-    let unpacked = unpack_dmg(&pack, &tmp);
-    std::fs::remove_file(&pack).ok();
-    unpacked?;
-    std::fs::rename(&tmp, &done).map_err(|e| e.to_string())?;
-    s.version = Some(version.clone());
+    if nums(&new.version) <= nums(&now) { return Ok(nothing_newer(&now, &new.version, s.test)) }
+    bring(&new, &support(app).join("engines"), &app.config().identifier, team(&own_bundle()?).as_deref(), |url, to| {
+        run("/usr/bin/curl", &["-fsSL", "--proto", "=https", "-o", to.to_str().unwrap(), url]).map(|_| ())
+    })?;
+    s.version = Some(new.version.clone());
     s.source = "release".into();
-    if switch(app, s) { Ok(format!("Updated to {version}.")) } else { Ok(String::new()) } // switch has told already
+    if !switch(app, s) { return Ok(String::new()) } // switch has told already
+    let version = new.version;
+    if new.shell > SHELL.trim().parse().unwrap_or(0) { return Ok(format!("Updated to {version}. This release also has a newer app around it: download it from github.com/clchen-dev/LazyWhale/releases and drag it onto Applications.")) }
+    Ok(format!("Updated to {version}."))
 }
 
+/// Puts a release's engine beside the others, as `dir/<version>`. Until every check has passed nothing has that name, and
+/// the engine in use is not touched.
+fn bring(new: &Release, dir: &Path, id: &str, by: Option<&str>, get: impl Fn(&str, &Path) -> Result<(), String>) -> Result<(), String> {
+    let Release { version, url, sha256, .. } = new;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let (pack, tmp, done) = (dir.join("new.dmg"), dir.join("new"), dir.join(version));
+    std::fs::remove_dir_all(&tmp).ok();
+    std::fs::remove_dir_all(&done).ok();
+    get(url, &pack)?;
+    let sum = run("/usr/bin/shasum", &["-a", "256", pack.to_str().unwrap()])?;
+    if sum.split_whitespace().next() != Some(sha256.as_str()) { std::fs::remove_file(&pack).ok(); return Err("the download is damaged or was changed".into()) }
+    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+    let unpacked = unpack_dmg(&pack, &tmp, id, by);
+    std::fs::remove_file(&pack).ok();
+    unpacked?;
+    if std::fs::read_to_string(tmp.join("lazywhale/app/VERSION")).ok().as_deref().map(str::trim) != Some(version.as_str()) { return Err("the download holds another version".into()) }
+    std::fs::rename(&tmp, &done).map_err(|e| e.to_string())
+}
+
+/// Notifications, shown by macOS as LazyWhale's own. macOS asks the person once; after a "no" only System Settings changes it.
 mod note {
     use super::*;
-    use block2::RcBlock;
-    use objc2::runtime::Bool;
-    use objc2_foundation::{NSError, NSString};
+    use block2::{DynBlock, RcBlock};
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject};
+    use objc2::{define_class, msg_send, AllocAnyThread, DefinedClass};
+    use objc2_foundation::{ns_string, NSDictionary, NSError, NSString};
     use objc2_user_notifications::*;
-    fn words(e: *mut NSError) -> String { unsafe { e.as_ref() }.map(|e| e.localizedDescription().to_string()).unwrap_or_else(|| "none".into()) }
-    /// macOS asks the person once, at the first notification.
-    pub fn send(app: &AppHandle, title: String, body: String) {
-        let a = app.clone();
-        let b = RcBlock::new(move |ok: Bool, e: *mut NSError| if ok.as_bool() { show(&a, &title, &body) } else { log(&a, format!("notifications are not allowed: {}", words(e))) });
-        UNUserNotificationCenter::currentNotificationCenter()
-            .requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound | UNAuthorizationOptions::Badge, &b);
+    use std::sync::mpsc::{channel, Receiver};
+
+    fn words(e: *mut NSError) -> Option<String> { unsafe { e.as_ref() }.map(|e| e.localizedDescription().to_string()) }
+    fn center() -> Retained<UNUserNotificationCenter> { UNUserNotificationCenter::currentNotificationCenter() }
+    fn wait<T>(r: Receiver<T>, secs: u64) -> Result<T, String> { r.recv_timeout(Duration::from_secs(secs)).map_err(|_| "macOS did not answer".to_string()) }
+
+    define_class!(
+        // SAFETY: NSObject has no subclassing rules, and the class has no Drop.
+        #[unsafe(super(NSObject))]
+        #[ivars = AppHandle]
+        struct Delegate;
+        unsafe impl NSObjectProtocol for Delegate {}
+        unsafe impl UNUserNotificationCenterDelegate for Delegate {
+            /// Without this, macOS shows nothing while LazyWhale's own window is in front.
+            #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
+            fn will_present(&self, _: &UNUserNotificationCenter, _: &UNNotification, done: &DynBlock<dyn Fn(UNNotificationPresentationOptions)>) {
+                done.call((UNNotificationPresentationOptions::Banner | UNNotificationPresentationOptions::List | UNNotificationPresentationOptions::Sound,));
+            }
+            /// A click: the window comes forward, and its page goes to what the notification is about.
+            #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+            fn clicked(&self, _: &UNUserNotificationCenter, r: &UNNotificationResponse, done: &DynBlock<dyn Fn()>) {
+                let request = r.notification().request();
+                let link = request.content().userInfo().objectForKey(ns_string!("link").as_ref()).and_then(|v| v.downcast::<NSString>().ok()).map(|v| v.to_string()).unwrap_or_default();
+                let detail = serde_json::json!({ "tag": request.identifier().to_string(), "link": link }).to_string();
+                if let Some(w) = self.ivars().get_webview_window("main") {
+                    w.show().ok(); w.unminimize().ok(); w.set_focus().ok();
+                    w.eval(format!("window.dispatchEvent(new CustomEvent('lazywhale-note', {{ detail: {detail} }}))")).ok();
+                }
+                done.call(());
+            }
+        }
+    );
+
+    /// Before the window: a click that started the app is told to the delegate right away.
+    pub fn listen(app: &AppHandle) {
+        let d = Delegate::alloc().set_ivars(app.clone());
+        let d: Retained<Delegate> = unsafe { msg_send![super(d), init] };
+        center().setDelegate(Some(ProtocolObject::from_ref(&*d)));
+        std::mem::forget(d); // the center keeps only a weak reference; this one lives as long as the app
     }
-    fn show(app: &AppHandle, title: &str, body: &str) {
+
+    /// "default" (macOS has not asked yet), "denied" or "granted": the page's own words for it.
+    pub fn state() -> Result<String, String> {
+        let (tx, rx) = channel();
+        center().getNotificationSettingsWithCompletionHandler(&RcBlock::new(move |s: std::ptr::NonNull<UNNotificationSettings>| {
+            let s = unsafe { s.as_ref() }.authorizationStatus();
+            tx.send(if s == UNAuthorizationStatus::NotDetermined { "default" } else if s == UNAuthorizationStatus::Denied { "denied" } else { "granted" }).ok();
+        }));
+        wait(rx, 5).map(String::from)
+    }
+    /// macOS' question. It stays until the person answers, so this waits long.
+    pub fn ask(app: &AppHandle) -> Result<String, String> {
+        let (tx, rx) = channel();
+        let a = app.clone();
+        center().requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound | UNAuthorizationOptions::Badge, &RcBlock::new(move |_: Bool, e: *mut NSError| {
+            if let Some(e) = words(e) { log(&a, format!("notifications: {e}")) }
+            tx.send(()).ok();
+        }));
+        wait(rx, 300)?;
+        state()
+    }
+    /// The same `tag` replaces an earlier one. Answers only once macOS took it, or said why not.
+    pub fn show(app: &AppHandle, title: &str, body: &str, tag: &str, link: &str) -> Result<(), String> {
         let c = UNMutableNotificationContent::new();
         c.setTitle(&NSString::from_str(title));
         c.setBody(&NSString::from_str(body));
-        let id = format!("{:?}", Instant::now());
-        let r = UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(&id), &c, None);
-        let (a, t) = (app.clone(), title.to_string());
-        let b = RcBlock::new(move |e: *mut NSError| if !e.is_null() { log(&a, format!("notification \"{t}\" error: {}", words(e))) });
-        UNUserNotificationCenter::currentNotificationCenter().addNotificationRequest_withCompletionHandler(&r, Some(&b));
+        c.setSound(Some(&UNNotificationSound::defaultSound()));
+        let link = NSString::from_str(link);
+        let info: Retained<NSDictionary<NSString, NSString>> = NSDictionary::from_slices(&[ns_string!("link")], &[&*link]);
+        let info: &NSDictionary<AnyObject, AnyObject> = unsafe { &*(Retained::as_ptr(&info).cast()) };
+        unsafe { c.setUserInfo(info) };
+        let (tx, rx) = channel();
+        let r = UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(tag), &c, None);
+        center().addNotificationRequest_withCompletionHandler(&r, Some(&RcBlock::new(move |e: *mut NSError| { tx.send(words(e)).ok(); })));
+        match wait(rx, 5)? { None => Ok(()), Some(e) => { log(app, format!("notification not shown: {e}")); Err(e) } }
     }
 }
 
-/// What the page calls through its `Notification` (below).
-#[tauri::command]
-fn notify(app: AppHandle, title: String, body: String) { note::send(&app, title, body); }
+// What the page calls (PAGE, below). Async: each waits for macOS, and the window must not.
+#[tauri::command(async)]
+fn note_show(app: AppHandle, title: String, body: String, tag: String, link: String) -> Result<(), String> { note::show(&app, &title, &body, &tag, &link) }
+#[tauri::command(async)]
+fn note_state() -> Result<String, String> { note::state() }
+#[tauri::command(async)]
+fn note_ask(app: AppHandle) -> Result<String, String> { note::ask(&app) }
+/// LazyWhale's own page in System Settings → Notifications.
+#[tauri::command(async)]
+fn note_settings(app: AppHandle) {
+    let id = &app.config().identifier;
+    Command::new("/usr/bin/open").arg(format!("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={id}")).spawn().ok();
+}
 
-/// The system browser engine has no `Notification` in an app's window: this one hands them to macOS.
+/// The system browser engine has no `Notification` in an app's window. `lazywhaleApp.notes` is what LazyWhale's page uses;
+/// the `Notification` beside it is for a page from before that.
 const PAGE: &str = r#"
 if (location.hostname === 'localhost') {
+  const call = (c, a) => window.__TAURI__.core.invoke(c, a);
+  let now = 'default', n = 0;
+  const keep = (p) => p.then((s) => (now = s));
+  const notes = {
+    state: () => keep(call('note_state')),
+    ask: () => keep(call('note_ask')),
+    settings: () => call('note_settings'),
+    show: (o) => call('note_show', { title: o.title, body: o.body || '', tag: o.tag || `note-${Date.now()}-${++n}`, link: o.link || '' }),
+  };
+  Object.defineProperty(window, 'lazywhaleApp', { value: { notes } });
   class N extends EventTarget {
-    static permission = 'granted';
-    static requestPermission = async () => 'granted';
-    constructor(title, o = {}) { super(); this.title = title; window.__TAURI__.core.invoke('notify', { title, body: o.body || '' }).then(() => { this.onshow && this.onshow(); }, (e) => { this.onerror && this.onerror(e); }); }
+    static get permission() { return now; }
+    static requestPermission = () => notes.ask();
+    constructor(title, o = {}) {
+      super();
+      this.title = title;
+      const tag = o.tag || `note-${Date.now()}-${++n}`;
+      addEventListener('lazywhale-note', (e) => { if (e.detail.tag === tag) this.onclick?.(e); });
+      notes.show({ title, body: o.body, tag }).then(() => this.onshow?.(), (e) => this.onerror?.(e));
+    }
     close() {}
   }
   Object.defineProperty(window, 'Notification', { value: N, configurable: true });
+  const look = () => void notes.state().catch(() => {});
+  look(); addEventListener('focus', look);
 }"#;
 
 /// A link to somewhere else opens in the browser, not in this window.
@@ -372,12 +550,21 @@ fn outside(u: &tauri::Url) {
 }
 fn ours(u: &tauri::Url) -> bool { !matches!(u.scheme(), "http" | "https" | "mailto") || u.host_str() == Some("localhost") }
 
+fn mark(app: &AppHandle) { app.state::<TestItem>().0.set_checked(load(app).test).ok(); }
+
 fn work(app: &AppHandle, what: String) {
     let app = app.clone();
     std::thread::spawn(move || {
         let busy = app.state::<Busy>();
-        let Ok(_one) = busy.0.try_lock() else { return };
+        // A click turns the mark over by itself: afterwards it shows what is saved, also when nothing was done.
+        let Ok(_one) = busy.0.try_lock() else { mark(&app); return };
         log(&app, format!("do: {what}"));
+        if what == "test" {
+            let mut s = load(&app);
+            s.test = !s.test;
+            save(&app, &s);
+            return mark(&app);
+        }
         if app.state::<Guest>().0.load(Ordering::Relaxed) {
             return tell(&app, "This LazyWhale was installed without the app, and the app only shows it. Update it in Settings → Updates.");
         }
@@ -420,19 +607,22 @@ fn main() {
         .manage(Engine::default())
         .manage(Guest::default())
         .manage(Busy::default())
-        .invoke_handler(tauri::generate_handler![notify])
+        .invoke_handler(tauri::generate_handler![note_show, note_state, note_ask, note_settings])
         .setup(|app| {
             let h = app.handle().clone();
             log(&h, "app start");
+            if !checking() { note::listen(&h) }
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into())).title("LazyWhale").inner_size(1280.0, 820.0).visible(!checking()).initialization_script(PAGE)
                 .on_navigation(|u| { let ok = ours(u); if !ok { outside(u) } ok })
                 .on_new_window(|u, _| { outside(&u); NewWindowResponse::Deny })
                 .on_download(|_, e| { if let DownloadEvent::Requested { url, .. } = e { return ours(&url) } true })
                 .build()?;
             let item = |id: &str, t: &str| MenuItemBuilder::with_id(id, t).build(app);
-            let mine = SubmenuBuilder::new(app, "LazyWhale").item(&item("update", "Check for Updates…")?).separator().hide().hide_others().separator().item(&MenuItemBuilder::with_id("askquit", "Quit LazyWhale").accelerator("Cmd+Q").build(app)?).build()?;
+            let test = CheckMenuItemBuilder::with_id("test", "Get Test Versions").checked(load(&h).test).build(app)?;
+            let mine = SubmenuBuilder::new(app, "LazyWhale").item(&item("update", "Check for Updates…")?).item(&test).separator().hide().hide_others().separator().item(&MenuItemBuilder::with_id("askquit", "Quit LazyWhale").accelerator("Cmd+Q").build(app)?).build()?;
             let edit = SubmenuBuilder::new(app, "Edit").undo().redo().separator().cut().copy().paste().select_all().build()?;
             let runs = SubmenuBuilder::new(app, "Version").item(&item("release", "Released Version")?).item(&item("folder", "My Own Folder…")?).separator().item(&item("restart", "Restart")?).build()?;
+            app.manage(TestItem(test));
             app.set_menu(MenuBuilder::new(app).items(&[&mine, &edit, &runs]).build()?)?;
             app.on_menu_event(|app, e| {
                 let id = e.id().0.clone();
@@ -471,8 +661,19 @@ fn main() {
 mod tests {
     use super::*;
 
-    fn feed(tag: &str, name: &str, url: &str, digest: &str) -> String {
-        serde_json::json!({ "tag_name": tag, "assets": [{ "name": name, "browser_download_url": url, "digest": digest }] }).to_string()
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine as _};
+    use ed25519_dalek::{Signer, SigningKey};
+
+    const ARM: &str = "LazyWhale-20270101.2-macos-arm64.dmg";
+    fn maker() -> SigningKey { SigningKey::from_bytes(&[7; 32]) }
+    fn public(k: &SigningKey) -> String { B64.encode(k.verifying_key().as_bytes()) }
+    fn notes(k: &SigningKey, version: &str, sum: &str) -> String {
+        let text = serde_json::json!({ "version": version, "shell": 3, "files": { "macos-arm64": sum } }).to_string();
+        let sig = k.sign(format!("lazywhale-update:v1:{text}").as_bytes());
+        format!("**Install:** …\n<!-- lazywhale-update:v1 {}.{} -->\n", B64.encode(&text), B64.encode(sig.to_bytes()))
+    }
+    fn feed(tag: &str, name: &str, url: &str, notes: &str) -> String {
+        serde_json::json!({ "tag_name": tag, "body": notes, "assets": [{ "name": name, "browser_download_url": url, "digest": format!("sha256:{}", "b".repeat(64)) }] }).to_string()
     }
 
     #[test]
@@ -486,17 +687,102 @@ mod tests {
     }
 
     #[test]
+    fn test_and_stable_versions() {
+        let r = |tag: &str, draft: bool| serde_json::json!({ "tag_name": tag, "draft": draft, "prerelease": true, "body": "x", "assets": [] });
+        let list = serde_json::json!([r("test-0.1.1", false), r("v20270102.9", false), r("v20270102.10", false), r("v20270103.1", true), r("v20270101.1", false), r("v../9", false)]).to_string();
+        assert!(newest(&list).unwrap().contains("\"v20270102.10\""), "the highest number that is out, not the first in the list");
+        assert!(newest("[]").unwrap_err().contains("no version"));
+        assert!(newest("{}").is_err());
+        assert!(nothing_newer("20270102.3", "20270101.1", false).contains("test version"));
+        assert_eq!(nothing_newer("20270102.3", "20270102.3", false), "20270102.3 is the newest version.");
+        assert_eq!(nothing_newer("20270102.3", "20270102.3", true), "20270102.3 is the newest version.");
+        let old: Settings = serde_json::from_str(r#"{"source":"release","folder":null,"version":"20270101.1"}"#).unwrap();
+        assert!(!old.test, "settings from before: stable versions");
+    }
+
+    #[test]
     fn the_file_for_this_computer() {
-        let (name, url, sum) = ("LazyWhale-20270101.2-macos-arm64.dmg", format!("{FILES}v20270101.2/x.dmg"), format!("sha256:{}", "a".repeat(64)));
-        let r = release_for(&feed("v20270101.2", name, &url, &sum), "macos-arm64").unwrap();
-        assert_eq!((r.version.as_str(), r.url.as_str(), r.sha256.len()), ("20270101.2", url.as_str(), 64));
-        assert!(release_for(&feed("v20270101.2", name, &url, &sum), "macos-x64").is_err(), "no build for this chip");
-        assert!(release_for(&feed("v20270101.2", name, "https://example.com/x.dmg", &sum), "macos-arm64").is_err(), "a file from elsewhere");
-        assert!(release_for(&feed("v20270101.2", name, &url, "sha256:abc"), "macos-arm64").is_err(), "no checksum");
-        assert!(release_for(&feed("v../../x", name, &url, &sum), "macos-arm64").is_err(), "a version that is a path");
+        let (k, url, sum) = (maker(), format!("{FILES}v20270101.2/x.dmg"), "a".repeat(64));
+        let (key, good) = (public(&k), notes(&k, "20270101.2", &sum));
+        let r = release_for(&feed("v20270101.2", ARM, &url, &good), "macos-arm64", &key).unwrap();
+        assert_eq!((r.version.as_str(), r.url.as_str(), r.sha256.as_str(), r.shell), ("20270101.2", url.as_str(), sum.as_str(), 3), "the sum is the signed one, not the one GitHub lists");
+        let err = |f: String, p: &str| release_for(&f, p, &key).unwrap_err();
+        assert!(err(feed("v20270101.2", ARM, "https://example.com/x.dmg", &good), "macos-arm64").contains("does not know"), "a file from elsewhere");
+        assert!(err(feed("v../../x", ARM, &url, &good), "macos-arm64").contains("does not know"), "a version that is a path");
+        assert!(err(feed("v20270101.2", "LazyWhale-20270101.2-macos-x64.dmg", &url, &good), "macos-x64").contains("no signed build"), "a file for a chip the signature does not name");
+    }
+
+    #[test]
+    fn only_what_the_maker_signed() {
+        let (k, url, sum) = (maker(), format!("{FILES}v20270101.2/x.dmg"), "a".repeat(64));
+        let (key, good) = (public(&k), notes(&k, "20270101.2", &sum));
+        let err = |tag: &str, n: &str| release_for(&feed(tag, &ARM.replace("20270101.2", &tag[1..]), &url, n), "macos-arm64", &key).unwrap_err();
+        assert!(err("v20270101.2", "no signature").contains("not signed"));
+        assert!(err("v20270101.2", &notes(&SigningKey::from_bytes(&[8; 32]), "20270101.2", &sum)).contains("not signed"), "another key");
+        let line = good.split("v1 ").nth(1).unwrap();
+        let (text, sig) = line.split_once('.').unwrap();
+        let other = B64.encode(String::from_utf8(B64.decode(text).unwrap()).unwrap().replace("aaaa", "bbbb"));
+        assert!(err("v20270101.2", &format!("<!-- lazywhale-update:v1 {other}.{sig}")).contains("not signed"), "another sum under the same signature");
+        assert!(err("v20270101.3", &good).contains("not the one"), "an older release under a newer name");
+    }
+
+    /// The line scripts/sign-release.mjs makes, with a key of its own: LAZYWHALE_TEST_NOTES=<file> LAZYWHALE_TEST_KEY=…
+    #[test]
+    fn the_line_the_release_writes() {
+        let (Some(f), Ok(key)) = (std::env::var_os("LAZYWHALE_TEST_NOTES"), std::env::var("LAZYWHALE_TEST_KEY")) else { return };
+        let s = signed(&std::fs::read_to_string(f).unwrap(), &key).unwrap();
+        assert_eq!((s.version.as_str(), s.files.len()), ("20270101.2", 2));
+    }
+
+    #[test]
+    fn the_key_in_the_app() {
+        assert_eq!(B64.decode(UPDATE_KEY.trim()).unwrap().len(), 32);
+        assert!(SHELL.trim().parse::<u32>().is_ok());
+    }
+
+    #[test]
+    fn who_signed() {
+        assert_eq!(team_in("Identifier=x\nTeamIdentifier=ABCDE12345\n").as_deref(), Some("ABCDE12345"));
+        assert_eq!(team_in("TeamIdentifier=not set\n"), None);
+        // An app of macOS itself is whole, but no Developer ID team made it.
+        let calc = Path::new("/System/Applications/Calculator.app");
+        assert!(sealed(calc, "com.apple.calculator", None).is_ok());
+        assert!(sealed(calc, "com.apple.calculator", Some("ABCDE12345")).is_err());
     }
 
     /// Runs with a real image only: LAZYWHALE_TEST_DMG=… cargo test
+    /// LAZYWHALE_TEST_DMG: an image of this Mac's kind, as scripts/mac-app.sh makes it.
+    #[test]
+    fn an_update_comes_in_or_changes_nothing() {
+        let Some(from) = std::env::var_os("LAZYWHALE_TEST_DMG").map(PathBuf::from) else { return };
+        let id = serde_json::from_str::<serde_json::Value>(include_str!("../tauri.conf.json")).unwrap()["identifier"].as_str().unwrap().to_string();
+        let version = from.file_name().unwrap().to_str().unwrap().split('-').nth(1).unwrap().to_string();
+        let sum = run("/usr/bin/shasum", &["-a", "256", from.to_str().unwrap()]).unwrap().split_whitespace().next().unwrap().to_string();
+        let dir = std::env::temp_dir().join(format!("lazywhale-bring-{}", std::process::id()));
+        let old = dir.join("20260101.1");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("mark"), "in use").unwrap();
+        let rel = |version: &str, sum: &str| Release { version: version.into(), url: "u".into(), sha256: sum.into(), shell: 1 };
+        let copy = |_: &str, to: &Path| std::fs::copy(&from, to).map(|_| ()).map_err(|e| e.to_string());
+        let changed = |_: &str, to: &Path| { let mut b = std::fs::read(&from).unwrap(); let at = b.len() / 2; b[at] ^= 1; std::fs::write(to, b).map_err(|e| e.to_string()) };
+        let names = || { let mut n: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n != "new").collect(); n.sort(); n };
+        for (what, got) in [
+            ("changed", bring(&rel(&version, &sum), &dir, &id, None, changed)),
+            ("another version inside", bring(&rel("20990101.1", &sum), &dir, &id, None, copy)),
+            ("signed by another team", bring(&rel(&version, &sum), &dir, &id, Some("AAAAAAAAAA"), copy)),
+            ("another app", bring(&rel(&version, &sum), &dir, "com.example.other", None, copy)),
+            ("no download", bring(&rel(&version, &sum), &dir, &id, None, |_, _| Err("offline".into()))),
+        ] {
+            println!("{what}: {got:?}");
+            assert!(got.is_err(), "{what}");
+            assert_eq!(names(), ["20260101.1"], "{what}: only the engine in use is there");
+            assert_eq!(std::fs::read_to_string(old.join("mark")).unwrap(), "in use");
+        }
+        bring(&rel(&version, &sum), &dir, &id, None, copy).unwrap();
+        assert_eq!(names(), ["20260101.1".to_string(), version.clone()]);
+        assert!(run(dir.join(&version).join("bin/node").to_str().unwrap(), &["--version"]).unwrap().starts_with('v'), "its Node runs");
+        std::fs::remove_dir_all(&dir).ok();
+    }
     #[test]
     fn the_engine_out_of_an_image() {
         let Some(from) = std::env::var_os("LAZYWHALE_TEST_DMG") else { return };
@@ -504,7 +790,9 @@ mod tests {
         let (dmg, to) = (d.join("new.dmg"), d.join("new"));
         std::fs::create_dir_all(&to).unwrap();
         std::fs::copy(from, &dmg).unwrap();
-        unpack_dmg(&dmg, &to).unwrap();
+        assert!(unpack_dmg(&dmg, &to, "local.lazywhale.mac", Some("ABCDE12345")).is_err(), "a build of another maker");
+        assert!(std::fs::read_dir(&to).unwrap().next().is_none(), "nothing was unpacked from it");
+        unpack_dmg(&dmg, &to, "local.lazywhale.mac", None).unwrap();
         assert!(to.join("bin/node").exists() && to.join("lazywhale/app/VERSION").exists());
         assert!(!d.join("new.mount").exists(), "nothing stays mounted");
         std::fs::remove_dir_all(&d).unwrap();

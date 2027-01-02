@@ -2,85 +2,88 @@ import { randomBytes } from 'node:crypto';
 import type { ApiBalance, ApiDraft, ApiFormat, ApiModels, ModelApi, ModelApis } from '@ws/shared';
 import { config } from '../config.ts';
 import { kv, now } from '../db.ts';
-import { L } from '../i18n.ts';
+import { tr, pick } from '../i18n.ts';
 import { forPage, PROVIDERS, providerOf } from './apiProviders.ts';
-import { pricesAt, recordUse, spend, type Tokens } from './apiUse.ts';
+import { pricesAt, recordUse, sizeOf, spend, type Tokens } from './apiUse.ts';
 import { keychain, ownFetch, redactor } from './keychain.ts';
 
 /*
- * Model APIs the user adds on Settings → Models: a known provider with a key only, or any
+ * Model APIs the user adds on Settings → Models (docs/MODEL-ACCESS.md "填 API"): a known provider with a key only, or any
  * address that speaks one of three formats. One is kept only after a test went through: the key is good, the model
  * answers, and whether it calls a tool, which a task needs. The key goes to the Keychain and only ever to the API's own
  * address; nothing here gives it to an agent.
  */
 
 const KEPT = 'models.apis', MAX = 40, WAIT_MS = 60_000, MAX_ANSWER = 8_000_000;
-interface Kept { id: string; name: string; provider: string; site: string | null; format: ApiFormat; base: string; model: string; hasKey: boolean; tools: boolean; error: string | null; detail: string | null; checkedAt: string | null }
+export interface Kept { id: string; name: string; provider: string; site: string | null; format: ApiFormat; base: string; model: string; hasKey: boolean; tools: boolean; error: string | null; detail: string | null; checkedAt: string | null }
 const all = (): Kept[] => kv.get<Kept[]>(KEPT) ?? [];
-const get = (id: string): Kept => { const s = all().find((x) => x.id === id); if (!s) throw new Error(L('没有找到这个 API。', 'There is no such API.')); return s; };
+const get = (id: string): Kept => { const s = all().find((x) => x.id === id); if (!s) throw new Error(tr('modelApis.thereIsNoSuch')); return s; };
 /** Changes one in place; read and written without a pause between, so two changes never lose each other. */
 function change(id: string, f: (s: Kept) => void) { const list = all(), s = list.find((x) => x.id === id); if (!s) return; f(s); kv.set(KEPT, list); }
 const account = (id: string) => `model-api:${id}`;
 
 /** `field`: the box of the form it is about. */
-export class ApiProblem extends Error { constructor(m: string, readonly field: 'url' | 'key' | 'model' | null = null, readonly detail: string | null = null) { super(m); } }
+export class ApiProblem extends Error { /** The account has no money or quota left. */ empty = false; constructor(m: string, readonly field: 'url' | 'key' | 'model' | null = null, readonly detail: string | null = null) { super(m); } }
 
 // ---------- one call ----------
 
 type Def = Pick<Kept, 'provider' | 'format' | 'base'>;
-interface Answer { status: number; json: Record<string, unknown> | null; text: string }
+export interface Answer { status: number; json: Record<string, unknown> | null; text: string }
 const PATHS: Record<ApiFormat, { models: string; ask: string }> = {
   chat: { models: '/models', ask: '/chat/completions' }, responses: { models: '/models', ask: '/responses' }, messages: { models: '/v1/models?limit=1000', ask: '/v1/messages' },
 };
 
-async function send(d: Def, key: string | null, path: string, body?: unknown): Promise<Answer> {
-  if (config.observe) throw new ApiProblem(L('只读模式下不连接 API。', 'No API is called in watch-only mode.'));
+/** What the key goes in, by format. */
+export function keyHeaders(d: Pick<Kept, 'provider' | 'format'>, key: string | null): Record<string, string> {
+  return {
+    ...(d.format === 'messages' ? { 'anthropic-version': '2023-06-01', ...(key ? { 'x-api-key': key } : {}) } : {}),
+    // Some services that speak Anthropic's format want the key the usual way.
+    ...(key && (d.format !== 'messages' || d.provider === 'custom') ? { authorization: `Bearer ${key}` } : {}),
+  };
+}
+async function send(d: Def, key: string | null, path: string, body?: unknown, wait = WAIT_MS, stop?: AbortSignal): Promise<Answer> {
+  if (config.observe) throw new ApiProblem(tr('modelApis.noApiIsCalled'));
   const headers: Record<string, string> = { accept: 'application/json', 'user-agent': 'LazyWhale' };
   if (body !== undefined) headers['content-type'] = 'application/json';
-  if (d.format === 'messages') headers['anthropic-version'] = '2023-06-01';
-  if (key) {
-    if (d.format === 'messages') headers['x-api-key'] = key;
-    // Some services that speak Anthropic's format want the key the usual way.
-    if (d.format !== 'messages' || d.provider === 'custom') headers.authorization = `Bearer ${key}`;
-  }
+  Object.assign(headers, keyHeaders(d, key));
   const url = new URL(d.base + path);
   try {
-    const r = await ownFetch(url.origin)(url, { method: body === undefined ? 'GET' : 'POST', headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(WAIT_MS) });
+    const r = await ownFetch(url.origin)(url, { method: body === undefined ? 'GET' : 'POST', headers, body: body === undefined ? undefined : JSON.stringify(body), signal: stop ? AbortSignal.any([stop, AbortSignal.timeout(wait)]) : AbortSignal.timeout(wait) });
     let text = '';
     const read = new TextDecoder();
-    for await (const part of r.body ?? []) { text += read.decode(part as Uint8Array, { stream: true }); if (text.length > MAX_ANSWER) throw new Error(L('返回的内容太长。', 'Its answer is too long.')); }
+    for await (const part of r.body ?? []) { text += read.decode(part as Uint8Array, { stream: true }); if (text.length > MAX_ANSWER) throw new Error(tr('modelApis.itsAnswerIsToo')); }
     let json: Answer['json'] = null;
     try { const j = JSON.parse(text) as unknown; if (j && typeof j === 'object' && !Array.isArray(j)) json = j as Record<string, unknown>; } catch { /* not JSON */ }
     return { status: r.status, json, text };
   } catch (e) {
     const m = String((e as Error)?.message ?? e), why = String(((e as Error)?.cause as { code?: string } | undefined)?.code ?? '') + ((e as Error)?.name ?? '');
     const local = providerOf(d.provider)?.local;
-    if (/Timeout|Abort/i.test(why)) throw new ApiProblem(L('60 秒内没有回应。', 'No answer within 60 s.'), null);
-    if (/ENOTFOUND|EAI_AGAIN/.test(why)) throw new ApiProblem(L(`找不到这个地址：${url.host}。`, `This address does not exist: ${url.host}.`), 'url');
-    if (/ECONNREFUSED/.test(why)) throw new ApiProblem(local ? L(`${providerOf(d.provider)!.title.zh} 没有在这台 Mac 上运行，请先启动它。`, `${providerOf(d.provider)!.title.en} is not running on this Mac. Start it first.`) : L(`${url.host} 上没有服务在运行。`, `Nothing is running at ${url.host}.`), 'url');
-    if (/CERT|SSL/i.test(why)) throw new ApiProblem(L('它的安全证书有问题。', 'Its security certificate is not valid.'), 'url');
-    throw new ApiProblem(L('连接失败，原因见下方。', 'It did not connect; the reason is below.'), 'url', redactor(key ? [key] : [])(m));
+    if (/Timeout|Abort/i.test(why)) throw new ApiProblem(wait === WAIT_MS ? tr('common.noAnswerWithin60') : tr('askAi.noAnswer'), null);
+    if (/ENOTFOUND|EAI_AGAIN/.test(why)) throw new ApiProblem(tr('modelApis.thisAddressDoesNot', { host: url.host }), 'url');
+    if (/ECONNREFUSED/.test(why)) throw new ApiProblem(local ? tr('modelApis.isNotRunningOn', { title: pick(providerOf(d.provider)!.title) }) : tr('modelApis.nothingIsRunningAt', { host: url.host }), 'url');
+    if (/CERT|SSL/i.test(why)) throw new ApiProblem(tr('common.itsSecurityCertificateIs'), 'url');
+    throw new ApiProblem(tr('common.itDidNotConnect'), 'url', redactor(key ? [key] : [])(m));
   }
 }
 
 /** What a refusal means, in words; the service's own words go under it. */
-function problem(a: Answer, d: Def, key: string | null, model?: string): ApiProblem {
+export function problem(a: Answer, d: Def, key: string | null, model?: string): ApiProblem {
   const said = redactor(key ? [key] : []);
   const e = a.json?.error as { message?: unknown } | string | undefined;
   const own = typeof e === 'string' ? e : typeof e?.message === 'string' ? e.message : typeof a.json?.message === 'string' ? a.json.message : /<html|<!doctype/i.test(a.text) ? '' : a.text;
   const detail = said(own.replace(/\s+/g, ' ').trim()).slice(0, 600) || null, low = own.toLowerCase();
   const p = (m: string, f: ApiProblem['field'] = null) => new ApiProblem(m, f, detail);
-  if (a.status === 402 || /insufficient.{0,20}(balance|quota|credit)|exceeded your current quota|credit balance is too low|余额不足|欠费/.test(low)) return p(L('这个账号的余额或额度已用完。', 'This account has no balance or quota left.'));
+  if (a.status === 402 || /insufficient.{0,20}(balance|quota|credit)|exceeded your current quota|credit balance is too low|余额不足|欠费/.test(low)) return Object.assign(p(tr('modelApis.thisAccountHasNo')), { empty: true });
   if (a.status === 401 || /(invalid|incorrect|wrong|not valid).{0,20}(api[ _-]?key|x-api-key)|api[ _-]?key.{0,20}(invalid|incorrect|not valid)/.test(low)) {
-    return p(key ? providerOf(d.provider)?.sites.length === 2 ? L('密钥不正确，或属于另一个地区。', 'The key is not right, or it belongs to the other region.') : L('密钥不正确，或已经失效。', 'The key is not right, or no longer valid.') : L('需要提供密钥。', 'It wants a key.'), 'key');
+    return p(key ? providerOf(d.provider)?.sites.length === 2 ? tr('modelApis.theKeyIsNot') : tr('modelApis.theKeyIsNotRight') : tr('modelApis.itWantsAKey'), 'key');
   }
-  if (model && /model/.test(low) && /not.?found|not exist|unknown|invalid|not supported|no access|unavailable/.test(low)) return p(L(`${model} 不可用：没有这个模型，或这个密钥无权使用。`, `${model} cannot be used: there is no such model, or this key may not use it.`), 'model');
-  if (model && /tool|function/.test(low) && a.status === 400) return p(L(`${model} 不支持调用工具，无法执行任务。`, `${model} cannot call tools, so it cannot run tasks.`), 'model');
-  if (a.status === 403) return p(L('请求被拒绝：这个密钥没有权限，或你所在的地区不受支持。', 'It refused: this key is not allowed, or the service is not offered where you are.'), 'key');
-  if (a.status === 404 || a.status === 405) return p(L('这个地址提供的不是这种格式的 API，请检查地址和格式。', 'This address does not speak this format. Check the address and the format.'), 'url');
-  if (a.status === 429) return p(L('请求过于频繁，请稍后再试。', 'It says there are too many calls now. Try again later.'));
-  if (a.status >= 500) return p(L('服务商出现故障，请稍后再试。', 'The service itself has a problem. Try again later.'));
-  return p(L(`请求未被接受（${a.status}）。`, `It did not accept the request (${a.status}).`));
+  if (model && /model/.test(low) && /not.?found|not exist|unknown|invalid|not supported|no access|unavailable/.test(low)) return p(tr('modelApis.cannotBeUsedThere', { model }), 'model');
+  if (model && /tool|function/.test(low) && a.status === 400) return p(tr('modelApis.cannotCallToolsSo', { model }), 'model');
+  if (a.status === 403) return p(tr('modelApis.itRefusedThisKey'), 'key');
+  if (a.status === 404 || a.status === 405) return p(tr('modelApis.thisAddressDoesNotSpeak'), 'url');
+  if (a.status === 429) return p(tr('modelApis.itSaysThereAre'));
+  if (a.status >= 500) return p(tr('modelApis.theServiceItselfHas'));
+  return p(tr('modelApis.itDidNotAccept', { status: a.status }));
 }
 
 // ---------- the test ----------
@@ -132,7 +135,7 @@ function answered(format: ApiFormat, j: Record<string, unknown> | null): { ok: b
   return { ok: true, tools: calls.includes(TOOL.name) };
 }
 
-const pricesOf = (s: Pick<Kept, 'provider' | 'site'>) => providerOf(s.provider)?.prices?.[s.site ?? ''];
+export const pricesOf = (s: Pick<Kept, 'provider' | 'site'>) => providerOf(s.provider)?.prices?.[s.site ?? ''];
 /** One short request that costs next to nothing, on the first address that speaks the format. */
 async function trial(s: Kept, key: string | null): Promise<{ base: string; tools: boolean }> {
   let last: ApiProblem | null = null;
@@ -141,11 +144,58 @@ async function trial(s: Kept, key: string | null): Promise<{ base: string; tools
   for (const base of bases(s)) {
     const a = await send({ ...s, base }, key, PATHS[s.format].ask, ask(s.format, s.model)), r = answered(s.format, a.json);
     if (a.status === 200 && r.ok) { note(true, a.json); return { base, tools: r.tools }; }
-    last = a.status === 200 ? new ApiProblem(L('有回应，但不是这种格式，请换一种格式再试。', 'It answers, but not in this format. Try another format.'), 'url', redactor(key ? [key] : [])(a.text).slice(0, 300)) : problem(a, s, key, s.model);
+    last = a.status === 200 ? new ApiProblem(tr('modelApis.itAnswersButNot'), 'url', redactor(key ? [key] : [])(a.text).slice(0, 300)) : problem(a, s, key, s.model);
     if (last.field !== 'url') break;
   }
   note(false, null);
   throw last!;
+}
+
+// ---------- one question (askAi.ts) ----------
+
+export interface ApiQuestion { prompt: string; schema?: object; images: { type: string; data: string }[]; timeoutMs: number; signal?: AbortSignal }
+/** With a schema the answer comes as the input of this tool: every model here calls tools, and not every one takes a schema for its text. It is not forced to, since some that think first refuse that; what it then says as text is read too. */
+const REPLY = { name: 'answer', description: 'Gives the answer. Call it exactly once.' };
+export function apiQuestion(format: ApiFormat, model: string, q: ApiQuestion, output: number): unknown {
+  const text = q.schema ? `${q.prompt}\n\nGive the answer by calling the tool "answer" once. Say nothing else.` : q.prompt;
+  const pics = q.images, url = (i: typeof pics[number]) => `data:${i.type};base64,${i.data}`;
+  if (format === 'chat') return {
+    model, messages: [{ role: 'user', content: pics.length ? [{ type: 'text', text }, ...pics.map((i) => ({ type: 'image_url', image_url: { url: url(i) } }))] : text }],
+    ...(q.schema ? { tools: [{ type: 'function', function: { ...REPLY, parameters: q.schema } }] } : {}),
+  };
+  if (format === 'responses') return {
+    model, store: false, input: pics.length ? [{ role: 'user', content: [{ type: 'input_text', text }, ...pics.map((i) => ({ type: 'input_image', image_url: url(i) }))] }] : text,
+    ...(q.schema ? { tools: [{ type: 'function', ...REPLY, parameters: q.schema, strict: false }] } : {}),
+  };
+  return {
+    model, max_tokens: output, messages: [{ role: 'user', content: [...pics.map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.type, data: i.data } })), { type: 'text', text }] }],
+    ...(q.schema ? { tools: [{ ...REPLY, input_schema: q.schema }] } : {}),
+  };
+}
+/** What it answered: the input of the tool, else its text. */
+export function apiAnswer(format: ApiFormat, j: Record<string, unknown> | null): string | null {
+  const list = (v: unknown) => (Array.isArray(v) ? v.map(obj) : []), str = (v: unknown) => (typeof v === 'string' ? v : v && typeof v === 'object' ? JSON.stringify(v) : '');
+  if (format === 'chat') {
+    const m = obj(list(j?.choices)[0]?.message);
+    const c = list(m.tool_calls).find((x) => obj(x.function).name === REPLY.name);
+    return (c && str(obj(c.function).arguments)) || (Array.isArray(m.content) ? list(m.content).map((x) => str(x.text)).join('') : str(m.content)) || null;
+  }
+  const items = list(format === 'responses' ? j?.output : j?.content);
+  const c = items.find((x) => x.name === REPLY.name && (x.type === 'function_call' || x.type === 'tool_use'));
+  if (c) return str(format === 'responses' ? c.arguments : c.input) || null;
+  return (format === 'responses' ? items.filter((x) => x.type === 'message').flatMap((x) => list(x.content)) : items).map((x) => (typeof x.text === 'string' ? x.text : '')).join('') || null;
+}
+/** One question to the API's own model. Throws an ApiProblem, in words for the user. */
+export async function askApi(id: string, q: ApiQuestion): Promise<{ text: string; model: string; tokens: { input: number; cached: number; output: number } | null }> {
+  const s = get(id), key = await keyOf(s);
+  const note = (ok: boolean, json: Answer['json']) => recordUse({ api: s.id, name: s.name, model: s.model, ok, ...usageOf(s.format, json), prices: pricesOf(s), free: providerOf(s.provider)?.local });
+  const a = await send(s, key, PATHS[s.format].ask, apiQuestion(s.format, s.model, q, apiSize(s).output), q.timeoutMs, q.signal).catch((e) => { note(false, null); throw e; });
+  const text = a.status === 200 ? apiAnswer(s.format, a.json) : null;
+  note(a.status === 200, a.json);
+  if (a.status !== 200) throw problem(a, s, key, s.model);
+  if (!text) throw new ApiProblem(tr('askAi.noAnswer'), null, redactor(key ? [key] : [])(a.text).slice(0, 300));
+  const { tokens: t } = usageOf(s.format, a.json);
+  return { text, model: s.model, tokens: t && { input: t.input + t.cacheWrite, cached: t.cacheRead, output: t.output } };
 }
 
 // ---------- what the page asks for ----------
@@ -155,10 +205,10 @@ const isPrivate = (h: string) => /^(localhost|.+\.local|127\.[\d.]+|10\.[\d.]+|1
 export function cleanBase(text: string, format: ApiFormat): string {
   let u: URL;
   const t = text.trim();
-  try { u = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(t) ? t : `https://${t}`); } catch { throw new ApiProblem(L('这不是有效的网址。', 'This is not an address.'), 'url'); }
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new ApiProblem(L('地址需要以 https:// 开头。', 'The address must start with https://.'), 'url');
-  if (u.username || u.password || u.search || u.hash) throw new ApiProblem(L('地址中不要包含密钥、问号或 #。密钥请填在下方。', 'Leave keys, "?" and "#" out of the address. The key has its own box.'), 'url');
-  if (u.protocol === 'http:' && !isPrivate(u.hostname)) throw new ApiProblem(L('这个地址没有加密，密钥可能泄露。请使用 https:// 地址。', 'This address is not encrypted, so the key could be seen. Use one that starts with https://.'), 'url');
+  try { u = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(t) ? t : `https://${t}`); } catch { throw new ApiProblem(tr('modelApis.thisIsNotAn'), 'url'); }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new ApiProblem(tr('modelApis.theAddressMustStart'), 'url');
+  if (u.username || u.password || u.search || u.hash) throw new ApiProblem(tr('modelApis.leaveKeysAndOut'), 'url');
+  if (u.protocol === 'http:' && !isPrivate(u.hostname)) throw new ApiProblem(tr('modelApis.thisAddressIsNot'), 'url');
   let path = u.pathname.replace(/\/+$/, '').replace(/\/(chat\/completions|completions|responses|messages|models)$/, '');
   if (format === 'messages') path = path.replace(/\/v1$/, '');
   return u.origin + path;
@@ -167,7 +217,7 @@ const clean = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().sli
 function checkKey(v: unknown): string | null {
   const key = typeof v === 'string' ? v.trim() : '';
   if (!key) return null;
-  if (!/^[\x21-\x7e]{1,1800}$/.test(key)) throw new ApiProblem(L('密钥只能包含英文、数字和符号，中间没有空格。请检查是否多粘贴了内容。', 'A key is plain letters, digits and signs without spaces. Check that nothing else was pasted along.'), 'key');
+  if (!/^[\x21-\x7e]{1,1800}$/.test(key)) throw new ApiProblem(tr('modelApis.aKeyIsPlain'), 'key');
   return key;
 }
 const FORMATS: ApiFormat[] = ['chat', 'responses', 'messages'];
@@ -180,9 +230,9 @@ function fromDraft(d: ApiDraft): { s: Kept; key: string | null } {
     return { key, s: { ...rest, name: clean(d.name, 60) || new URL(base).host, provider: 'custom', site: null, format, base } };
   }
   const p = providerOf(String(d?.provider)), site = p?.sites.find((x) => x.id === d.site) ?? p?.sites[0];
-  if (!p || !site) throw new ApiProblem(L('请选择服务商。', 'Choose a provider.'));
-  if (!p.local && !key) throw new ApiProblem(L('请填写密钥。', 'Fill in the key.'), 'key');
-  return { key, s: { ...rest, name: clean(d.name, 60) || L(p.title.zh, p.title.en), provider: p.id, site: site.id, format: p.format, base: site.base } };
+  if (!p || !site) throw new ApiProblem(tr('modelApis.chooseAProvider'));
+  if (!p.local && !key) throw new ApiProblem(tr('modelApis.fillInTheKey'), 'key');
+  return { key, s: { ...rest, name: clean(d.name, 60) || pick(p.title), provider: p.id, site: site.id, format: p.format, base: site.base } };
 }
 
 const shown = (s: Kept): ModelApi => ({ ...s, today: spend(s.id, 'today'), month: spend(s.id, 'month') });
@@ -190,7 +240,7 @@ export const listApis = (): ModelApis => ({ providers: PROVIDERS.map(forPage), l
 
 /** Without a model: checks the address and the key, and says which models there are. With one: tests it and keeps the API. */
 export async function addApi(d: ApiDraft): Promise<ModelApi | ApiModels> {
-  if (all().length >= MAX) throw new ApiProblem(L(`最多添加 ${MAX} 个 API。`, `At most ${MAX} APIs.`));
+  if (all().length >= MAX) throw new ApiProblem(tr('modelApis.atMostApis', { max: MAX }));
   const { s, key } = fromDraft(d);
   if (!s.model) return { models: (await look(s, key)).models };
   Object.assign(s, await trial(s, key), { checkedAt: now() });
@@ -201,10 +251,10 @@ export async function addApi(d: ApiDraft): Promise<ModelApi | ApiModels> {
   return shown(s);
 }
 
-async function keyOf(s: Kept): Promise<string | null> {
+export async function keyOf(s: Kept): Promise<string | null> {
   if (!s.hasKey) return null;
   const v = await keychain.get(account(s.id));
-  if (v === null) throw new ApiProblem(L('钥匙串中没有它的密钥，请重新填写。', 'Its key is not in the Keychain. Fill it in again.'), 'key');
+  if (v === null) throw new ApiProblem(tr('modelApis.itsKeyIsNot'), 'key');
   return v;
 }
 export async function testApi(id: string): Promise<ModelApi> {
@@ -243,7 +293,28 @@ export async function removeApi(id: string): Promise<void> {
   const s = get(id);
   if (s.hasKey) {
     await keychain.remove(account(id));
-    if ((await keychain.get(account(id))) !== null) throw new Error(L('未能从钥匙串中删除它的密钥，所以没有移除。', 'Its key could not be deleted from the Keychain, so it was not removed.'));
+    if ((await keychain.get(account(id))) !== null) throw new Error(tr('modelApis.itsKeyCouldNot'));
   }
   kv.set(KEPT, all().filter((x) => x.id !== id));
+}
+
+// ---------- for a task ----------
+
+const CHOSEN = 'models.taskApi';
+/** The ones a task can run on: those whose model calls tools. */
+export const taskApis = (): Kept[] => all().filter((s) => s.tools);
+/** The API tasks run on: the one that was chosen, else the first whose model calls tools. */
+export function taskApi(): Kept | null {
+  const list = taskApis(), id = kv.get<string>(CHOSEN);
+  return list.find((s) => s.id === id) ?? list[0] ?? null;
+}
+export function setTaskApi(id: string): void {
+  if (!get(id).tools) throw new Error(tr('modelApis.itsModelCannotCall'));
+  kv.set(CHOSEN, id);
+}
+export const apiOf = (id: string): Kept | null => all().find((s) => s.id === id) ?? null;
+/** How much fits in the model's context and in one answer. Where nobody says: small enough for nearly all. */
+export function apiSize(s: Kept): { context: number; output: number } {
+  const [context, output] = sizeOf(pricesOf(s), s.model) ?? [128_000, 16_000];
+  return { context, output: Math.min(output, 32_000, Math.floor(context / 2)) };
 }

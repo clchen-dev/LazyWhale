@@ -9,7 +9,10 @@ import { shapeOf } from './catalogShapes.ts';
 import { CUSTOM, commitAt, readCatalog, resolve, type Catalog } from './catalog.ts';
 import { config } from './config.ts';
 import { db, kv } from './db.ts';
-import { lang } from './i18n.ts';
+import { tr, lang } from './i18n.ts';
+import { logger } from './core/log.ts';
+
+const log = logger('catalogLive');
 
 /*
  * The catalog in use (catalog.ts), and the label it puts on each action: `kind` (a catalog id, or "custom") and
@@ -36,7 +39,7 @@ export function current(force = false): Catalog {
   const next = readCatalog(config.workspace.repo, ref());
   const moved = !cat || cat.commit !== next.commit;
   cat = next;
-  if (moved && next.commit) setImmediate(() => { try { relabel(); } catch (e) { console.warn('catalog relabel failed:', (e as Error).message); } });
+  if (moved && next.commit) setImmediate(() => { try { relabel(); } catch (e) { log.warn('catalog relabel failed:', e); } });
   return cat;
 }
 
@@ -75,7 +78,7 @@ export function relabel(): number {
 /** The catalog action of an action row, for its card: its title in the page's language. */
 export function kindOf(kind: string | null): { id: string; title: string; custom: boolean } | null {
   if (!kind) return null;
-  if (kind === CUSTOM) return { id: CUSTOM, title: lang() === 'zh' ? '目录外的操作' : 'Not in the catalog', custom: true };
+  if (kind === CUSTOM) return { id: CUSTOM, title: tr('catalogLive.notInTheCatalog'), custom: true };
   const a = current().actions.find((x) => x.id === kind);
   return a ? { id: a.id, title: (lang() === 'zh' && a.titleZh) || a.title, custom: false } : { id: kind, title: kind, custom: false };
 }

@@ -1,7 +1,11 @@
 import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { pruneHomes } from './executors.ts';
 import { config } from '../config.ts';
 import { db } from '../db.ts';
+import { logger } from './log.ts';
+
+const log = logger('retention');
 
 /*
  * What LazyWhale keeps, and for how long. Once a night, rows older than their limit in
@@ -54,7 +58,7 @@ export function pruneSessionFiles(at = Date.now(), dir = join(config.dataDir, 's
   const state = new Map(rows.map((x) => [x.id, x.state]));
   let n = 0;
   for (const f of readdirSync(dir)) {
-    const m = /^([0-9a-f-]{36})\.(zsh|run\.zsh|err|role|agent|prompt)$/.exec(f);
+    const m = /^([0-9a-f-]{36})\.(zsh|run\.zsh|box\.sb|err|role|agent|prompt)$/.exec(f);
     if (!m) continue;
     const file = join(dir, f);
     const known = state.has(m[1]!);
@@ -69,11 +73,11 @@ export function pruneSessionFiles(at = Date.now(), dir = join(config.dataDir, 's
 /** The whole nightly pass; the resident check is async (it may start a session). */
 export async function runRetention(at = Date.now()): Promise<RetentionResult> {
   const rows = pruneRows(at);
-  const files = pruneSessionFiles(at);
+  const files = pruneSessionFiles(at) + pruneHomes(at);
   const renewed: string[] = [];
   const { renewResidentSession } = await import('../tasks.ts');
   for (const t of db.prepare(`SELECT id FROM tasks WHERE resident = 1 AND state NOT IN ${CLOSED}`).all() as { id: string }[]) {
-    try { if (await renewResidentSession(t.id, config.limits.retention.residentTranscriptMb)) renewed.push(t.id); } catch (e) { console.warn(`renewing ${t.id}'s session failed:`, (e as Error).message); }
+    try { if (await renewResidentSession(t.id, config.limits.retention.residentTranscriptMb)) renewed.push(t.id); } catch (e) { log.warn(`renewing ${t.id}'s session failed:`, e); }
   }
   db.pragma('wal_checkpoint(TRUNCATE)');
   db.pragma('optimize');

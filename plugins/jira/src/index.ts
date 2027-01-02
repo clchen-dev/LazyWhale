@@ -9,7 +9,7 @@ import { definePlugin, type Handled, type LookResult, type Message, type PluginC
 /** Where the last look ended, and when Claude was last asked. */
 export interface State { cursor: string; claudeAt?: string }
 type Fields = Record<string, unknown>;
-interface Where { l: PluginContext['l']; site: string }
+interface Where { tr: PluginContext['tr']; site: string }
 
 interface Issue { key: string; fields: Fields; changelog?: { histories?: { created: string; items?: { field?: string; fieldId?: string }[] }[] } }
 async function search(apps: PluginContext['apps'], jql: string, fields: string[], signal?: AbortSignal, o: { expand?: string; page?: number } = {}): Promise<Issue[]> {
@@ -61,12 +61,12 @@ export function assignedAt(i: Pick<Issue, 'fields' | 'changelog'>): string | nul
  */
 export const assignedMessage = (w: Where, i: { key: string; summary: string; priority: string | null; status: string | null; reporter: string | null; updated: string; assignedAt?: string | null }): Message => ({
   id: `jira:assigned:${i.key}:${String(i.assignedAt || i.updated).slice(0, 16)}`, kind: 'assigned',
-  title: w.l(`${i.key} 已指派给你：${i.summary}`, `${i.key} was assigned to you: ${i.summary}`), text: [i.priority, i.status].filter(Boolean).join(' · '),
+  title: w.tr('wasAssignedToYou', { key: i.key, summary: i.summary }), text: [i.priority, i.status].filter(Boolean).join(' · '),
   url: browse(w, i.key), author: i.reporter, at: iso(i.updated), sourceKey: `jira:${i.key}`,
 });
 const commentMessage = (w: Where, c: { key: string; summary: string; id: string; author: string | null; at: string; text: string; mention: boolean }): Message => ({
   id: `jira:comment:${c.key}:${c.id}`, kind: c.mention ? 'mention' : 'comment',
-  title: w.l(`${c.author ?? '有人'} 在 ${c.key} ${c.mention ? '@了你' : '（你的工单）留言'}：${c.summary}`, `${c.author ?? 'Someone'} ${c.mention ? 'mentioned you on' : 'commented on your ticket'} ${c.key}: ${c.summary}`),
+  title: w.tr('otherYesOther', { author: c.author, hasAuthor: c.author != null, hasMention: !!c.mention, key: c.key, summary: c.summary }),
   text: c.text.slice(0, 1500), url: `${browse(w, c.key)}?focusedCommentId=${c.id}`, author: c.author, at: c.at, sourceKey: `jira:${c.key}`,
 });
 
@@ -93,7 +93,8 @@ Empty lists when nothing matches. Copy keys, ids and times exactly.`, signal);
 
 /** New assignments, and comments that @mention the user or land on their tickets, since the last look. */
 export async function look(ctx: PluginContext, last: State | null, signal?: AbortSignal): Promise<LookResult> {
-  const me = ctx.config.get<string>('me.jiraAccountId'), w: Where = { l: ctx.l, site: ctx.config.get<string>('signals.jiraSite') };
+  let me = ctx.config.get<string>('me.jiraAccountId');
+  const w: Where = { tr: ctx.tr, site: ctx.config.get<string>('signals.jiraSite') };
   const ignore = ctx.config.get<string[]>('signals.jiraIgnore').map((x) => new RegExp(x, 'i'));
   const started = new Date().toISOString();
   // First look: a day back, as baseline (shown as already seen, nothing is started or notified).
@@ -119,6 +120,9 @@ export async function look(ctx: PluginContext, last: State | null, signal?: Abor
     return { messages, baseline: !last, handled, state: { cursor: started, claudeAt: started } satisfies State };
   }
 
+  // Not in the configuration: Jira says whose key it is. Without it every comment would be left out in silence.
+  if (!me) me = (await ctx.apps.get<{ accountId?: string }>('jira', '/rest/api/3/myself', undefined, signal)).accountId ?? '';
+  if (!me) throw new Error('Jira did not say which account the API token belongs to (/rest/api/3/myself); set me.jiraAccountId');
   const assigned = await search(ctx.apps, `assignee = currentUser() AND (assignee CHANGED TO currentUser() AFTER "-${mins}m" OR created >= "-${mins}m")`,
     ['summary', 'status', 'reporter', 'priority', 'updated', 'created'], signal, { expand: 'changelog' });
   for (const i of assigned) {

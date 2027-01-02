@@ -38,26 +38,12 @@ get() { $NODE -e 'const c=require(process.argv[1]); const v=process.argv[2].spli
 expand() { print -r -- ${1/#\~/$HOME}; }
 
 CLAUDE=$(expand ${$(get claude.bin):-~/.local/bin/claude})
-if [[ -x $CLAUDE ]]; then
-  ok "Claude Code $($CLAUDE --version 2>/dev/null | head -1)"
-  $CLAUDE auth status >/dev/null 2>&1 && ok "Claude Code is signed in" || bad "Claude Code is not signed in ($CLAUDE auth login)"
-fi
-# LazyWhale's own tested Codex, with a sign-in of its own (scripts/setup.sh --agent codex).
-DATADIR=${LAZYWHALE_DATA:-$HOME/.local/state/lazywhale}; CODEX=$DATADIR/plugins/lazywhale.codex/cli/codex
-[[ -x $CODEX ]] || CODEX=$(command -v codex)
-if [[ -n $CODEX ]]; then
-  ok "$($CODEX --version 2>/dev/null | head -1) ($CODEX)"
-  if [[ -d $DATADIR/executors/codex ]] && CODEX_HOME=$DATADIR/executors/codex $CODEX login status >/dev/null 2>&1; then ok "Codex is signed in for LazyWhale"
-  else warn "Codex is not signed in for LazyWhale (scripts/setup.sh --agent codex)"; fi
-fi
-if [[ ! -x $CLAUDE ]]; then
-  [[ -n $CODEX ]] && warn "Claude Code is not installed: tasks can run on Codex, but the chat, summaries and connections need it (scripts/setup.sh --agent claude)" \
-    || bad "no agent is installed: scripts/setup.sh --agent claude (or codex)"
-fi
+[[ -x $CLAUDE ]] && ok "claude CLI $($CLAUDE --version 2>/dev/null | head -1)" || bad "claude CLI at $CLAUDE (set claude.bin)"
 
-v=$(get me.name); [[ -n $v && $v != Your* ]] && ok "me.name = $v" || warn "me.name is not set in $CFG: agents will call you \"the user\""
-[[ $(get signals.slack) == false || -n $(get me.slackUserId) ]] || warn "me.slackUserId is empty: Slack mentions of you are not recognised"
-[[ $(get signals.jira) == false || -n $(get me.jiraAccountId) ]] || warn "me.jiraAccountId is empty: Jira mentions of you are not recognised"
+for k in name short email slackUserId githubLogin; do
+  v=$(get me.$k); [[ -n $v && $v != Your* && $v != U000000 && $v != you* ]] && ok "me.$k = $v" || bad "me.$k in $CFG"
+done
+[[ -n $(get me.jiraAccountId) ]] && ok "me.jiraAccountId" || warn "me.jiraAccountId empty: Jira @mentions of you are not recognised"
 VOICE=$(get me.voiceFile); [[ -z $VOICE || -f $(expand $VOICE) ]] || bad "me.voiceFile points at a missing file: $VOICE"
 
 # Without one of yours LazyWhale keeps an empty one itself, and your projects are in the folder picked in Settings → General.
@@ -66,7 +52,8 @@ REPO=$(expand $(get workspace.repo))
 BASE=${$(get workspace.base):-origin/main}
 if git -C $REPO rev-parse --git-dir >/dev/null 2>&1; then
   ok "workspace repo $REPO"
-  if git -C $REPO rev-parse --verify --quiet "$BASE^{commit}" >/dev/null; then ok "workspace.base $BASE"
+  if git -C $REPO rev-parse --verify --quiet "$BASE^{commit}" >/dev/null; then
+    git -C $REPO cat-file -e $BASE:worktree 2>/dev/null || warn "$BASE has no ./worktree script: WT__ folders are not cleaned up"
   else bad "workspace.base: $REPO has no $BASE (git fetch there, or change workspace.base)"; fi
 else bad "workspace.repo: no git checkout at $REPO (every task runs in a worktree of it)"; fi
 fi
@@ -80,7 +67,7 @@ if [[ $(get signals.jira) != false ]]; then
   elif security find-generic-password -s $KC -a "$(get me.email)" -w >/dev/null 2>&1; then
     ok "Jira token in Keychain ($KC)"
   else
-    ok "no Jira token: Jira is read through Claude's Atlassian connector"
+    bad "Jira API token: save it to $TF (chmod 600), or security add-generic-password -s $KC -a $(get me.email) -w  (token: id.atlassian.com > Security > API tokens)"
   fi
 fi
 if [[ $(get voice.enabled) != false ]]; then
@@ -94,12 +81,12 @@ if [[ $(get voice.enabled) != false ]]; then
     # LazyWhale's own environment is complete once it holds the checksum of its package list (scripts/voice-qwen.sh).
     [[ -n $QOWN || $(cat $VD/voice-qwen/lazywhale-packages 2>/dev/null || cat $VD/voice-qwen/moss-packages 2>/dev/null) == ${$(shasum -a 256 $ROOT/plugins/voice/src/qwen-requirements.txt)[1]} ]] && QOK=1
   fi
-  if ! command -v $FB >/dev/null; then warn "voice input is off until ffmpeg is there: brew install ffmpeg (docs/AFTER-INSTALL.md)"
+  if ! command -v $FB >/dev/null; then warn "voice input is off until ffmpeg is there: brew install ffmpeg (docs/INSTALL.md step 7)"
   elif [[ $(uname -m) == arm64 && -n $QOK ]]; then ok "voice input: $FB, ${QM:t}"
   elif command -v $WB >/dev/null && [[ -f $VM ]]; then ok "voice input: $FB, $WB, ${VM:t}"
   elif [[ $(uname -m) == arm64 && -n $QOWN ]]; then warn "voice input is off until these are there: $QP and the model in $QM (voice.qwenPython, voice.qwenModel)"
   elif [[ $(uname -m) == arm64 ]]; then ok "voice input: $FB; LazyWhale downloads its speech model (2.7 GB) the first time you use a mic"
-  else warn "voice input is off until these are there: brew install whisper-cpp, and the model at $VM (docs/AFTER-INSTALL.md)"; fi
+  else warn "voice input is off until these are there: brew install whisper-cpp, and the model at $VM (docs/INSTALL.md step 7)"; fi
 fi
 [[ -d $ROOT/app/node_modules ]] && ok "npm install done" || bad "cd app && npm install"
 [[ -d $ROOT/app/web/dist ]] && ok "page built" || bad "cd app && npm run build"

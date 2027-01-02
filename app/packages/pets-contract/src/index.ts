@@ -21,9 +21,9 @@ export interface PetInfo {
   id: string;
   name: string;
   /** Its name per language, when it has one ("LazyWhale" / "懒鲸"). */
-  names: Partial<Record<'en' | 'zh', string>>;
+  names: Record<string, string>;
   description: string;
-  descriptions: Partial<Record<'en' | 'zh', string>>;
+  descriptions: Record<string, string>;
   source: 'built-in' | 'yours';
   /** Width and height in CSS pixels at 100%. */
   size: [number, number];
@@ -37,7 +37,7 @@ export interface PetInfo {
   /** Where its feet stand in the frame (0-1, x and y): the shadow sits there. */
   anchor: [number, number];
   /** What it says, per language and moment. */
-  say: Partial<Record<'en' | 'zh', Partial<Record<PetSayKey, string[]>>>>;
+  say: Record<string, Partial<Record<PetSayKey, string[]>>>;
   /** Why it cannot be used; then it is listed but not offered. */
   problem: string | null;
 }

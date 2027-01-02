@@ -1,6 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { ghRun } from './core/ghLimit.ts';
 import { appendFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname } from 'node:path';
 import { config } from './config.ts';
@@ -20,7 +21,7 @@ export const childPath = [
 ].join(':');
 
 /**
- * git with core.fsmonitor off, for LazyWhale and its task sessions only (the repo config is left alone). A large workspace may turn
+ * git with core.fsmonitor off, for LazyWhale and its task sessions only (the repo config is left alone). workspace repo turns
  * it on, and in a fresh worktree git sometimes waits forever for the new fsmonitor daemon's answer (11-09: checkouts
  * and `git status` hung for hours, tasks failed to start).
  */
@@ -36,9 +37,15 @@ export const GIT_ENV = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.fsmonito
 const SESSION_VAR = /^(CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_AUTOCOMPACT_PCT_OVERRIDE|CLAUDE_CODE_(ENTRYPOINT|EXECPATH|SSE_PORT|EXPERIMENTAL_AGENT_TEAMS|SESSION_\w+|CHILD_\w+|MESSAGING_\w+))$/;
 export const isSessionVar = (name: string) => SESSION_VAR.test(name);
 
+/** LazyWhale itself runs with NODE_ENV=production; passed on, `npm ci` in a task would leave out what its builds and tests need. */
+export const notPassedOn = (name: string) => name === 'NODE_ENV' || isSessionVar(name);
+
 export const childEnv = (extra: Record<string, string> = {}) => ({
-  ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !isSessionVar(k))), PATH: childPath, ...GIT_ENV, ...extra,
+  ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !notPassedOn(k))), PATH: childPath, ...GIT_ENV, ...extra,
 });
+
+/** Deletes a folder or file without holding up the server: a worktree with its builds is gigabytes. Not there: fine. */
+export const remove = (path: string) => rm(path, { recursive: true, force: true, maxRetries: 2 });
 
 export interface RunOpts { cwd?: string; timeoutMs?: number; input?: string; env?: Record<string, string>; signal?: AbortSignal; llm?: LlmPriority; /** A model call: who makes it, for the record of calls (core/llmLog.ts); the calling module when left out. */ who?: string; /** A model call: called when it gets its slot and starts. */ onStart?: () => void }
 

@@ -1,18 +1,20 @@
-// Routes: / (the main chat) · /waiting · /inbox · /connections · /background[/$tab] · /task/$id (a task) · /settings[/$section[/$item]]
-import { BASE, stripBase, withBase } from './lib/base';
+// Routes: / (the main chat) · /waiting · /inbox · /feedback · /guide · /background[/$tab] · /task/$id (a task) · /settings[/$section[/$item]]
+import { BASE } from './lib/base';
 import { createRootRoute, createRoute, createRouter, lazyRouteComponent } from '@tanstack/react-router';
 import { Shell, NotFound } from './components/Shell';
-import { ConnectionsPage } from './routes/Connections';
 import { BackgroundPage, InboxPage, MainPage, WaitingPage } from './routes/Inbox';
-import { onNoteClick } from './lib/notify';
-import { pageOf } from './lib/pages';
-import { taskOfSeg, taskSeg, todaysPath } from './lib/taskPath';
+import { FeedbackPage } from './routes/Feedback';
+import { followNotes } from './lib/noteLinks';
+import { taskOfSeg, taskSeg } from './lib/taskPath';
+import { fixAddress } from './lib/view';
 
 const rootRoute = createRootRoute({ component: Shell, notFoundComponent: NotFound });
 const mainRoute = createRoute({ getParentRoute: () => rootRoute, path: '/', component: MainPage });
 const waitingRoute = createRoute({ getParentRoute: () => rootRoute, path: '/waiting', component: WaitingPage });
 const inboxRoute = createRoute({ getParentRoute: () => rootRoute, path: '/inbox', component: InboxPage });
-const connectionsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/connections', component: ConnectionsPage });
+const feedbackRoute = createRoute({ getParentRoute: () => rootRoute, path: '/feedback', component: FeedbackPage });
+// Seen once by most, so it is loaded when asked for.
+const guideRoute = createRoute({ getParentRoute: () => rootRoute, path: '/guide', component: lazyRouteComponent(() => import('./routes/Guide'), 'GuidePage') });
 const backgroundRoute = createRoute({ getParentRoute: () => rootRoute, path: '/background', component: BackgroundPage });
 const backgroundTabRoute = createRoute({ getParentRoute: () => rootRoute, path: '/background/$tab', component: BackgroundPage });
 // The task page pulls in xterm; load it on first visit.
@@ -24,29 +26,13 @@ const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/set
 const settingsItemRoute = createRoute({ getParentRoute: () => rootRoute, path: '/settings/$section/$item', component: settingsComponent });
 const settingsSectionRoute = createRoute({ getParentRoute: () => rootRoute, path: '/settings/$section', component: settingsComponent });
 
-const routeTree = rootRoute.addChildren([mainRoute, waitingRoute, inboxRoute, connectionsRoute, backgroundRoute, backgroundTabRoute, taskRoute, settingsRoute, settingsSectionRoute, settingsItemRoute]);
+const routeTree = rootRoute.addChildren([mainRoute, waitingRoute, inboxRoute, feedbackRoute, guideRoute, backgroundRoute, backgroundTabRoute, taskRoute, settingsRoute, settingsSectionRoute, settingsItemRoute]);
 
-// An old address (/t/5, /t/M-5, /machine) becomes the one of today.
-{
-  const l = window.location, short = withBase(todaysPath(stripBase(l.pathname)));
-  if (short !== l.pathname) window.history.replaceState(window.history.state, '', short + l.search + l.hash);
-}
-
-// An old link to a tab of the one page there was (/?tab=now) becomes the address of that page.
-{
-  const to = pageOf(new URLSearchParams(window.location.search).get('tab'));
-  if (to && stripBase(window.location.pathname) === '/') window.history.replaceState(window.history.state, '', withBase(to));
-}
+fixAddress();
 
 export const router = createRouter({ routeTree, basepath: BASE.replace(/\/$/, '') || '/', defaultPreload: false });
 
-// Where a click on a desktop notification goes (lib/notify.ts).
-onNoteClick((l) => {
-  if (l.page === 'task') void router.navigate({ to: '/task/$id', params: { id: l.id } });
-  else if (l.page === 'settings') void router.navigate({ to: '/settings/$section', params: { section: l.section } });
-  else if (l.page === 'machine') void router.navigate({ to: '/settings/$section', params: { section: 'machine' } });
-  else router.history.push(withBase(pageOf(l.tab) ?? '/'));
-});
+followNotes(router);
 
 declare module '@tanstack/react-router' {
   interface Register {

@@ -4,7 +4,7 @@ import { ACTIONS, isClass, LEGACY } from '../actions.ts';
 
 /*
  * The action classes become neutral (core/actions.ts): slack.post → chat.post with adapter slack, gh.pr.review →
- * code.review with adapter github, dapp.land → ci.land with adapter dapp, and so on, through LEGACY.
+ * code.review with adapter github, deploy.land → ci.land with adapter deploy, and so on, through LEGACY.
  *
  * - actions: class renamed, `adapter` filled, and `fingerprint` recomputed from the new class. An approved call is
  *   found by its fingerprint, so a card approved just before the upgrade still lets its call through after it.

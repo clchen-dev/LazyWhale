@@ -1,6 +1,7 @@
 import { REVIEW_CLASSES, classOf, sqlList } from './core/actions.ts';
 import { createHash } from 'node:crypto';
 import type { PriorReview } from '@ws/shared';
+import { diffLines } from './core/diff.ts';
 import { config } from './config.ts';
 import { db } from './db.ts';
 import { changed } from './bus.ts';
@@ -8,6 +9,9 @@ import { run } from './sh.ts';
 import { prOf } from './freshness.ts';
 import { verdictOf } from './reviewDigest.ts';
 import { ruleOn } from './autoRules.ts';
+import { logger } from './core/log.ts';
+
+const log = logger('prFollow');
 
 /*
  * What LazyWhale itself knows about a PR review action, read from GitHub with no model call, a few seconds after the gate
@@ -33,11 +37,17 @@ interface Row {
 }
 const rowOf = (id: string) => db.prepare('SELECT * FROM actions WHERE id = ?').get(id) as Row | undefined;
 
-/** The lines a diff adds and removes, per file, hashed. Null for an empty diff. */
+/**
+ * What a diff changes, hashed: each file's name, its mode, a rename, and every line added or removed. Null for an empty
+ * diff, and for one with a file shown only as "Binary files differ": nothing here says whether two of those are the same.
+ * `index` lines are left out: they name whole files, which differ between two branches though the change is the same.
+ */
 export function changeHash(diff: string): string | null {
-  const lines = diff.split('\n').filter((l) => l.startsWith('diff --git ') || ((l.startsWith('+') || l.startsWith('-')) && !/^(\+\+\+|---) /.test(l)));
-  if (!lines.some((l) => !l.startsWith('diff --git '))) return null;
-  return createHash('sha1').update(lines.join('\n')).digest('hex');
+  const all = diffLines(diff);
+  if (all.some((l) => l.combined || (l.header && /^(?:Binary files |GIT binary patch)/.test(l.text)))) return null;
+  const lines = all.filter((l) => l.header ? /^(?:diff --git |old mode |new mode |new file mode |deleted file mode |rename |copy )/.test(l.text) : /^[-+\\]/.test(l.text));
+  if (!lines.some((l) => !l.text.startsWith('diff --git '))) return null;
+  return createHash('sha256').update(lines.map((l) => `${l.header ? 'h' : 'b'}${l.text}`).join('\n')).digest('hex');
 }
 
 /** A review text with everything that names a PR, branch or commit taken out, to compare a port's review with its source's. */
@@ -71,6 +81,12 @@ export function namePr(id: string) {
 
 const busy = new Set<string>();
 
+/** Stand-in point for tests. */
+export const net = {
+  view: (n: string, repo: string) => run('gh', ['pr', 'view', n, '-R', repo, '--json', 'headRefOid,commits'], { timeoutMs: 30_000 }),
+  diff: (n: string, repo: string) => run('gh', ['pr', 'diff', n, '-R', repo], { timeoutMs: 90_000 }),
+};
+
 /** Reads the PR behind a held review action and keeps what it finds on the action; then lets it follow if it can. */
 export async function annotate(id: string) {
   const a = rowOf(id);
@@ -81,16 +97,16 @@ export async function annotate(id: string) {
   try {
     const ref = `${pr.repo}#${pr.n}`;
     db.prepare('UPDATE actions SET pr = ? WHERE id = ?').run(ref, id);
-    const v = await run('gh', ['pr', 'view', pr.n, '-R', pr.repo, '--json', 'headRefOid,commits'], { timeoutMs: 30_000 });
+    const v = await net.view(pr.n, pr.repo);
     if (v.code !== 0) return;
     const view = JSON.parse(v.stdout) as { headRefOid: string; commits: Commit[] };
-    const d = await run('gh', ['pr', 'diff', pr.n, '-R', pr.repo], { timeoutMs: 90_000 });
+    const d = await net.diff(pr.n, pr.repo);
     const prior = priorOf(a, ref, view.headRefOid, view.commits ?? []);
     db.prepare('UPDATE actions SET head = ?, patch = ?, prior = ? WHERE id = ?')
       .run(view.headRefOid, d.code === 0 ? changeHash(d.stdout) : null, prior ? JSON.stringify(prior) : null, id);
     changed('actions');
   } catch (e) {
-    console.warn(`PR facts for ${id} failed`, e);
+    log.warn(`PR facts for ${id} failed`, e);
   } finally { busy.delete(id); }
   if (a.task) await followTask(a.task);
 }
@@ -119,7 +135,7 @@ async function tryFollow(id: string): Promise<boolean> {
 /** Every waiting review action of a task that can follow an approval does. */
 export async function followTask(task: string) {
   for (const r of db.prepare(`SELECT id FROM actions WHERE task = ? AND state = 'pending' AND class IN (${sqlList(REVIEW_CLASSES)}) ORDER BY n`).all(task) as { id: string }[])
-    await tryFollow(r.id).catch((e) => console.warn(`follow for ${r.id} failed`, e));
+    await tryFollow(r.id).catch((e) => log.warn(`follow for ${r.id} failed`, e));
 }
 
 /** The earlier PR action of the same task with exactly the same changed lines, for the card. */

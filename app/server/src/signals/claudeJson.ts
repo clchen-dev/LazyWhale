@@ -1,4 +1,5 @@
 import { mkdirSync } from 'node:fs';
+import { pause } from '../core/pace.ts';
 import { join } from 'node:path';
 import { config } from '../config.ts';
 import { run } from '../sh.ts';
@@ -22,7 +23,7 @@ export async function claudeJson<T>(prompt: string, allowedTools: string[], opts
   // claude.ai connectors connect in the background; a run that started too early is retried.
   // A stopped look (the watch hub's deadline) is not retried.
   for (let i = 0; i < (opts.retries ?? 0) && !r.ok && !opts.signal?.aborted; i++) {
-    await new Promise((res) => setTimeout(res, 20_000));
+    await pause(20_000);
     if (opts.signal?.aborted) break;
     r = await once<T>(prompt, allowedTools, opts);
   }
@@ -32,7 +33,7 @@ export async function claudeJson<T>(prompt: string, allowedTools: string[], opts
 /** The flags that keep a reader's run to the read tools it names (see claudeJson). */
 export function lockdown(allowedTools: string[]): string[] {
   // A configured tool list (signals.gmailTools, jiraTools) never lets a write through: a name that sounds like one is dropped.
-  const allowed = [...new Set([...allowedTools.filter((t) => !looksLikeWrite(t.split('__').pop() ?? t)), ...(allowedTools.length ? ['ToolSearch'] : [])])];
+  const allowed = [...new Set([...allowedTools.filter((t) => !looksLikeWrite(t.split('__').pop() ?? t, t)), ...(allowedTools.length ? ['ToolSearch'] : [])])];
   // With no tools at all, no MCP server either: without ToolSearch, Claude Code puts every MCP tool's full definition
   // into the prompt (123k tokens for a two-sentence summary, measured 11-20; 9k with --strict-mcp-config). A run that
   // reads a connector keeps them: --strict-mcp-config would drop the claude.ai connectors too.

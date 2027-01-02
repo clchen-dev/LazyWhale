@@ -2,7 +2,7 @@ import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 
 import { join, resolve } from 'node:path';
 import type { HeavyRun, HeavyView } from '@ws/shared';
 import { config } from '../../config.ts';
-import { L } from '../../i18n.ts';
+import { tr } from '../../i18n.ts';
 import { commandAt, tokens } from '../../core/gateHarden.ts';
 import { simpleCommands } from '../../core/shellParts.ts';
 import { getSettings } from '../../settings.ts';
@@ -20,7 +20,6 @@ import { getSettings } from '../../settings.ts';
  *     line (`unqueued`), like a push that does not name its branch.
  *   - this file writes N for the script (the "heavy runs at once" setting), shows the line on the page, and tells a
  *     session at rest that its run ended (`poll`): a run started detached outlives the turn that started it.
- * What is started through another program is not read: a tool with a lock of its own keeps its own line.
  */
 
 export const DIR = join(config.dataDir, 'heavy');
@@ -37,7 +36,7 @@ const base = (w: string) => w.split('/').pop()!.replace(/\.(cmd|bat|sh)$/, '');
 
 /** Shell words of one simple command: is it a build or a test run started directly? */
 export function isHeavy(t: string[]): boolean {
-  const at = commandAt(t);
+  const at = commandAt(t, 'lazywhale-heavy');
   if (at < 0 || at >= t.length) return false;
   const after = t.slice(at + 1);
   if (after.some((w) => w === '--help' || w === '--version')) return false;
@@ -66,7 +65,7 @@ export function isHeavy(t: string[]): boolean {
 
 /** The first build or test run in a command line that does not go through the line, as it is written there. */
 export function unqueued(shell: string): string | null {
-  for (const part of simpleCommands(shell)) if (isHeavy(tokens(part))) return part;
+  for (const part of simpleCommands(shell, 0, undefined, 'lazywhale-heavy')) if (isHeavy(tokens(part))) return part;
   return null;
 }
 
@@ -140,8 +139,8 @@ export async function poll(): Promise<number> {
     if (!isTask(d.task) || !Number.isFinite(ended) || Date.now() - ended > 6 * 3600_000) continue;
     if (!(await outside.missed(d.task, ended).catch(() => false))) continue;
     const mins = Math.max(1, Math.round((ended - Date.parse(d.startedAt ?? d.at)) / 60_000));
-    const how = d.code === 0 ? L('成功', 'passed') : L(`失败（exit ${d.code}）`, `failed (exit ${d.code})`);
-    await outside.event(d.task, L(`它排队执行的命令已结束：${how}`, `Its run in the line ended: ${how}`), d.cmd.slice(0, 300)).catch(() => undefined);
+    const how = d.code === 0 ? tr('heavy.passed') : tr('heavy.failedExit', { code: d.code });
+    await outside.event(d.task, tr('heavy.itsRunInThe', { how }), d.cmd.slice(0, 300)).catch(() => undefined);
     await outside.tell(d.task, `LazyWhale: your run through lazywhale-heavy has ended with exit code ${d.code} after about ${mins} min: ${d.cmd.slice(0, 300)}
 (started in ${d.cwd}). Read its output (the log file it wrote) and carry on from where the task stands: fix and run again if it failed, go on with the next step if it passed.`).catch(() => undefined);
     told++;

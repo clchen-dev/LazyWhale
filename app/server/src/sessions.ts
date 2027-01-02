@@ -1,4 +1,5 @@
-import { L } from './i18n.ts';
+import { tr } from './i18n.ts';
+import { paced, pause } from './core/pace.ts';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, closeSync, statSync, unlinkSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { homedir } from 'node:os';
@@ -10,28 +11,36 @@ import { config, ME } from './config.ts';
 import { db, kv, now, resolved } from './db.ts';
 import { looking } from './core/viewers.ts';
 import { broadcast, changed } from './bus.ts';
+import { logger } from './core/log.ts';
+
+const log = logger('sessions');
 
 /** A side step started without waiting (a lazily loaded module): its failure is logged, never an unhandled rejection. */
-const quiet = (e: unknown) => console.warn('sessions: a side step failed:', (e as Error)?.message ?? e);
-import { acceptStartupPrompts, ensureWindow, hasTarget, sendKey, sendText, safeName, SPINNER, tmux, trustPrompt, waitReady } from './tmux.ts';
+const quiet = (e: unknown) => log.warn('a side step failed:', e);
+import { acceptStartupPrompts, askToQuit, ensureWindow, NotReady, hasTarget, sendKey, sendText, safeName, SPINNER, tmux, trustPrompt, waitReady } from './tmux.ts';
 import { run, GIT_ENV } from './sh.ts';
 import { fingerprint, holdUnseen, onPostToolUse, onPreToolUse, onToolFailure } from './gate.ts';
-import { reviewPermit } from './permitReview.ts';
 import { dropRelay, relayOf, relayReply } from './taskChat.ts';
 import { recheckReply } from './recheck.ts';
 import { addResult, doneSince, isResult, linksOf, resultOf, resultQueue, seenForSession, seenRepliesOfTask, seenResult } from './results.ts';
-import { getSettings } from './settings.ts';
-import { forgetSession, handsOffAt, isHandsOn, memory, memoryFull, queueMessage, queuedFor, queuedSessions, setHandsOn as markHandsOn, takeQueued, upNext } from './core/slots.ts';
+import { permissionLevel, getSettings, sessionMessages } from './settings.ts';
+import { riskOf, type Risk } from './core/risky.ts';
+import { forgetSession, handsOffAt, isHandsOn, memory, memoryFull, queueMessage, queuedFor, queuedSessions, setHandsOn as markHandsOn, dropQueued, takeQueued, upNext } from './core/slots.ts';
 import type { SlotStatus } from '@ws/shared';
 import { assertNotObserve } from './core/observe.ts';
 import { transcriptOk } from './ledger.ts';
-import { FULL, LOGIN_VARS, MAC, load, prepareProfile, primaryId } from './core/accounts.ts';
+import { FULL, LOGIN_VARS, accountsState, MAC, load, prepareProfile, primaryId } from './core/accounts.ts';
 import { MOVED, NEW_PRIMARY, accountOf, endGoOn, isResident, mustLeave, pausedWhy, routeFor, setAccountOf } from './core/accountRoute.ts';
 import { CONNECTOR, notHere, pass, unwrap, useOwn } from './core/accountConnector.ts';
 import { accountsDir, readings } from './core/accountUsage.ts';
 import { ask as busAsk } from './core/bus.ts';
 import { keepSession, readableTranscript, restoreTranscript } from './core/conversations.ts';
-import { CLAUDE, addMessage, below, closeIt, doingNow, execWork, gateCalls, interruptIt, lastErrors, messagesOf, openSession, sendTo, setDoing, titleOf, writeScript, TYPED } from './core/executors.ts';
+import { cutShort, hasQuota, markCut, nameOf, ranOut, settle } from './core/inUse.ts';
+import { withoutBrief } from './core/handover.ts';
+import { taskApi } from './core/modelApis.ts';
+import { toolsStamp } from './core/addedTools.ts';
+import { CLAUDE, addMessage, below, boxed, closeIt, doingNow, execWork, gateCalls, interruptIt, lastErrors, messagesOf, openSession, sendTo, setDoing, titleOf, writeScript, TYPED, runsApis } from './core/executors.ts';
+import { closeTools } from './core/modelPort.ts';
 import type { SessionEvent } from '@lazywhale/plugin-sdk';
 
 /*
@@ -60,7 +69,7 @@ export const hooksFile = join(config.dataDir, 'claude-hooks.json');
 /*
  * Claude Code compacts at its window minus 33k (20k kept for the reply, a 13k buffer), or at
  * CLAUDE_AUTOCOMPACT_PCT_OVERRIDE percent of the window minus 20k when that is lower. A workspace's own settings may
- * set that percentage (one workspace set 70, which turned a 200k window into a compaction at 127k, so a task that
+ * set that percentage (workspace repo sets 70, which turned a 200k window into a compaction at 127k, so a task that
  * restarts at ~120k compacted every few turns). The settings file passed with --settings outranks project settings,
  * so LazyWhale sets the percentage to 100 and the window to land the compaction at `tokens`.
  */
@@ -122,9 +131,11 @@ printf '%s' "$out"
   },
     // Task sessions report the 5-hour usage for the status strip.
     statusLine: { type: 'command', command: join(config.root, 'scripts', 'statusline.sh') },
-    // A task session runs without permission prompts (the gate decides what leaves the machine), so the one-time
-    // "bypass permissions" confirmation would only stall it.
+    // Where you chose sessions that work without asking, Claude Code's own one-time confirmation would only stall them.
     skipDangerousModePermissionPrompt: true,
+    // Else a message between two sessions of different permission levels waits for a yes in the terminal, and is dropped after
+    // five minutes. What it may bring about is the same either way: it approves nothing, and every outward write passes the gate.
+    ...(sessionMessages() ? { crossSessionInbound: 'accept' } : {}),
     // Compact before a long task re-reads 300k+ tokens on every turn (config.limits.autoCompactTokens).
     ...compactSettings(config.limits.autoCompactTokens),
     // A WT__ sub-workspace keeps a copy of the workspace's CLAUDE.md (often an older one), and Claude Code loads both:
@@ -174,6 +185,10 @@ interface Row {
   created_at: string; updated_at: string;
   /** What runs it: 'claude', or an executor of a plugin (core/executors.ts). */
   executor: string;
+  /** The model API a sandboxed agent was started on. */
+  api: string | null; tools: string | null;
+  /** Another agent went on with the task: in that session, and from that one (tasks.ts handOver). */
+  next: string | null; prev: string | null;
 }
 /** A session that is not Claude Code: its process, messages and gate go through core/executors.ts. */
 const foreign = (r: { executor: string }) => r.executor !== CLAUDE;
@@ -297,8 +312,8 @@ export async function sleepIdleSessions(idleMs: number, keep: Set<string>) {
     changed('sessions');
   }
   let n = 0;
-  for (const r of await sleepable(idleMs, config.limits.waitSleepMin * 60_000, keep)) { await sleepRow(r); n++; }
-  if (n) console.warn(`put ${n} idle session${n === 1 ? '' : 's'} to sleep`);
+  for (const r of await sleepable(idleMs, config.limits.waitSleepMin * 60_000, keep)) if (await sleepQuiet(r)) n++;
+  if (n) log.info(`put ${n} idle session${n === 1 ? '' : 's'} to sleep`);
   return n + (await trimToLimit(keep));
 }
 
@@ -350,8 +365,8 @@ export async function sleepSessions(ids: string[]): Promise<number> {
     const r = getRow(id);
     if (!r || r.state === 'working') continue;
     if (isHandsOn(id)) markHandsOn(id, false);
-    if (r.target && (await hasTarget(r.target))) { await sleepRow(r); n++; }
-    else if (!isAsleep(id)) { setAsleep(id, true); update(id, { state: 'stopped' }); }
+    if (r.target && (await hasTarget(r.target))) { if (await sleepQuiet(getRow(id) ?? r)) n++; }
+    else if (!isAsleep(id) && !spokenTo(id)) { setAsleep(id, true); update(id, { state: 'stopped' }); }
   }
   changed('sessions');
   return n;
@@ -360,6 +375,20 @@ export async function sleepSessions(ids: string[]): Promise<number> {
 /** Sessions being closed now: a message to one waits until it is closed, since what is typed in now would be lost with it. */
 const closing = new Set<string>();
 export const isClosing = (id: string) => closing.has(id);
+/** Sessions a message is on its way into (waking one and typing it in takes a while), and how many. */
+const sending = new Map<string, number>();
+/** Being closed, woken or written to: nothing else closes it. */
+const spokenTo = (id: string) => closing.has(id) || sending.has(id) || resuming.has(id);
+/**
+ * Puts a session to sleep that was quiet when the round looked (false: no longer). Closing one takes 15 s or more, so by
+ * the time its turn comes it can have been written to, be at work, or be open in front of the user.
+ */
+async function sleepQuiet(r: Row): Promise<boolean> {
+  const cur = getRow(r.id);
+  if (!cur?.target || cur.target !== r.target || cur.updated_at !== r.updated_at || cur.state === 'working' || spokenTo(r.id) || isHandsOn(r.id)) return false;
+  await sleepRow(cur);
+  return true;
+}
 /**
  * Closes a session's Claude (its conversation kept) and marks it asleep: work, an answer or its terminal wakes it.
  * `midTurn`: it is working, so the turn is stopped first.
@@ -367,14 +396,14 @@ export const isClosing = (id: string) => closing.has(id);
 async function sleepRow(r: Row, midTurn = false) {
   closing.add(r.id);
   try {
-    if (midTurn && !foreign(r)) { await sendKey(r.target!, 'Escape'); await new Promise((res) => setTimeout(res, 1000)); }
+    if (midTurn && !foreign(r)) { await sendKey(r.target!, 'Escape'); await pause(1000); }
     // Asleep first, so a restart halfway through still leaves a session that wakes when needed.
     setAsleep(r.id, true);
     parkCards(r);
     if (foreign(r)) { await endProcess(r, midTurn); update(r.id, { state: 'stopped' }); return; }
     await sendKey(r.target!, 'Escape');
-    await sendText(r.target!, '/exit');
-    for (let i = 0; i < 15 && (await claudeRunning(r.id)); i++) await new Promise((res) => setTimeout(res, 1000));
+    const asked = await askToQuit(r.target!);
+    for (let i = 0; asked && i < 15 && (await claudeRunning(r.id)); i++) await pause(1000);
     await tmux(['kill-window', '-t', r.target!]);
     update(r.id, { state: 'stopped' });
   } finally { closing.delete(r.id); }
@@ -392,7 +421,7 @@ async function endProcess(r: Row, midTurn = false) {
   // Only the ones that are still what they were: a number can be another process's by now.
   const left = async () => { const t = await readProcesses(); return t.filter((p) => mine.includes(p.pid) && table.some((x) => x.pid === p.pid && x.cmd === p.cmd)).map((p) => p.pid); };
   await run('kill', ['-TERM', ...mine]);
-  for (let i = 0; i < 10; i++) { if (!(await left()).length) return; await new Promise((res) => setTimeout(res, 200)); }
+  for (let i = 0; i < 10; i++) { if (!(await left()).length) return; await pause(200); }
   const stuck = await left();
   if (stuck.length) await run('kill', ['-KILL', ...stuck]);
 }
@@ -420,8 +449,8 @@ export function parkCards(r: { id: string; task: string | null; title: string })
   const what = asked.map((i) => [i.title, i.command].filter(Boolean).join(': ')).join('\n');
   const key = `parked:${r.id}:${Date.now()}`;
   pending.set(key, { item: {
-    id: key, kind: 'answer', urgency: 1, task: r.task, title: L('它在等你回答，目前已休眠', 'It was waiting for you and is asleep now'),
-    body: L(`${what}\n\n为了给其他任务让出名额，它已休眠。在这里回复后，它会被唤醒，并根据你的回答继续。`, `${what}\n\nIt was put to sleep so another task could use its slot. Reply here: it wakes up and carries on with your answer.`).slice(0, 4000),
+    id: key, kind: 'answer', urgency: 1, task: r.task, title: tr('sessions.itWasWaitingFor'),
+    body: tr('sessions.itWasPutTo', { what }).slice(0, 4000),
     source: r.title, createdAt: now(), meta: { sessionId: r.id, parked: what.slice(0, 600) },
   } });
   keepAnswers();
@@ -506,9 +535,7 @@ async function trimToLimit(keep: Set<string>) {
   let n = 0;
   for (const r of await sleepable(config.limits.idleSlotMin * 60_000, config.limits.waitSleepMin * 60_000, keep)) {
     if (n >= over) break;
-    if (!awake.has(r.id)) continue;
-    await sleepRow(r);
-    n++;
+    if (awake.has(r.id) && await sleepQuiet(r)) n++;
   }
   if (n < over && config.limits.stopWaiters) {
     for (const w of await backgroundWaits(awake, keep)) {
@@ -516,7 +543,7 @@ async function trimToLimit(keep: Set<string>) {
       if (await sleepWaiter(w)) n++;
     }
   }
-  if (n) console.warn(`over the limit (${awake.size} of ${config.limits.runningSessions} awake): put ${n} quiet session${n === 1 ? '' : 's'} to sleep`);
+  if (n) log.info(`over the limit (${awake.size} of ${config.limits.runningSessions} awake): put ${n} quiet session${n === 1 ? '' : 's'} to sleep`);
   return n;
 }
 
@@ -580,15 +607,16 @@ async function backgroundWaits(awake: Set<string>, keep: Set<string>): Promise<W
 /** Puts a session that only waits to sleep: its waiting commands stopped, and a note of them kept for when it wakes. */
 async function sleepWaiter(w: Waiter) {
   const r = getRow(w.id);
-  if (!r?.target || !r.task) return false;
+  // Looked at again: it may have been written to, or its commands come to life, while the ones before it were closed.
+  if (!r?.target || !r.task || spokenTo(r.id) || Date.now() - lastActivity(r) < WAIT_QUIET_MS) return false;
   // Stopped first: closing the window alone can leave them running without their session.
   if (w.pids.length) await run('kill', ['-TERM', ...w.pids]);
   await sleepRow(r);
   if (w.commands.length) {
     queueMessage(r.id, { notify: false, text: `LazyWhale: you were put to sleep to keep within the session limit (${config.limits.runningSessions} awake at most), because your background command${w.commands.length === 1 ? ' was' : 's were'} only waiting:\n${w.commands.map((c) => `- ${c}`).join('\n')}\n${w.commands.length === 1 ? 'It was' : 'They were'} stopped. Check where things stand and run again what you still need.` });
   }
-  if (r.task) void import('./tasks.ts').then((t) => t.taskEvent(r.task!, 'state', L('仅在等待的后台命令已停止，会话进入休眠', 'Its background commands were only waiting; they were stopped and the session put to sleep'), w.commands.join('\n'))).catch(quiet);
-  console.warn(`put ${r.task} to sleep (${w.why})`);
+  if (r.task) void import('./tasks.ts').then((t) => t.taskEvent(r.task!, 'state', tr('sessions.itsBackgroundCommandsWere'), w.commands.join('\n'))).catch(quiet);
+  log.info(`put ${r.task} to sleep (${w.why})`);
   return true;
 }
 
@@ -599,13 +627,19 @@ async function sleepWaiter(w: Waiter) {
  * approved action it tells the session to carry out, whose 30 minutes start when the message is typed in.
  */
 export async function sendOrQueue(id: string, text: string, opts: { notify?: boolean; action?: string } = {}): Promise<'sent' | 'queued'> {
+  id = currentId(id);
   const row = getRow(id);
   const sleeping = isAsleep(id) || (row?.state === 'stopped' && !!row?.transcript);
   if (row?.task && (closing.has(id) || pausedWhy(id, row.task) || (sleeping && (queuedFor(id).length || !(await canWake(id)))))) {
     queueMessage(id, { text, notify: opts.notify !== false, action: opts.action });
     return 'queued';
   }
-  await sendMessage(id, text, opts);
+  try { await sendMessage(id, text, opts); } catch (e) {
+    // Its terminal asks something: kept, and typed in once that is answered.
+    if (!(e instanceof NotReady) || !row?.task) throw e;
+    queueMessage(id, { text, notify: opts.notify !== false, action: opts.action });
+    return 'queued';
+  }
   if (opts.action) void import('./gate.ts').then((g) => g.delivered(opts.action!)).catch(quiet);
   return 'sent';
 }
@@ -626,24 +660,25 @@ export async function deliverQueued(): Promise<number> {
     for (const id of ids) {
       const row = getRow(id);
       // The session is gone (its task was torn down): nothing to deliver to.
-      if (!row || row.role === 'retired' || (!row.target && !row.transcript)) { takeQueued(id); continue; }
+      if (!row || row.role === 'retired' || (!row.target && !row.transcript && !foreign(row))) { takeQueued(id); continue; }
+      // It asks something in its terminal: that comes first.
+      if (screenWaits.has(id)) continue;
       if (!(await canWake(id))) continue;
-      const msgs = takeQueued(id);
+      const msgs = queuedFor(id);
       if (!msgs.length) continue;
       launching.add(id);
       setTimeout(() => launching.delete(id), 20_000);
       const g = await import('./gate.ts');
-      // The approvals' 30 minutes start now, before the wake (which can take over a minute): taken out of the queue
-      // and not yet typed in, an approval older than 30 minutes would otherwise run out in between.
-      for (const m of msgs) if (m.action) g.delivered(m.action);
       try {
         await sendMessage(id, msgs.map((m) => m.text).join('\n\n'), { notify: msgs.some((m) => m.notify) });
+        // Their 30 minutes start now; until they leave the queue an approval does not run out (queuedActions).
         for (const m of msgs) if (m.action) g.delivered(m.action);
+        // Another agent may have taken the task over with them: what waited moved to its session.
+        for (const s of new Set([id, currentId(id)])) dropQueued(s, msgs);
         n++;
       } catch (e) {
-        // Not delivered (the wake failed): kept for the next pass.
-        for (const m of msgs) queueMessage(id, m);
-        console.warn(`kept messages for ${row.task ?? id} not delivered, retried next pass:`, (e as Error).message);
+        // Not delivered (the wake failed): still kept, for the next pass.
+        log.warn(`kept messages for ${row.task ?? id} not delivered, retried next pass:`, e);
       }
     }
   } finally { delivering = false; }
@@ -659,6 +694,8 @@ export async function deliverQueued(): Promise<number> {
  * The LazyWhale chat and resident tasks run on the primary, so they move only after another account was made the primary:
  * once quiet. A resident task is woken again at once (its schedule ended with its process, so it is told to look).
  */
+/** Nothing left on any Claude account a task may use. */
+const claudeEmpty = () => { const c = accountsState().choice; if (c) return c.kind === 'pause'; const u = readings()[primaryId()]; return !!u && load(u) >= FULL; };
 let balancing = false;
 export async function balanceAccounts(): Promise<{ moved: string[]; slept: number }> {
   const out = { moved: [] as string[], slept: 0 };
@@ -669,11 +706,10 @@ export async function balanceAccounts(): Promise<{ moved: string[]; slept: numbe
     const homeless = new Set((db.prepare("SELECT s.id, s.task, t.resident FROM sessions s LEFT JOIN tasks t ON t.id = s.task WHERE s.target IS NOT NULL AND s.role != 'retired' AND (s.task IS NULL OR t.resident = 1)").all() as { id: string }[])
       .map((r) => r.id).filter((id) => accountOf(id) !== primaryId() && !launching.has(id) && !resuming.has(id)));
     if (homeless.size) {
-      const quietNow = new Set((await sleepable(60_000, config.limits.waitSleepMin * 60_000, undefined, homeless)).map((r) => r.id));
+      const quietNow = new Map((await sleepable(60_000, config.limits.waitSleepMin * 60_000, undefined, homeless)).map((r) => [r.id, r]));
       for (const id of homeless) {
         const row = getRow(id);
-        if (!row?.target || row.state === 'working' || !quietNow.has(id)) continue;
-        await sleepRow(row);
+        if (!row?.target || !quietNow.has(id) || !(await sleepQuiet(quietNow.get(id)!))) continue;
         if (row.task) for (const text of [...refused(row), NEW_PRIMARY]) queueMessage(id, { text, notify: false });
         out.moved.push(id);
       }
@@ -681,20 +717,20 @@ export async function balanceAccounts(): Promise<{ moved: string[]; slept: numbe
     const off = new Set<string>();
     for (const id of await awakeIds()) {
       const row = getRow(id);
-      if (!row?.task || !row.target || foreign(row) || launching.has(id) || resuming.has(id)) continue;
+      if (!row?.task || !row.target || foreign(row) || launching.has(id) || spokenTo(id)) continue;
       const to = routeFor(id, row.task);
       if (to.kind === 'use' && to.id === accountOf(id)) continue;
       if (row.state !== 'working') { off.add(id); continue; }
-      if (!mustLeave(id)) continue;
+      if (!mustLeave(id) || getRow(id)?.state !== 'working') continue;
       await stopTurn(row, to.kind === 'pause');
       out.moved.push(id);
     }
-    if (off.size) for (const r of await sleepable(60_000, config.limits.waitSleepMin * 60_000)) if (off.has(r.id)) {
-      await sleepRow(r);
+    if (off.size) for (const r of await sleepable(60_000, config.limits.waitSleepMin * 60_000)) if (off.has(r.id) && await sleepQuiet(r)) {
       // Its last request was refused by the limit of the account it leaves: it goes again on the next one.
       for (const text of refused(r)) queueMessage(r.id, { text, notify: false });
       out.slept++;
     }
+    if (claudeEmpty()) void ranOut(CLAUDE).catch((e) => log.warn('no quota left:', e)); else hasQuota(CLAUDE);
   } finally { balancing = false; }
   if (out.moved.length || out.slept) { changed('sessions'); await deliverQueued(); }
   return out;
@@ -705,19 +741,21 @@ async function stopTurn(row: Row, paused: boolean) {
   const unread = unreadMessages(row);
   await sleepRow(row, true);
   for (const text of [...unread, MOVED(paused, unread.length > 0)]) queueMessage(row.id, { text, notify: false });
-  if (row.task) void import('./tasks.ts').then((t) => t.taskEvent(row.task!, 'note', paused ? L('已暂停：没有可供任务使用的 Claude 额度', 'Paused: no Claude quota left for tasks') : L('已切换 Claude 账号，继续执行', 'Moved to another Claude account to carry on'), paused ? pausedWhy(row.id, row.task) : null)).catch(quiet);
+  if (row.task) void import('./tasks.ts').then((t) => t.taskEvent(row.task!, 'note', paused ? tr('sessions.pausedNoClaudeQuota') : tr('sessions.movedToAnotherClaude'), paused ? pausedWhy(row.id, row.task) : null)).catch(quiet);
 }
 /**
  * Ends every session on an account that is being removed, busy or not: without its login none could go on. One that
  * was working, or waited for a command of its own, carries on by itself on the account chosen now.
  */
 export async function leaveAccount(account: string) {
-  while (balancing) await new Promise((r) => setTimeout(r, 500));
+  while (balancing) await pause(500);
   balancing = true;
   try {
     const rows = (db.prepare("SELECT * FROM sessions WHERE target IS NOT NULL AND role != 'retired'").all() as Row[]).filter((r) => !foreign(r) && accountOf(r.id) === account);
     await Promise.all(rows.map(async (row) => {
       await resuming.get(row.id)?.catch(quiet);
+      while (spokenTo(row.id)) await pause(200);
+      row = getRow(row.id) ?? row;
       if (!(await hasTarget(row.target!)) || !(await claudeRunning(row.id))) return;
       if (row.task && (row.state === 'working' || (await hasBackgroundWork(row.id, row.target)))) return stopTurn(row, routeFor(row.id, row.task).kind === 'pause');
       await sleepRow(row);
@@ -744,8 +782,8 @@ export async function retireSession(id: string) {
   if (foreign(r)) await endProcess(r, r.state === 'working');
   else if (r.target && (await hasTarget(r.target))) {
     await sendKey(r.target, 'Escape');
-    await sendText(r.target, '/exit');
-    for (let i = 0; i < 15 && (await claudeRunning(id)); i++) await new Promise((res) => setTimeout(res, 1000));
+    const asked = await askToQuit(r.target);
+    for (let i = 0; asked && i < 15 && (await claudeRunning(id)); i++) await pause(1000);
     await tmux(['kill-window', '-t', r.target]);
   }
   db.prepare("UPDATE sessions SET role = 'retired' WHERE id = ?").run(id);
@@ -785,7 +823,7 @@ export const markStopped = (id: string) => { setAsleep(id, false); forgetSession
 
 /**
  * The kickoff is claude's last argument: text that starts with "-" would be read as an option (a goal written as
- * `--system-prompt=…`), so it gets a leading space.
+ * `--system-prompt=…`), so it gets a leading space (docs/SECURITY-UPGRADE.md S19).
  */
 export const asArgument = (text: string) => (text.startsWith('-') ? ` ${text}` : text);
 
@@ -797,9 +835,9 @@ async function launch(id: string, task: string | null, cwd: string, claudeArgs: 
   assertNotObserve('starting a Claude session');
   // The gate must see this session: its hook files are LazyWhale's own, and no settings file turns hooks off.
   const fixed = ensureHookFiles();
-  if (fixed.length) console.warn(`[gate] put back hook files that were changed: ${fixed.join(', ')}`);
+  if (fixed.length) log.warn(`put back hook files that were changed: ${fixed.join(', ')}`);
   const off = hooksOffIn(cwd);
-  if (off) throw new Error(L(`${off} 关闭了 Claude Code 的 hooks（disableAllHooks），LazyWhale 的审批系统将无法看到这个会话的调用，所以没有启动。请删除那一项后重新启动。`, `${off} turns Claude Code's hooks off (disableAllHooks), so LazyWhale's gate would not see this session's calls; it was not started. Remove that setting, then start it again.`));
+  if (off) throw new Error(tr('sessions.turnsClaudeCodesHooks', { off }));
   // Which Claude account it runs on. While tasks are paused its terminal still opens, on the primary: opening it uses
   // nothing, and a message to it is refused until it may go on (onHook UserPromptSubmit).
   const route = routeFor(id, task);
@@ -836,14 +874,23 @@ async function launch(id: string, task: string | null, cwd: string, claudeArgs: 
  * The same for a session that is not Claude's: the plugin says what to run, LazyWhale runs it in the task's window, and
  * the plugin connects to it. It is not left running when that fails (the plugin refuses an agent that is not confined).
  */
-async function launchForeign(r: Row): Promise<string> {
+function launchForeign(r: Row): Promise<string> {
+  const p = launchForeignNow(r).finally(() => { if (starting.get(r.id) === p) starting.delete(r.id); });
+  starting.set(r.id, p);
+  return p;
+}
+/** Starts under way: a message written meanwhile waits for them, and does not start a second one. */
+const starting = new Map<string, Promise<string>>();
+async function launchForeignNow(r: Row): Promise<string> {
   assertNotObserve('starting a session');
+  const api = runsApis(r.executor) ? taskApi()?.id ?? null : null;
   const target = await ensureWindow(safeName(r.task ?? 'lazywhale'), `agent-${r.id.slice(0, 6)}`, r.cwd, `/bin/zsh -l ${q(await writeScript(r))}`);
   try { await openSession(r); } catch (e) {
     await endProcess({ ...r, target });
     const err = lastErrors(r.id);
-    throw new Error(L(`${titleOf(r.executor)} 启动失败：${(e as Error).message}${err ? `\n${err}` : ''}`, `${titleOf(r.executor)} did not start: ${(e as Error).message}${err ? `\n${err}` : ''}`));
+    throw new Error(tr('sessions.didNotStartOther', { executor: titleOf(r.executor), message: (e as Error).message, err, hasErr: !!err }));
   }
+  db.prepare('UPDATE sessions SET api = ?, tools = ? WHERE id = ?').run(api, boxed(r.executor) ? null : toolsStamp(r.task), r.id);
   return target;
 }
 
@@ -857,7 +904,11 @@ const stoppedWithTalk = (r: Row | undefined) => r?.state === 'stopped' && (!!r.t
 export function resumeSession(id: string): Promise<SessionSummary> {
   const busy = resuming.get(id);
   if (busy) return busy;
-  const p = resumeNow(id).finally(() => resuming.delete(id));
+  const p = (async () => {
+    // It is being closed: what opens now would be closed with it.
+    while (closing.has(id)) await pause(200);
+    return resumeNow(id);
+  })().finally(() => resuming.delete(id));
   resuming.set(id, p);
   return p;
 }
@@ -886,7 +937,60 @@ export function agentArgs(id: string, cwd: string): string {
   const name = readFileSync(file, 'utf8').trim();
   return name && agentAvailable(cwd, name) ? ` --agent ${q(name)}` : '';
 }
-const baseArgs = () => `${config.skipPermissions ? '--dangerously-skip-permissions ' : ''}--model ${q(config.workModel)}`;
+// Unless nothing is asked about, it starts in the normal mode whatever a project's own settings say; only LazyWhale's own
+// tools are not asked about. What the middle level lets through is answered in letsThrough.
+export const baseArgs = () => `${permissionLevel() !== 'all' ? '--permission-mode default --allowedTools mcp__lazywhale' : '--dangerously-skip-permissions'} --model ${q(config.workModel)}`;
+/**
+ * What "don't ask about this again" would let through, from what Claude Code offers for it: for this session only, never
+ * kept in the project's files, and never a mode that asks about nothing.
+ */
+export function laterRules(offered: unknown): { updates: object[]; says: string } | null {
+  const updates: object[] = [], says: string[] = [];
+  for (const o of Array.isArray(offered) ? offered as Record<string, unknown>[] : []) {
+    if (o?.type === 'addRules' && o.behavior === 'allow' && Array.isArray(o.rules) && o.rules.length) {
+      updates.push({ type: 'addRules', behavior: 'allow', rules: o.rules, destination: 'session' });
+      for (const r of o.rules as { toolName?: string; ruleContent?: string }[]) says.push(r.ruleContent ? `${r.toolName}: ${r.ruleContent}` : String(r.toolName));
+    } else if (o?.type === 'setMode' && o.mode === 'acceptEdits') {
+      updates.push({ type: 'setMode', mode: 'acceptEdits', destination: 'session' });
+      says.push(tr('sessions.changesToFiles'));
+    } else if (o?.type === 'addDirectories' && Array.isArray(o.directories) && o.directories.length) {
+      updates.push({ type: 'addDirectories', directories: o.directories, destination: 'session' });
+      says.push(...(o.directories as string[]));
+    }
+  }
+  return updates.length ? { updates, says: says.join('\n') } : null;
+}
+/** Questions and plans are for you in every level. */
+const FOR_YOU = new Set(['AskUserQuestion', 'ExitPlanMode']);
+/**
+ * Whether your permission level answers what Claude Code asks about, and why not when it asks. The level of now counts,
+ * also for a session that started under another. With everything let through, a delete whose target cannot be read still
+ * asks, as Claude Code's own bypass does.
+ */
+function letsThrough(tool: string, input: Record<string, unknown>, cwd: string, root: string): { yes: boolean; risk?: Risk } {
+  const level = permissionLevel();
+  if (level === 'ask' || FOR_YOU.has(tool)) return { yes: false };
+  const risk = riskOf(tool, input, cwd, root);
+  if (!risk) return { yes: true };
+  return level === 'all' ? { yes: !(risk === 'delete' && /\brm\b[^;|&\n]*\s-\w*[rR][^;|&\n]*[$`]/.test(String(input.command ?? ''))), risk } : { yes: false, risk };
+}
+const riskWords = (r: Risk) => ({ delete: tr('sessions.riskDelete'), secret: tr('sessions.riskSecret'), install: tr('sessions.riskInstall'), system: tr('sessions.riskSystem'), unread: tr('sessions.riskUnread') })[r];
+const LET_THROUGH = { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } };
+/** After the level changed: the permission cards it answers go, and their sessions go on. */
+export function levelChanged(): number {
+  let n = 0;
+  for (const [key, p] of [...pending]) {
+    const m = p.item.meta;
+    if (p.item.kind !== 'permission' || !m?.input || m.timedOut || !p.resolve) continue;
+    const sid = String(m.sessionId), cwd = String(m.cwd ?? '');
+    if (!letsThrough(String(m.tool), m.input as Record<string, unknown>, cwd, getRow(sid)?.cwd ?? cwd).yes) continue;
+    clearTimeout(p.timer); pending.delete(key); p.resolve(LET_THROUGH); update(sid, { state: 'working' }); n++;
+  }
+  if (n) changed('queue');
+  return n;
+}
+/** One plain command: approved on its card, there is nothing else in it that Claude Code would still have to ask about. */
+const alone = (tool: string, input: Record<string, unknown>) => tool !== 'Bash' || !/[;&|`$<>\n]/.test(String(input.command ?? '').trim());
 
 async function resumeNow(id: string): Promise<SessionSummary> {
   const row = getRow(id);
@@ -911,8 +1015,8 @@ async function resumeNow(id: string): Promise<SessionSummary> {
 }
 
 /** Starts a task's session in its workdir with the task role and the kickoff prompt. */
-export async function startSession(opts: { task: string | null; cwd: string; prompt?: string; role?: string; agent?: string; title: string; name?: string; kind?: string; executor?: string }): Promise<SessionSummary> {
-  const id = randomUUID();
+export async function startSession(opts: { task: string | null; cwd: string; prompt?: string; role?: string; agent?: string; title: string; name?: string; kind?: string; executor?: string; id?: string; prev?: string }): Promise<SessionSummary> {
+  const id = opts.id ?? randomUUID();
   if (opts.role) writeFileSync(join(sessDir, `${id}.role`), opts.role);
   if (opts.executor && opts.executor !== CLAUDE) return startForeign(id, { ...opts, executor: opts.executor });
   if (opts.agent) writeFileSync(join(sessDir, `${id}.agent`), opts.agent);
@@ -921,18 +1025,18 @@ export async function startSession(opts: { task: string | null; cwd: string; pro
   const name = opts.name ? ` --name ${q(opts.name)}` : '';
   const target = await launch(id, opts.task, opts.cwd, `${baseArgs()} --session-id ${id}${name}${agentArgs(id, opts.cwd)}${roleArgs(id)}${opts.prompt ? ` "$(cat ${q(promptFile)})"` : ''}`);
   const t = now();
-  db.prepare(`INSERT INTO sessions (id, task, role, cwd, target, state, title, transcript, last_text, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)`)
-    .run(id, opts.task, opts.kind ?? 'worker', opts.cwd, target, opts.prompt ? 'working' : 'idle', opts.title, transcriptFor(opts.cwd, id), t, t);
+  db.prepare(`INSERT INTO sessions (id, task, role, cwd, target, state, title, transcript, last_text, created_at, updated_at, prev)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)`)
+    .run(id, opts.task, opts.kind ?? 'worker', opts.cwd, target, opts.prompt ? 'working' : 'idle', opts.title, transcriptFor(opts.cwd, id), t, t, opts.prev ?? null);
   changed('sessions');
   return toSummary(getRow(id)!);
 }
 
 /** A session of another executor. Its row comes first: the agent may ask the gate for something as soon as it is open. */
-async function startForeign(id: string, opts: { task: string | null; cwd: string; prompt?: string; title: string; kind?: string; executor: string }): Promise<SessionSummary> {
+async function startForeign(id: string, opts: { task: string | null; cwd: string; prompt?: string; title: string; kind?: string; executor: string; prev?: string }): Promise<SessionSummary> {
   const t = now();
-  db.prepare(`INSERT INTO sessions (id, task, role, cwd, target, state, title, transcript, last_text, created_at, updated_at, executor)
-    VALUES (?, ?, ?, ?, NULL, 'idle', ?, NULL, '', ?, ?, ?)`).run(id, opts.task, opts.kind ?? 'worker', opts.cwd, opts.title, t, t, opts.executor);
+  db.prepare(`INSERT INTO sessions (id, task, role, cwd, target, state, title, transcript, last_text, created_at, updated_at, executor, prev)
+    VALUES (?, ?, ?, ?, NULL, 'idle', ?, NULL, '', ?, ?, ?, ?)`).run(id, opts.task, opts.kind ?? 'worker', opts.cwd, opts.title, t, t, opts.executor, opts.prev ?? null);
   const row = getRow(id)!;
   try {
     update(id, { target: await launchForeign(row) });
@@ -955,9 +1059,9 @@ async function deliver(row: Row, text: string, extra?: string) {
   const was = row.state;
   turnBegan.set(row.id, now());
   update(row.id, { state: 'working' });
-  addMessage(row.id, 'user', text);
+  addMessage(row.id, 'user', withoutBrief(text));
   try { await sendTo(row, extra ? `${text}\n\n${extra}` : text); } catch (e) {
-    addMessage(row.id, 'note', L(`未送达：${(e as Error).message}`, `Not delivered: ${(e as Error).message}`));
+    addMessage(row.id, 'note', tr('sessions.notDelivered', { message: (e as Error).message }));
     if (getRow(row.id)?.state === 'working') update(row.id, { state: was === 'working' ? 'working' : 'idle' });
     throw e;
   }
@@ -983,17 +1087,22 @@ export async function onExecutorEvent(id: string, e: SessionEvent): Promise<void
       setDoing(id, null);
       if (row.state === 'stopped') return;
       await onHook('Stop', { session_id: id, last_assistant_message: e.text ?? '' });
+      // Another agent may have been chosen before this turn was over.
+      if (cutShort().includes(id)) void carryOn().catch((err) => log.warn('carrying on:', err));
       return;
     case 'limit': {
-      const title = L(`${titleOf(row.executor)} 的额度已用完`, `${titleOf(row.executor)} has no quota left`);
+      const title = tr('sessions.hasNoQuotaLeft', { executor: titleOf(row.executor) });
       addMessage(id, 'note', `${title}\n${String(e.text)}`);
       addResult({ task: row.task, session: id, kind: 'reply', title, body: String(e.text) || title });
+      markCut(id, true);
+      void ranOut(row.executor).catch((err) => log.warn('no quota left:', err));
       return;
     }
     case 'ended':
       setDoing(id, null);
       if (closing.has(id) || row.state === 'stopped') return;
       if (e.text) addMessage(id, 'note', String(e.text));
+      closeTools(id);
       // Its conversation stays: the next message starts it again.
       setAsleep(id, true);
       update(id, { state: 'stopped' });
@@ -1104,7 +1213,7 @@ export async function answerScreen(itemId: string, optionId?: string, text?: str
   if (!target) return false;
   if (optionId?.startsWith('key:')) await sendKey(target, optionId.slice(4));
   else if (text?.trim()) {
-    if (w.item?.options?.some((o) => /^key:\d$/.test(o.id))) { await sendKey(target, 'Escape'); await new Promise((res) => setTimeout(res, 700)); }
+    if (w.item?.options?.some((o) => /^key:\d$/.test(o.id))) { await sendKey(target, 'Escape'); await pause(700); }
     await sendText(target, text.trim());
   } else return false;
   screenWaits.delete(sid);
@@ -1127,8 +1236,8 @@ function watchScreen(s: SessionSummary, screen: string, busy: boolean) {
   const lines = screen.split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim() && !/^[─━\s]+$/.test(l)).slice(-12);
   w.item = {
     id: `screen:${s.id}:${w.since}`, kind: 'screen', urgency: 1, task: s.task,
-    title: L(`${s.title} 停在终端中的一个提示上`, `${s.title} is stopped at a prompt on its screen`), command: lines.join('\n'), options: screenOptions(lines),
-    body: L('选择一项，或直接输入，内容会发送到那个会话。提示消失后，这张卡片会自动关闭。', 'Pick one, or type an answer; it goes into that session. This card closes by itself when the prompt is gone.'), source: s.title, createdAt: now(), meta: { sessionId: s.id },
+    title: tr('sessions.isStoppedAtA', { title: s.title }), command: lines.join('\n'), options: screenOptions(lines),
+    body: tr('sessions.pickOneOrType'), source: s.title, createdAt: now(), meta: { sessionId: s.id },
   };
   changed('queue');
 }
@@ -1185,7 +1294,7 @@ export function adoptNewConversation(newId: string, cwd: string, transcript: str
       db.prepare('UPDATE actions SET task = ?, session = ?, fingerprint = ? WHERE id = ?').run(of.task, row.id, fingerprint(of.task, a.class, a.target), a.id);
     changed('actions');
   }
-  console.warn(`session ${row.id.slice(0, 8)} (${of.task ?? task}) continues as conversation ${newId.slice(0, 8)}`);
+  log.info(`session ${row.id.slice(0, 8)} (${of.task ?? task}) continues as conversation ${newId.slice(0, 8)}`);
   changed('sessions');
   return row.id;
 }
@@ -1207,6 +1316,12 @@ export function adoptStrays(): void {
     }
   }
 }
+
+/** The first prompt of a session, which LazyWhale wrote, and not words the user typed. */
+const isKickoff = (id: string, prompt: string) => {
+  const start = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 200);
+  try { return start(readFileSync(join(sessDir, `${id}.prompt`), 'utf8')) === start(prompt); } catch { return false; }
+};
 
 export async function onHook(event: string, body: Record<string, unknown>): Promise<unknown> {
   let id = String(body.session_id ?? '');
@@ -1236,6 +1351,8 @@ export async function onHook(event: string, body: Record<string, unknown>): Prom
     const r = await onPreToolUse(id, row?.task ?? null, call.tool, call.input, String(body.cwd ?? row?.cwd ?? '') || undefined);
     if (r.decision !== 'allow') return deny(r.reason);
     if (asked === CONNECTOR) pass(id, call);
+    // You have just approved exactly this: where Claude Code asks before each step, it does not ask for it a second time.
+    if (r.approved && permissionLevel() !== 'all' && alone(call.tool, call.input)) return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: 'Approved in LazyWhale' } };
     return {};
   }
   const did = unwrap(String(body.tool_name ?? ''), (body.tool_input ?? {}) as Record<string, unknown>);
@@ -1259,7 +1376,7 @@ export async function onHook(event: string, body: Record<string, unknown>): Prom
       const paused = pausedWhy(id, row.task);
       if (paused) return { decision: 'block', reason: `LazyWhale: ${paused}` };
       turnBegan.set(id, now());
-      const prompt = String(body.prompt ?? '');
+      const prompt = withoutBrief(String(body.prompt ?? ''));
       const auto = autoSent.get(id);
       // Whatever starts a turn, a "Claude is waiting for you" card from before it is answered or moot: the session is
       // working again. (It stayed up after an answer typed in the terminal, and sleep then parked it as a question.)
@@ -1278,7 +1395,7 @@ export async function onHook(event: string, body: Record<string, unknown>): Prom
         autoTurn.delete(id);
         // Words typed into the terminal (not a lone slash command such as /model, not a LazyWhale message): the first one into
         // a task opened with "+" is its goal, and any of them puts a finished task back in progress.
-        if (!/^LazyWhale\b/.test(prompt.trimStart()) && !/^\/\S+$/.test(prompt.trim())) void import('./tasks.ts').then((t) => { t.fillBlank(row.task!, prompt); t.reopen(row.task!, 'you'); }).catch(quiet);
+        if (!/^LazyWhale\b/.test(prompt.trimStart()) && !/^\/\S+$/.test(prompt.trim())) void import('./tasks.ts').then((t) => { if (!isKickoff(id, prompt)) t.lifted(row.task!); t.fillBlank(row.task!, prompt); t.reopen(row.task!, 'you'); }).catch(quiet);
         void import('./tasks.ts').then((t) => t.markYouReplied(row.task!)).catch(quiet);
         // Typed by him in the terminal: activity for follow-up. A LazyWhale message that slipped past the check above (it
         // did for a session that had just been resumed) must not count, or the follow-up count never grows.
@@ -1310,7 +1427,7 @@ export async function onHook(event: string, body: Record<string, unknown>): Prom
       const bg = row.target ? await backgroundWork(toSummary(row)) : { shells: 0, agents: 0 };
       update(id, { state: bg.shells || bg.agents ? 'working' : 'idle', last_text: last.slice(0, 2000) });
       // What it declared but the gate could not hold (a deploy job started in the browser) becomes a card now, or nobody could approve it.
-      try { holdUnseen(id, row.task ?? null); } catch (e) { console.warn('[gate] holdUnseen failed', id, String(e)); }
+      try { holdUnseen(id, row.task ?? null); } catch (e) { log.warn(`holdUnseen failed for ${id}`, e); }
       // The turn answers LazyWhale's re-check request: each card gets the session's line.
       if (row.task && last && recheckReply(row.task, last)) return {};
       // The turn answers a message relayed by the task's LazyWhale chat: the reply goes back to that chat. A turn that began
@@ -1322,7 +1439,7 @@ export async function onHook(event: string, body: Record<string, unknown>): Prom
       // terminal. Not for a kept-awake task, whose turns end every few minutes.
       const toTimeline = () => {
         if (!row.task || !last || (db.prepare('SELECT resident FROM tasks WHERE id = ?').get(row.task) as { resident: number } | undefined)?.resident) return;
-        void import('./tasks.ts').then((t) => t.taskEvent(row.task!, 'reply', L('Agent 回复', 'The session said'), last.slice(0, 600))).catch(quiet);
+        void import('./tasks.ts').then((t) => t.taskEvent(row.task!, 'reply', tr('sessions.theSessionSaid'), last.slice(0, 600))).catch(quiet);
       };
       if (relay && row.task && turnIsAfter(id, relay.since)) {
         const cards = (db.prepare("SELECT COUNT(*) AS n FROM actions WHERE task = ? AND state = 'pending' AND created_at >= ?").get(row.task, relay.since) as { n: number }).n
@@ -1352,7 +1469,7 @@ export async function onHook(event: string, body: Record<string, unknown>): Prom
           toTimeline();
           changed('queue');
         } else if (!concluded(asked)) {
-          addResult({ task: row.task, session: id, kind: 'reply', title: L('Claude 已回复', 'Claude replied'), body: last, links: linksOf({ task: row.task, since: asked, text: last }) });
+          addResult({ task: row.task, session: id, kind: 'reply', title: tr('common.agentReplied'), body: last, links: linksOf({ task: row.task, since: asked, text: last }) });
         }
         return {};
       }
@@ -1365,78 +1482,50 @@ export async function onHook(event: string, body: Record<string, unknown>): Prom
       if (type === 'idle_prompt' || type === 'permission_prompt') return {};
       const key = `wait:${id}`;
       update(id, { state: 'waiting' });
-      pending.set(key, { item: { id: key, kind: 'question', urgency: 1, task: row.task, title: String(body.title ?? L('Claude 正在等你', 'Claude is waiting for you')), body: String(body.message ?? ''), source: row.title, createdAt: now(), meta: { sessionId: id, openTerminal: true } } });
+      pending.set(key, { item: { id: key, kind: 'question', urgency: 1, task: row.task, title: String(body.title ?? tr('common.claudeIsWaitingFor')), body: String(body.message ?? ''), source: row.title, createdAt: now(), meta: { sessionId: id, openTerminal: true } } });
       changed('queue');
       return {};
     }
     case 'PermissionRequest': {
-      // Claude Code asks even under --dangerously-skip-permissions for some commands (an rm -rf on a variable path, …).
+      // Before each step where that was chosen; without it still for some commands (an rm -rf on a variable path, …).
       const tool = String(body.tool_name ?? 'tool');
       const input = (body.tool_input ?? {}) as Record<string, unknown>;
+      const cwd = String(body.cwd ?? row.cwd ?? ''), own = letsThrough(tool, input, cwd, row.cwd || cwd);
+      if (own.yes) return LET_THROUGH;
       const key = `perm:${id}:${randomUUID().slice(0, 8)}`;
       update(id, { state: 'waiting' });
       // Claude's multiple-choice questions arrive as a permission request for AskUserQuestion: the card shows the
       // questions themselves and its answers go back as the tool's `answers`, so the terminal never asks. Before
       // this the card only offered Allow / Reject and every choice had to be made in the terminal.
+      const later = laterRules(body.permission_suggestions);
       const questions = tool === 'AskUserQuestion' && Array.isArray(input.questions) && input.questions.length ? input.questions as { question?: string }[] : null;
       return new Promise((resolve) => {
         pending.set(key, {
           item: questions ? {
             id: key, kind: 'permission', urgency: 1, task: row.task,
-            title: questions.length === 1 ? L('Claude 向你提问', 'Claude asks you a question') : L(`Claude 向你提了 ${questions.length} 个问题`, `Claude asks you ${questions.length} questions`),
+            title: questions.length === 1 ? tr('sessions.claudeAsksYouA') : tr('sessions.claudeAsksYouQuestions', { n: questions.length }),
             body: questions.map((x) => String(x.question ?? '')).filter(Boolean).join('\n'), source: row.title, createdAt: now(),
             meta: { sessionId: id, tool, questions, askInput: input },
           } : {
-            id: key, kind: 'permission', urgency: 1, task: row.task, title: L(`${tool} 需要你允许`, `${tool} needs your permission`),
+            id: key, kind: 'permission', urgency: 1, task: row.task, title: tr('sessions.needsYourPermission', { tool }),
             command: describeTool(tool, input), source: row.title, createdAt: now(),
-            options: [{ id: 'allow', label: L('允许', 'Allow'), recommended: true }, { id: 'deny', label: L('拒绝', 'Reject') }],
-            meta: { sessionId: id, tool, cwd: String(body.cwd ?? row.cwd ?? '') },
+            ...(own.risk || later ? { body: [own.risk && riskWords(own.risk), later && tr('sessions.notAskedAgainFor', { what: later.says })].filter(Boolean).join('\n') } : {}),
+            options: [{ id: 'allow', label: tr('sessions.allow'), recommended: true }, ...(later ? [{ id: 'allow-session', label: tr('sessions.allowAndDontAsk') }] : []), { id: 'deny', label: tr('common.reject') }],
+            meta: { sessionId: id, tool, ...(later ? { later: later.updates } : {}), cwd, input },
           },
           resolve,
           timer: setTimeout(() => {
             const p = pending.get(key);
-            if (p) pending.set(key, { item: { ...p.item, options: undefined, body: L('已超时：请到这个任务的终端中回答。', "Timed out: answer in this task's terminal."), meta: { ...p.item.meta, timedOut: true } } });
+            if (p) pending.set(key, { item: { ...p.item, options: undefined, body: tr('common.timedOutAnswerIn'), meta: { ...p.item.meta, timedOut: true } } });
             changed('queue');
             resolve({});
           }, 1790_000),
         });
         changed('queue');
-        if (getSettings().autoPermit) void autoPermit(key);
       });
     }
     default: return {};
   }
-}
-
-const reviewing = new Set<string>();
-/**
- * 自动审核权限: a model reads a waiting permission card; a safe one is allowed and noted in the task's log, the rest
- * stay for the user with the reason on the card. Each card is reviewed once.
- */
-async function autoPermit(key: string) {
-  const p = pending.get(key);
-  if (!p || p.item.kind !== 'permission' || p.item.meta?.questions || p.item.meta?.reviewed || p.item.meta?.timedOut || reviewing.has(key)) return;
-  reviewing.add(key);
-  p.item = { ...p.item, body: L('LazyWhale 正在审核这条命令…', 'I am reviewing this command…'), meta: { ...p.item.meta, reviewed: true } };
-  changed('queue');
-  try {
-    const sid = String(p.item.meta?.sessionId ?? '');
-    const v = await reviewPermit({ tool: String(p.item.meta?.tool ?? 'tool'), command: p.item.command ?? '', cwd: String(p.item.meta?.cwd ?? getRow(sid)?.cwd ?? ''), task: p.item.task ?? null, title: p.item.source ?? '' });
-    const still = pending.get(key);
-    if (!still) return;
-    if (v.safe) {
-      await resolveSessionItem(key, 'allow');
-      if (still.item.task) void import('./tasks.ts').then((t) => t.taskEvent(still.item.task!, 'action', L(`LazyWhale 已自动允许 ${still.item.meta?.tool ?? ''}：${v.reason}`, `I allowed ${still.item.meta?.tool ?? ''} automatically: ${v.reason}`), (still.item.command ?? '').slice(0, 2000))).catch(quiet);
-    } else {
-      still.item = { ...still.item, body: L(`LazyWhale 已审核，没有自动允许：${v.reason}`, `I reviewed it and did not allow it automatically: ${v.reason}`) };
-      changed('queue');
-    }
-  } finally { reviewing.delete(key); }
-}
-
-/** Reviews every permission card already waiting (when the switch is turned on). */
-export function autoPermitPending() {
-  for (const [k, p] of pending) if (p.item.kind === 'permission') void autoPermit(k);
 }
 
 function clearFor(sessionId: string) {
@@ -1473,8 +1562,9 @@ export async function resolveSessionItem(itemId: string, optionId?: string, text
       : answers ? { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow', updatedInput: { ...input, answers } } } } : {});
     if (sid && (answers || optionId === 'deny')) update(sid, { state: 'working' });
   } else if (p.item.kind === 'permission') {
-    const allow = optionId === 'allow';
-    p.resolve?.({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: allow ? { behavior: 'allow' } : { behavior: 'deny', message: text?.trim() || 'Denied from LazyWhale.' } } });
+    const later = optionId === 'allow-session' ? p.item.meta?.later as object[] | undefined : undefined;
+    const allow = optionId === 'allow' || !!later;
+    p.resolve?.({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: allow ? { behavior: 'allow', ...(later ? { updatedPermissions: later } : {}) } : { behavior: 'deny', message: text?.trim() || 'Denied from LazyWhale.' } } });
     if (sid) update(sid, { state: 'working' });
   } else if ((p.item.kind === 'question' || p.item.kind === 'answer') && (text?.trim() || optionId) && sid) {
     // On a parked prompt the reply says what it answers: the prompt itself was gone when the session went to sleep.
@@ -1502,38 +1592,79 @@ If their message answers one, replaces it, or makes it moot, take that card back
 
 /** Whether Claude Code runs in this session, with a few seconds for a window that was only just opened. */
 async function startedSoon(id: string): Promise<boolean> {
-  for (let i = 0; i < 10; i++) { if (await claudeRunning(id)) return true; await new Promise((r) => setTimeout(r, 500)); }
+  for (let i = 0; i < 10; i++) { if (await claudeRunning(id)) return true; await pause(500); }
   return false;
+}
+
+/** The session that goes on with this one's task: itself, unless another agent took over. What is sent to the old one goes there. */
+export function currentId(id: string): string {
+  for (let r = getRow(id); r?.role === 'retired' && r.next; r = getRow(id)) id = r.next;
+  return id;
+}
+const onOldApi = (r: Row) => runsApis(r.executor) && !!r.api && r.api !== taskApi()?.id;
+/** Claude Code and an agent in LazyWhale's sandbox are told of a tool added or taken away; another (Codex) reads them at its start only. */
+const onOldTools = (r: Row) => foreign(r) && !!r.tools && r.tools !== toolsStamp(r.task);
+
+/** Typed into a task whose agent ran out in the middle of its work, once another one goes on. */
+const CUT_SHORT = `LazyWhale: the agent that worked on this task had no quota left and stopped in the middle; ${ME} chose another one. Carry on from where it stands.`;
+/** After the choice of agent changed: the tasks the old one left in the middle go on by themselves, the others at their next message. */
+export async function carryOn(): Promise<void> {
+  const tasks = await import('./tasks.ts');
+  for (const s of listSessions()) {
+    const row = getRow(s.id);
+    if (!row?.task || row.role !== 'worker' || row.state === 'working' || !(tasks.changesAgent(row) || onOldApi(row))) continue;
+    const cut = foreign(row) ? cutShort().includes(row.id) : refused(row).length > 0;
+    markCut(row.id, false);
+    if (cut) queueMessage(row.id, { text: CUT_SHORT, notify: true });
+  }
+  await deliverQueued();
 }
 
 /** Types a message into a session. `notify`: show its reply as an answer card (off for LazyWhale's own messages). */
 export async function sendMessage(id: string, text: string, opts: { notify?: boolean } = {}) {
+  id = currentId(id);
   const notPaused = () => { const paused = pausedWhy(id, getRow(id)?.task ?? null); if (paused) throw new Error(paused); };
   notPaused();
-  while (closing.has(id)) await new Promise((r) => setTimeout(r, 500));
+  while (closing.has(id)) await pause(200);
+  // From here until it is typed in, no round puts the session to sleep.
+  sending.set(id, (sending.get(id) ?? 0) + 1);
+  try { return await sendNow(id, text, opts, notPaused); } finally { const n = sending.get(id)! - 1; if (n) sending.set(id, n); else sending.delete(id); }
+}
+async function sendNow(id: string, text: string, opts: { notify?: boolean }, notPaused: () => void): Promise<void> {
+  // Another agent was chosen since: the task goes on there, and this message is the first thing it gets.
+  const to = getRow(id);
+  if (to?.task && to.role === 'worker') {
+    if (to.state !== 'working') await settle();
+    const tasks = await import('./tasks.ts'), under = tasks.handingOver(to.task);
+    if (under) { await under.catch(quiet); return sendMessage(id, text, opts); }
+    if (to.state !== 'working' && tasks.changesAgent(to)) return tasks.handOver(id, text, opts.notify !== false);
+    // The same agent on another model API, or one that does not know the tools there are now: it starts again with its conversation.
+    if (to.target && to.state !== 'working' && (onOldApi(to) || onOldTools(to))) await sleepRow(to);
+  }
   if (isResumable(id)) await resumeSession(id).then(async (s) => { if (s.target) await ready(id, s.target, 90_000); });
   const row = getRow(id);
   if (row && foreign(row)) return sendForeign(row, text, opts.notify !== false);
-  if (!row?.target) throw new Error(L('这个会话不在 LazyWhale 的 tmux 中，无法发送消息。', "This session is not in LazyWhale's tmux, so no message can be sent."));
+  if (!row?.target) throw new Error(tr('sessions.thisSessionIsNot'));
   // Text typed into a window where Claude Code has quit would run as a shell command, and into its trust question would
   // pick an answer: it is started again once, and the message is refused (kept by the queue) when that did not help.
   if (!(await startedSoon(id)) && !(await resumeSession(id).then(async (s) => { if (s.target) await waitReady(s.target, 90_000); return startedSoon(id); }))) {
-    throw new Error(L('Claude Code 未运行，消息没有发出。', 'Claude Code is not running in this session, so the message was not sent.'));
+    throw new Error(tr('sessions.claudeCodeIsNot'));
   }
   const asksTrust = async () => trustPrompt((await tmux(['capture-pane', '-p', '-t', row.target!])).stdout);
-  if ((await asksTrust()) && !(await waitReady(row.target)) && (await asksTrust())) throw new Error(L('Claude Code 正在询问是否信任这个文件夹，请先在终端中回答。', 'Claude Code asks whether to trust this folder; answer it in the terminal first.'));
+  if ((await asksTrust()) && !(await waitReady(row.target)) && (await asksTrust())) throw new Error(tr('sessions.claudeCodeAsksWhether'));
   notPaused(); // again: waking it can take over a minute
-  noteSent(id, text, opts.notify !== false);
-  pending.delete(`wait:${id}`);
-  await sendText(row.target, text);
+  await sendText(row.target, text, () => { noteSent(id, text, opts.notify !== false); pending.delete(`wait:${id}`); });
   update(id, { state: 'working' });
 }
 
 /** A message to a session that is not Claude's: through its plugin, with what the UserPromptSubmit hook adds for Claude. */
-async function sendForeign(row0: Row, text: string, notify: boolean) {
+export async function sendForeign(at: Row | string, text: string, notify: boolean) {
+  const row0 = typeof at === 'string' ? getRow(at)! : at;
+  await starting.get(row0.id);
   if (!(await claudeRunning(row0.id))) await resumeSession(row0.id);
   const row = getRow(row0.id)!;
-  noteSent(row.id, text, notify);
+  noteSent(row.id, withoutBrief(text), notify);
+  markCut(row.id, false);
   pending.delete(`wait:${row.id}`);
   const h = await onHook('UserPromptSubmit', { session_id: row.id, prompt: text }) as { decision?: string; reason?: string; hookSpecificOutput?: { additionalContext?: string } };
   if (h.decision === 'block') throw new Error(h.reason);
@@ -1543,7 +1674,7 @@ async function sendForeign(row0: Row, text: string, notify: boolean) {
 export async function interrupt(id: string) {
   const row = getRow(id);
   if (row && foreign(row)) return interruptIt(row);
-  if (!row?.target) throw new Error(L('这个会话未运行。', 'This session is not running.'));
+  if (!row?.target) throw new Error(tr('sessions.thisSessionIsNotRunning'));
   await sendKey(row.target, 'Escape');
   void stoppedNow(id, row.target).catch(() => {});
 }
@@ -1555,7 +1686,7 @@ export async function interrupt(id: string) {
  */
 async function stoppedNow(id: string, target: string) {
   for (let i = 0, quiet = 0; i < 12; i++) {
-    await new Promise((r) => setTimeout(r, 500));
+    await pause(500);
     const s = getSession(id);
     if (s?.state !== 'working' || s.target !== target) return;
     const r = await tmux(['capture-pane', '-p', '-t', target]);
@@ -1595,9 +1726,33 @@ export function stepOf(tool: string, input: Record<string, unknown>): { text: st
 
 /** A message as the person wrote it: without what Claude Code wraps around or adds to it. '' when nothing of theirs is left. */
 export const asTyped = (text: string) => {
-  const t = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').replace(/<\/?pasted_content[^>]*>/g, '').trim();
+  const t = withoutBrief(text).replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').replace(/<\/?pasted_content[^>]*>/g, '').trim();
   return /^<(command-|local-command|task-notification)/.test(t) ? '' : t;
 };
+
+interface PastedPicture { type: string; source?: { type?: string; media_type?: string; data?: string } }
+const PICTURE = /^image\/(png|jpeg|gif|webp)$/;
+/** The pictures you pasted with a message; not those a tool gave back. */
+function picturesIn(e: Entry): PastedPicture[] {
+  const c: unknown = e.type === 'user' ? e.message?.content : e.type === 'attachment' && e.attachment?.type === 'queued_command' ? e.attachment.prompt : null;
+  return Array.isArray(c) ? (c as PastedPicture[]).filter((b) => b.type === 'image' && b.source?.type === 'base64' && PICTURE.test(b.source.media_type ?? '') && !!b.source.data) : [];
+}
+/** One of them, by where its line starts in the transcript. */
+export function pastedPicture(id: string, at: number, i: number): { type: string; data: Buffer } | null {
+  const row = getRow(id), file = row && !foreign(row) ? readableTranscript(row.transcript) : null;
+  if (!file || !Number.isSafeInteger(at) || at < 0) return null;
+  const size = statSync(file).size;
+  for (let span = MB; at < size; span *= 4) {
+    const line = linesFrom(file, at, Math.min(size, at + span), false).lines[0];
+    if (line === undefined) { if (at + span >= size || span >= 64 * MB) return null; continue; }
+    try {
+      const e = JSON.parse(line) as Entry;
+      const p = e.isSidechain || e.isMeta ? undefined : picturesIn(e)[i];
+      return p ? { type: p.source!.media_type!, data: Buffer.from(p.source!.data!, 'base64') } : null;
+    } catch { return null; } // not the start of a line
+  }
+  return null;
+}
 
 /** `lines` start at byte `at0` of the transcript. A message's number comes from where its line is, so it is the same however much of the file was read. */
 export function toMessages(sessionId: string, lines: string[], at0: number): SessionMessage[] {
@@ -1610,8 +1765,15 @@ export function toMessages(sessionId: string, lines: string[], at0: number): Ses
     let e: Entry;
     try { e = JSON.parse(line); } catch { continue; }
     let n = 0;
-    const push = (role: SessionMessage['role'], text: string, step?: Pick<SessionMessage, 'kind' | 'what'>) => { out.push({ sessionId, seq: start * 64 + Math.min(n++, 63), role, text, at: e.timestamp ?? now(), ...step }); };
-    const typed = (text: string) => { const t = asTyped(text); if (t) push(/^\[Request interrupted by user/.test(t) ? 'note' : 'user', t); };
+    const push = (role: SessionMessage['role'], text: string, step?: Pick<SessionMessage, 'kind' | 'what' | 'pictures'>) => { out.push({ sessionId, seq: start * 64 + Math.min(n++, 63), role, text, at: e.timestamp ?? now(), ...step }); };
+    // Pictures pasted in the terminal are in the line itself ([Image #2] in the text); they go with its first words.
+    let pictures = picturesIn(e).map((_, i) => `api/sessions/${encodeURIComponent(sessionId)}/pictures/${start}/${i}`);
+    const typed = (text: string) => {
+      const t = asTyped(text), note = /^\[Request interrupted by user/.test(t);
+      if (!t && !pictures.length) return;
+      push(note ? 'note' : 'user', t, !note && pictures.length ? { pictures } : undefined);
+      if (!note) pictures = [];
+    };
     if (e.isSidechain || e.isMeta || e.isCompactSummary) continue;
     if (e.type === 'attachment' && e.attachment?.type === 'queued_command' && e.attachment.origin?.kind === 'human') {
       const p = e.attachment.prompt;
@@ -1621,6 +1783,7 @@ export function toMessages(sessionId: string, lines: string[], at0: number): Ses
     if (e.type !== 'user' && e.type !== 'assistant') continue;
     const content = e.message?.content;
     if (typeof content === 'string') { if (e.type === 'user') typed(content); else if (content.trim()) push('assistant', content); continue; }
+    if (pictures.length && !content?.some((b) => b.type === 'text' && b.text?.trim())) typed('');
     for (const b of content ?? []) {
       if (b.type === 'text' && b.text?.trim()) {
         if (e.type === 'user') typed(b.text); else push('assistant', b.text);
@@ -1675,6 +1838,16 @@ function lastLineEnd(file: string, size: number): number {
  * transcript, no more than needed: a long task's is hundreds of MB, nearly all of it tool output.
  */
 export function readMessages(id: string, count = 60): SessionMessage[] {
+  const row = getRow(id), own = readOwn(id, count);
+  if (!row?.prev || !getRow(row.prev)) return own;
+  // Another agent had it before: for the user it is one conversation, with a small line where it changed hands.
+  const missing = count - own.filter((m) => m.role === 'user' || m.role === 'assistant').length;
+  const before = missing > 0 ? readMessages(row.prev, missing) : [];
+  const line: SessionMessage = { sessionId: id, seq: 0, role: 'note', text: tr('sessions.goesOnFromHere', { agent: nameOf(row) }), at: row.created_at };
+  // Numbers below this session's own, so the page keeps them in order.
+  return [...(missing > 0 ? [...before, line] : []).map((m, i, a) => ({ ...m, sessionId: id, seq: i - a.length })), ...own];
+}
+function readOwn(id: string, count: number): SessionMessage[] {
   const row = getRow(id);
   if (row && foreign(row)) return messagesOf(id);
   const file = readableTranscript(row?.transcript);
@@ -1735,7 +1908,7 @@ function readNew(id: string) {
     const got = linesFrom(file, f.at, size, false);
     f.at = got.end;
     for (const m of toMessages(id, got.lines, got.at)) broadcast({ type: 'session-message', data: m });
-  } catch (e) { console.warn(`transcript of ${id} not read`, (e as Error).message); }
+  } catch (e) { log.warn(`transcript of ${id} not read`, e); }
 }
 
 // ---------- live activity (the spinner line in the session's tmux pane) ----------
@@ -1793,12 +1966,13 @@ function refused(row: Row): string[] {
 /** After a usage limit: once there is quota again, send the bounced request again, once per bounce. */
 export async function recoverLimitBounces() {
   const use = readings();
+  const { changesAgent } = await import('./tasks.ts');
   for (const s of listSessions()) {
     if (!s.target || s.state === 'stopped') continue;
-    // The account it runs on has quota again (one it cannot stay on is balanceAccounts' matter).
-    const u = use[accountOf(s.id)];
-    if (!u || load(u) >= FULL || pausedWhy(s.id, s.task)) continue;
     const row = getRow(s.id);
+    // The account it runs on has quota again (one it cannot stay on is balanceAccounts' matter), or another agent goes on.
+    const u = use[accountOf(s.id)];
+    if (!(row && row.state !== 'working' && changesAgent(row)) && (!u || load(u) >= FULL || pausedWhy(s.id, s.task))) continue;
     if (!row?.transcript || !existsSync(row.transcript)) continue;
     // Nothing written since the last look: no new bounce. Otherwise the end of the file is enough (the last 400 lines).
     const size = statSync(row.transcript).size;
@@ -1808,7 +1982,7 @@ export async function recoverLimitBounces() {
     if (!b || resolved.has(b.key)) continue;
     resolved.add(b.key, 'resent');
     await sendKey(s.target, 'Escape');
-    await new Promise((r) => setTimeout(r, 800));
+    await pause(800);
     await sendMessage(s.id, b.text, { notify: false }).catch(() => resolved.add(b.key, 'failed'));
   }
 }
@@ -1818,14 +1992,14 @@ const bgCache = new Map<string, { at: number; shells: number; agents: number }>(
 /** Every process once (pid, parent, command), shared by all sessions for a few seconds: one `ps` instead of three calls per session. */
 let procs: { at: number; list: Promise<{ pid: string; ppid: string; cmd: string }[]> } | null = null;
 function processTable() {
-  if (procs && Date.now() - procs.at < 4000) return procs.list;
+  if (procs && Date.now() - procs.at < paced(4000)) return procs.list;
   const list = readProcesses();
   procs = { at: Date.now(), list };
   return list;
 }
 async function backgroundWork(s: SessionSummary): Promise<{ shells: number; agents: number }> {
   const hit = bgCache.get(s.id);
-  if (hit && Date.now() - hit.at < 4000) return hit;
+  if (hit && Date.now() - hit.at < paced(4000)) return hit;
   const table = await processTable();
   const mine = new RegExp(`claude .*--(session-id|resume) ${s.id}`);
   const pids = new Set(table.filter((p) => mine.test(p.cmd)).map((p) => p.pid));
@@ -1841,7 +2015,7 @@ async function backgroundWork(s: SessionSummary): Promise<{ shells: number; agen
   return out;
 }
 const bgText = (b: { shells: number; agents: number }) =>
-  [b.shells ? L(`${b.shells} 个后台 shell`, `${b.shells} background shell${b.shells === 1 ? '' : 's'}`) : '', b.agents ? L(`${b.agents} 个子 Agent`, `${b.agents} agent${b.agents === 1 ? '' : 's'}`) : ''].filter(Boolean).join(' · ');
+  [b.shells ? tr('sessions.backgroundShellOneOther', { shells: b.shells }) : '', b.agents ? tr('sessions.agentOneOther', { agents: b.agents }) : ''].filter(Boolean).join(' · ');
 
 export async function pollActivity() {
   const next: SessionActivity[] = [];
@@ -1853,7 +2027,7 @@ export async function pollActivity() {
     // Not Claude's: its plugin says when it works and when it is done; only a window that is gone is found here.
     if (s.executor !== CLAUDE) {
       if (s.state !== 'working' && s.state !== 'waiting') continue;
-      if (s.target && Date.now() - Date.parse(s.updatedAt) > 30_000 && !(await claudeRunning(s.id))) await onExecutorEvent(s.id, { kind: 'ended', text: L('它的进程已不存在。发送消息即可重新启动。', 'Its process is gone. A message starts it again.') });
+      if (s.target && Date.now() - Date.parse(s.updatedAt) > 30_000 && !(await claudeRunning(s.id))) await onExecutorEvent(s.id, { kind: 'ended', text: tr('sessions.itsProcessIsGone') });
       else if (s.state === 'working') next.push(doingNow(s.id));
       continue;
     }
@@ -1880,7 +2054,7 @@ export async function pollActivity() {
     const line = r.stdout.split('\n').map((l) => SPINNER.exec(l)?.[1]).filter(Boolean).pop();
     const bg = !line && s.state === 'working' ? await backgroundWork(s) : null;
     if (line) next.push({ sessionId: s.id, text: line.trim().slice(0, 160) });
-    else if (bg && (bg.shells || bg.agents)) next.push({ sessionId: s.id, text: L(`等待 ${bgText(bg)}`, `Waiting for ${bgText(bg)}`) });
+    else if (bg && (bg.shells || bg.agents)) next.push({ sessionId: s.id, text: tr('sessions.waitingFor', { bg: bgText(bg) }) });
     watchScreen(s, r.stdout, !!line || /esc to interrupt/i.test(r.stdout));
     if (s.state === 'working') {
       if (line || /esc to interrupt/i.test(r.stdout) || (bg && (bg.shells || bg.agents))) lastBusy.set(s.id, Date.now());

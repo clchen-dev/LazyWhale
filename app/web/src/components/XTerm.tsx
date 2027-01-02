@@ -6,11 +6,14 @@ import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
 import { osc52Text, pasteSafe } from '@ws/shared';
-import { api, wsUrl } from '../api';
+import { api } from '../api';
+import { openSocket } from '../lib/browser';
 import { copyText } from '../lib/clipboard';
 import { tr } from '../lib/i18n';
 import { useTermTheme } from '../lib/termTheme';
 import { toast } from '../store';
+import { TermPictures } from './TermPictures';
+import { composing } from '../lib/composing';
 
 /** A program's copy (OSC 52) reaches your clipboard only this soon after you clicked or typed in its terminal. */
 const COPY_WINDOW_MS = 3000;
@@ -33,6 +36,9 @@ const RETRIES = 5;
 /** What the page can do with an open terminal: paste text at its prompt (as a paste, so nothing is submitted), focus it, and tell whether it is connected (a paste while it is not is lost). */
 export interface TermApi { paste: (text: string) => void; focus: () => void; connected: () => boolean }
 
+/** The terminal's text: 13px on a 13-inch screen, larger with the window like the rest of the page (app/shared/src/size.ts). */
+const termSize = () => Math.round(13 * (parseFloat(getComputedStyle(document.documentElement).fontSize) / 16 || 1));
+
 /**
  * onClosed: told each time the connection closes (e.g. the shell in it exited), before any reconnect.
  * onApi: given the terminal's TermApi when it is made, and null when it goes. children: laid over the terminal.
@@ -42,6 +48,7 @@ export function XTerm({ target, label, focusTick = 0, onClosed, onApi, children 
   const termRef = useRef<Terminal | null>(null);
   const apiCb = useRef(onApi);
   apiCb.current = onApi;
+  const [drawn, setDrawn] = useState<Terminal | null>(null);
   const [conn, setConn] = useState<Conn>('connecting');
   const [attempt, setAttempt] = useState(0);
   const tries = useRef(0);
@@ -64,7 +71,7 @@ export function XTerm({ target, label, focusTick = 0, onClosed, onApi, children 
     const term = new Terminal({
       // MesloLGS NF has the Nerd Font icons powerlevel10k draws; see the @font-face rules in styles.css.
       fontFamily: "'MesloLGS NF', 'IBM Plex Mono', ui-monospace, Menlo, monospace",
-      fontSize: 13,
+      fontSize: termSize(),
       lineHeight: 1.25,
       cursorBlink: true,
       scrollback: 10000,
@@ -90,7 +97,7 @@ export function XTerm({ target, label, focusTick = 0, onClosed, onApi, children 
     const osc52 = term.parser.registerOscHandler(52, (data) => {
       const text = osc52Text(data);
       if (text != null && Date.now() - lastAct < COPY_WINDOW_MS) {
-        void copyText(text).then((ok) => toast(ok ? tr('已复制到剪贴板', 'Copied to your clipboard') : tr('无法复制到剪贴板', 'Could not copy to your clipboard'), !ok));
+        void copyText(text).then((ok) => toast(ok ? tr('xTerm.copiedToYourClipboard') : tr('xTerm.couldNotCopyTo'), !ok));
       }
       return true; // handled: never answered and never printed
     });
@@ -117,13 +124,15 @@ export function XTerm({ target, label, focusTick = 0, onClosed, onApi, children 
     ]).catch(() => undefined);
 
     setConn('connecting');
-    const ws = new WebSocket(wsUrl(`ws/term?target=${encodeURIComponent(target)}`));
+    const ws = openSocket(`ws/term?target=${encodeURIComponent(target)}`);
     ws.binaryType = 'arraybuffer';
     const send = (msg: object) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
     };
     const resize = () => {
       if (!term.element) return; // not opened yet
+      const size = termSize();
+      if (term.options.fontSize !== size) term.options.fontSize = size;
       try {
         fit.fit();
       } catch {
@@ -137,6 +146,7 @@ export function XTerm({ target, label, focusTick = 0, onClosed, onApi, children 
       term.open(el);
       try { term.loadAddon(new WebglAddon()); } catch { /* falls back to the DOM renderer */ }
       resize();
+      setDrawn(term);
     });
     let openedAt = 0;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -177,7 +187,7 @@ export function XTerm({ target, label, focusTick = 0, onClosed, onApi, children 
     // as "new line" (a terminal sends the same \r for Enter and Shift+Enter). xterm asks for keydown, keypress and
     // keyup alike; all three are kept from it, and only the keydown sends.
     term.attachCustomKeyEventHandler((e) => {
-      if (e.key !== 'Enter' || !e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return true;
+      if (e.key !== 'Enter' || !e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || composing(e)) return true;
       if (e.type === 'keydown') send({ type: 'input', data: '\n' });
       return false;
     });
@@ -211,7 +221,7 @@ export function XTerm({ target, label, focusTick = 0, onClosed, onApi, children 
       const files = [...e.dataTransfer!.files];
       if (!files.length) return;
       term.focus();
-      toast(files.length === 1 ? tr(`正在上传 ${files[0]!.name}…`, `Uploading ${files[0]!.name}…`) : tr(`正在上传 ${files.length} 个文件…`, `Uploading ${files.length} files…`));
+      toast(files.length === 1 ? tr('xTerm.uploading', { name: files[0]!.name }) : tr('xTerm.uploadingFiles', { n: files.length }));
       void Promise.allSettled(files.map((f) => api.uploadFile(f))).then((done) => {
         const paths = done.flatMap((r) => (r.status === 'fulfilled' ? [r.value.path] : []));
         const failed = done.flatMap((r, i) => (r.status === 'rejected' ? [`${files[i]!.name}: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`] : []));
@@ -220,10 +230,10 @@ export function XTerm({ target, label, focusTick = 0, onClosed, onApi, children 
         const live = !disposed && ws.readyState === WebSocket.OPEN;
         if (paths.length && live) term.paste(pasteSafe(`${paths.map(shellWord).join(' ')} `));
         const problems: string[] = [];
-        if (paths.length && !live) problems.push(tr(`已上传，但终端未连接，路径没有粘贴进去：${paths.join(' ')}`, `Uploaded, but the terminal is not connected, so the path was not pasted: ${paths.join(' ')}`));
-        if (failed.length) problems.push(tr(`上传失败：${failed.join('；')}`, `Not uploaded: ${failed.join('; ')}`));
-        if (problems.length) toast(problems.join(tr('。', '. ')), true);
-        else toast(tr('已上传，路径已粘贴到输入处', 'Uploaded; its path is at the prompt'));
+        if (paths.length && !live) problems.push(tr('xTerm.uploadedButTheTerminal', { paths: paths.join(' ') }));
+        if (failed.length) problems.push(tr('xTerm.notUploaded', { failed: failed.join(tr('common.semicolon')) }));
+        if (problems.length) toast(problems.join(tr('xTerm.text')), true);
+        else toast(tr('xTerm.uploadedItsPathIs'));
       });
     };
     el.addEventListener('dragover', onDragOver, true);
@@ -231,6 +241,7 @@ export function XTerm({ target, label, focusTick = 0, onClosed, onApi, children 
 
     const ro = new ResizeObserver(() => resize());
     ro.observe(el);
+    window.addEventListener('resize', resize); // the text size follows the window even when the box does not change
 
     return () => {
       disposed = true;
@@ -240,6 +251,7 @@ export function XTerm({ target, label, focusTick = 0, onClosed, onApi, children 
       document.removeEventListener('visibilitychange', beat);
       for (const e of TOUCH) window.removeEventListener(e, touch, { capture: true });
       ro.disconnect();
+      window.removeEventListener('resize', resize);
       input.dispose();
       osc52.dispose();
       el.removeEventListener('pointerup', acted, true);
@@ -251,6 +263,7 @@ export function XTerm({ target, label, focusTick = 0, onClosed, onApi, children 
       ws.onclose = null;
       ws.close();
       termRef.current = null;
+      setDrawn(null);
       term.dispose();
     };
   }, [target, attempt]);
@@ -262,12 +275,13 @@ export function XTerm({ target, label, focusTick = 0, onClosed, onApi, children 
   return (
     <div className="flex flex-col" style={{ position: 'relative' }} data-conn={conn}>
       <div className="tbody" ref={host} aria-label={`Terminal ${label}`} style={{ minHeight: 0 }} />
+      {drawn && <TermPictures term={drawn} back={theme.background} />}
       {/* Laid over the terminal, not under it: taking space would shrink the terminal while connecting. */}
       {conn !== 'open' && (
         <div className="flex items-center gap-2 px-3 py-1.5" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, background: theme.background, color: theme.foreground, borderTop: `1px solid ${theme.selectionBackground}` }}>
-          <span className="note">{conn === 'connecting' ? tr('正在连接终端…', 'Connecting to the terminal…') : conn === 'retrying' ? tr('终端连接中断，正在重连…', 'Terminal dropped, reconnecting…') : tr('终端已断开。', 'Terminal disconnected.')}</span>
+          <span className="note">{conn === 'connecting' ? tr('xTerm.connectingToTheTerminal') : conn === 'retrying' ? tr('xTerm.terminalDroppedReconnecting') : tr('xTerm.terminalDisconnected')}</span>
           {conn !== 'connecting' && (
-            <button className="btn sm" type="button" onClick={() => { tries.current = 0; setAttempt((n) => n + 1); }}>{tr('重新连接', 'Reconnect')}</button>
+            <button className="btn sm" type="button" onClick={() => { tries.current = 0; setAttempt((n) => n + 1); }}>{tr('common.reconnect')}</button>
           )}
         </div>
       )}

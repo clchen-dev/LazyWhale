@@ -1,13 +1,23 @@
-// The page's language. English by default; the switch in Settings → General sets it (kept in the server's settings, so
-// what LazyWhale and its Claude calls write to you follows too). Every user-facing string is written as tr('中文', 'English').
-import { inChinese } from '@ws/shared';
-import { lang } from './lang';
+// Every text of the page is in the language files, by key (docs/LANGUAGES.md): tr('some.key', { values }). English by
+// default; the choice in Settings → General is kept in the server's settings, so what LazyWhale and its Claude calls
+// write to you follows too.
+import { pickText, type Text, type Values } from '@lazywhale/language';
+import { lang, say, type Key } from './lang';
 import { taskWords } from './taskWords';
-export { lang, setLang, useLang, type Lang } from './lang';
+export { lang, languageReady, locale, setLang, useLang, type Key } from './lang';
 
-/** The Chinese or the English wording, by the current language. */
-export const tr = (zh: string, en: string): string => taskWords(lang() === 'zh' ? inChinese(zh) : en);
+/** The text of this key in the page's language. */
+export const tr = (key: Key, values?: Values): string => taskWords(say(key, values));
 
-/** A label map defined once at module level that still follows the language: reads pick the right table each time. */
-export const byLang = <T extends Record<string, unknown>>(zh: T, en: T): T =>
-  new Proxy(zh, { get: (_, k) => (lang() === 'zh' ? zh : en)[k as keyof T], ownKeys: () => Reflect.ownKeys(zh), getOwnPropertyDescriptor: (_, k) => Reflect.getOwnPropertyDescriptor(lang() === 'zh' ? zh : en, k) }) as T;
+/** A text that comes in every language (a plugin's name), in the page's. */
+export const pick = (t: Text): string => taskWords(pickText(t, lang()));
+
+/** A label map defined once at module level that still follows the language: made again when that changes. */
+export function byLanguage<T extends object>(make: () => T): T {
+  let of: string | null = null, now = {} as T;
+  const map = () => { if (of !== lang()) { now = make(); of = lang(); } return now; };
+  return new Proxy({} as T, {
+    get: (_, k) => map()[k as keyof T], has: (_, k) => k in map(), ownKeys: () => Reflect.ownKeys(map()),
+    getOwnPropertyDescriptor: (_, k) => { const d = Reflect.getOwnPropertyDescriptor(map(), k); return d && { ...d, configurable: true }; },
+  });
+}

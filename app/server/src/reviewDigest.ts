@@ -1,19 +1,22 @@
 import { PR_CLASSES, sqlList } from './core/actions.ts';
 import { isPrClose } from './core/actionWhat.ts';
+import { logger } from './core/log.ts';
+
+const log = logger('reviewDigest');
 
 /** A comment, review or approval on one PR: what a digest groups (opening or editing a PR is not a verdict). */
 const VERDICT_CLASSES = ['code.comment', 'code.review', 'code.approve'];
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
 import type { DigestPr, ReviewDigest } from '@ws/shared';
 import { config, ME, ROLE } from './config.ts';
 import { db, kv, now } from './db.ts';
 import { changed } from './bus.ts';
 import { run } from './sh.ts';
+import { askAi } from './core/askAi.ts';
+import { reviewVerdict } from './core/ghWords.ts';
 import { prOf } from './freshness.ts';
-import { L, lang } from './i18n.ts';
+import { tr, LANG } from './i18n.ts';
 
-const tongue = () => (lang() === 'zh' ? 'Chinese' : 'English');
+const tongue = LANG;
 
 /*
  * One summary card for a review task that holds two or more PR actions (approve / review / comment), across repos and
@@ -33,12 +36,14 @@ interface Row { id: string; task: string | null; class: string; target: string |
 const pendingPrActions = (task: string) =>
   (db.prepare(`SELECT id, task, class, target, summary, payload, command, why FROM actions WHERE task = ? AND state = 'pending' AND class IN (${sqlList(VERDICT_CLASSES)}) ORDER BY n`).all(task) as Row[]).filter((a) => !isPrClose(a));
 
-/** What the review says, from the action itself: an approve, a request for changes, or a comment. */
-export function verdictOf(a: { class: string; command: string | null }): DigestPr['verdict'] {
-  const c = a.command ?? '';
-  if (a.class === 'code.approve' || /\s(--approve|-a)\b/.test(c)) return 'approve';
-  if (/\s(--request-changes|-r)\b/.test(c) || /request.?changes/i.test(a.class)) return 'request_changes';
-  return 'comment';
+/**
+ * What the review says, from the action itself: an approve, a request for changes, or a comment. From the command's own
+ * options (a card without a text of its own holds the command as its payload): the review's text may name a flag too.
+ */
+export function verdictOf(a: { class: string; command: string | null; payload?: string }): DigestPr['verdict'] {
+  const said = reviewVerdict(a.command ?? a.payload ?? '');
+  if (said) return said;
+  return a.class === 'code.approve' ? 'approve' : /request.?changes/i.test(a.class) ? 'request_changes' : 'comment';
 }
 
 async function prFacts(repo: string, n: string): Promise<{ title: string; base: string; url: string; additions: number; deletions: number } | null> {
@@ -63,7 +68,7 @@ const schema = () => ({
     problem: { type: 'string', description: `${tongue()}, 1-2 short sentences: what is wrong or wanted in the ticket, in terms a manager understands (symptom, who is affected).` },
     change: { type: 'array', items: { type: 'string' }, maxItems: 4, description: `${tongue()}, 1-4 short bullets: what the code change does. Keep class / method / config names in English.` },
     verdict: { type: 'string', description: `${tongue()}, 1-2 sentences: the overall review conclusion across all PRs (approve or not, and the main reason; blocking findings if any; test / coverage result if stated).` },
-    prs: { type: 'array', items: { type: 'object', properties: { actionId: { type: 'string' }, note: { type: 'string', description: `${L('Chinese, under 30 characters', 'English, under 60 characters')}: what is particular about this PR (e.g. ${L('"与 #3175 改动相同", "只改测试", "缺少 X"', '"same patch as #3175", "tests only", "X is missing"')}). Empty if nothing.` } }, required: ['actionId', 'note'] } },
+    prs: { type: 'array', items: { type: 'object', properties: { actionId: { type: 'string' }, note: { type: 'string', description: `${tr('reviewDigest.englishUnder60Characters')}: what is particular about this PR (e.g. ${tr('reviewDigest.samePatchAs3175')}). Empty if nothing.` } }, required: ['actionId', 'note'] } },
     recommend: { type: 'string', enum: ['approve', 'edit', 'reject'], description: 'approve = send all as drafted; edit = fix the drafted reviews first; reject = do not send.' },
     reason: { type: 'string', description: `${tongue()}, one or two sentences: why, and what (if anything) to check before clicking.` },
   },
@@ -98,7 +103,7 @@ export async function buildDigest(task: string) {
     const KEY = /\b[A-Z][A-Z0-9]+-\d+\b/;
     const ticket = KEY.exec(prs.map((p) => p.title).join(' '))?.[0] ?? KEY.exec(`${t?.title ?? ''} ${t?.goal ?? ''}`)?.[0] ?? null;
     const jira = ticket ? await ticketText(ticket) : '';
-    const prompt = `${ME} (${ROLE}) has to decide on a set of code-review actions an AI review session drafted for one ticket, across several PRs (repos and release branches). Write a summary card so they can decide in under a minute without reading each review. ${lang() === 'zh' ? 'Plain Chinese with Chinese punctuation' : 'Plain English'}, short and concrete, no filler; keep code identifiers, PR numbers, branch names and ticket keys as they are.
+    const prompt = `${ME} (${ROLE}) has to decide on a set of code-review actions an AI review session drafted for one ticket, across several PRs (repos and release branches). Write a summary card so they can decide in under a minute without reading each review. ${tr('reviewDigest.plainEnglish')}, short and concrete, no filler; keep code identifiers, PR numbers, branch names and ticket keys as they are.
 
 Task: ${task} ${t?.title ?? ''}
 Task goal: ${(t?.goal ?? '').slice(0, 2000)}
@@ -112,18 +117,13 @@ ${a.payload.slice(0, 5000)}
 >>>`; }).join('\n')}
 
 Field rules: "problem" is the bug or need from the ticket (what goes wrong, for whom), not the review request. "change" is what the code does, not review status. Review findings, gaps and test results go in "verdict" and "reason".`;
-    const cwd = join(config.dataDir, 'dispatch');
-    mkdirSync(cwd, { recursive: true });
-    const r = await run(config.claude, ['-p', '--model', config.dispatchModel, '--output-format', 'json', '--tools', '', '--strict-mcp-config',
-      '--no-session-persistence', '--json-schema', JSON.stringify(schema()), prompt], { cwd, timeoutMs: 240_000, input: '' });
-    const out = (JSON.parse(r.stdout) as { structured_output?: Omit<ReviewDigest, 'task' | 'at' | 'actionIds' | 'ticket' | 'prs'> & { prs: { actionId: string; note: string }[] } }).structured_output;
-    if (!out) return;
+    const out = await askAi<Omit<ReviewDigest, 'task' | 'at' | 'actionIds' | 'ticket' | 'prs'> & { prs: { actionId: string; note: string }[] }>({ prompt, schema: schema(), worth: 'quick', timeoutMs: 240_000 });
     for (const p of prs) p.note = out.prs.find((x) => x.actionId === p.actionId)?.note ?? '';
     const d: ReviewDigest = { task, at: now(), actionIds: acts.map((a) => a.id), ticket, ...(ticket && config.signals.jiraSite ? { ticketUrl: `https://${config.signals.jiraSite}/browse/${ticket}` } : {}), problem: out.problem, change: out.change, verdict: out.verdict, prs, recommend: out.recommend, reason: out.reason };
     kv.set(key(task), d);
     changed('actions');
   } catch (e) {
-    console.warn(`review digest for ${task} failed`, e);
+    log.warn(`review digest for ${task} failed`, e);
   } finally { building.delete(task); }
 }
 

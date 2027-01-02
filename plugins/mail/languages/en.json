@@ -1,0 +1,27 @@
+{
+  "$language": {
+    "name": "English",
+    "english": "English",
+    "locale": "en-US"
+  },
+  "copiedYouOn": "{who} copied you on: {subject}",
+  "emailedYou": "{who} emailed you: {subject}",
+  "manifest.description": "Reads mail that people sent to you, copied you on, or answered in your threads, straight from QQ Mail and personal Gmail.",
+  "manifest.displayName": "Mail",
+  "manifest.mygmail.form.code": "App password",
+  "manifest.mygmail.form.steps.1": "Your Google account needs 2-Step Verification on.",
+  "manifest.mygmail.form.steps.2": "Open the app passwords page and make a new one, with any name.",
+  "manifest.mygmail.form.steps.3": "Put the 16 letters it shows in below. It is not your Google password, and you can delete it on the same page at any time.",
+  "manifest.mygmail.parts.mygmail.reads.1": "Mail in the inbox that needs you to read or answer it; not promotions, social or automatic mail",
+  "manifest.mygmail.parts.mygmail.title": "Personal Gmail",
+  "manifest.mygmail.title": "Personal Gmail",
+  "manifest.qqmail.form.code": "Authorization code",
+  "manifest.qqmail.form.steps.1": "Sign in to QQ Mail on the web and go to 设置 → 账号与安全 → 安全设置 (Settings, Account and security).",
+  "manifest.qqmail.form.steps.2": "Turn on the POP3/IMAP/SMTP service (开启) and make an authorization code (生成授权码).",
+  "manifest.qqmail.form.steps.3": "Put the code in below. It is not your QQ password; after a change of the QQ password you need a new one.",
+  "manifest.qqmail.parts.qqmail.reads.1": "Mail in the inbox that needs you to read or answer it; not automatic mail",
+  "manifest.qqmail.parts.qqmail.title": "QQ Mail",
+  "manifest.qqmail.title": "QQ Mail",
+  "noSubject": "(no subject)",
+  "repliedInAnEmail": "{who} replied in an email thread you are in: {subject}"
+}

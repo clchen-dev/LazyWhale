@@ -203,6 +203,7 @@ h1, h2 { letter-spacing: 0; }
 .navrow[href="/inbox"] .nav-ico { background: #1f9d8c; }
 .navrow[href="/background"] .nav-ico { background: #5e5ce6; }
 .navrow[href="/connections"] .nav-ico { background: #2f9e44; }
+.navrow[href="/feedback"] .nav-ico { background: #a648d8; }
 .navrow[href="/settings"] .nav-ico, .nav-more .nav-ico { background: #808087; }
 .set-ico { border-radius: 6px; width: 22px; height: 22px; background: #808087; }
 .set-ico svg { width: 14px; height: 14px; }
@@ -289,7 +290,7 @@ h1, h2 { letter-spacing: 0; }
 /* ---------- groups: grey, no border, no shadow ---------- */
 .chat-task:hover { background: color-mix(in srgb, var(--group) 95%, var(--fg)); }
 .capp + .capp { border-top: 0; box-shadow: inset 0 .5px 0 var(--line2); }
-.card, .card.you, .set-card, .set-bare > .set-row, .tl-card, .rel, .plug-more, .meter, .stack-hold, .mach-two > *, .auto-rule, .chat-task, .chat-wait, .callrows, .digest-group, .rec-list li, .dict-review, .capps-list { background: var(--group); border: 0; box-shadow: none; }
+.card, .card.you, .set-card, .set-bare > .set-row, .tl-card, .rel, .plug-more, .meter, .stack-hold, .mach-two > *, .auto-rule, .chat-task, .chat-wait, .callrows, .digest-group, .rec-list li, .dict-review, .capps-list, .capps-checks { background: var(--group); border: 0; box-shadow: none; }
 .card { padding: 16px 18px; }
 .body > .main.settings { background: var(--bg); }
 .set-card, .set-bare > .set-row { padding: 0 16px; }

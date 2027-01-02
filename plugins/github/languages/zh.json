@@ -1,0 +1,16 @@
+{
+  "$language": {
+    "name": "简体中文",
+    "english": "Simplified Chinese",
+    "locale": "zh-CN"
+  },
+  "askedYouToReview": "{login} 请你评审 {n}#{number}：{title}",
+  "assignedYou": "指派给你",
+  "hasNewActivityOn": "在你的 PR 上有新动态",
+  "manifest.description": "通过这台 Mac 上已登录的 gh，读取请你评审的 PR、提到你的消息，以及你自己 PR 的动态。",
+  "manifest.displayName": "GitHub",
+  "manifest.github.parts.github.reads.1": "请你评审的 PR",
+  "manifest.github.parts.github.reads.2": "提到你、指派给你的内容，以及你自己 PR 上的动态",
+  "mentionedYou": "@了你",
+  "otherOther": "{hasAuthor, select, yes {{author}} other {GitHub}} {what}：{n}{hasNum, select, yes {#{num}} other {}} {title}"
+}

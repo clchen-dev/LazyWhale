@@ -155,7 +155,9 @@ built() { [ -f "$ROOT/app/web/dist/index.html" ] && [ -d "$ROOT/app/node_modules
 answers() { curl -fs --max-time 3 http://127.0.0.1:8860/api/version 2>/dev/null | grep -q '"lazywhale"'; }
 busy() { lsof -nP -iTCP:8860 -sTCP:LISTEN >/dev/null 2>&1; }
 # The running one belongs to this folder (and may be restarted), or to another one (and is left alone).
-mine() { launchctl print "gui/$(id -u)/local.lazywhale" 2>/dev/null | grep -qF "$ROOT/app/server/src/index.ts"; }
+# The name it runs under, as scripts/service.sh reads it.
+label() { "$NODE" -e 'try { console.log(require(process.argv[1]).service.label || "local.lazywhale") } catch { console.log("local.lazywhale") }' "$CFG" 2>/dev/null || echo local.lazywhale; }
+mine() { launchctl print "gui/$(id -u)/$(label)" 2>/dev/null | grep -qF "$ROOT/app/server/src/index.ts"; }
 
 step 'What is there' '检查当前环境'
 if have_git; then ok 'git' 'git'; else miss 'git' 'git'; fi
@@ -247,15 +249,14 @@ fi
 if [ ! -f "$CFG" ]; then
   step 'Settings' '设置'
   NAME=$(git config --global user.name 2>/dev/null || id -F 2>/dev/null || true)
-  GITHUB=false; command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1 && GITHUB=true
   mkdir -p "$CONF/plugins" "$CONF/secrets" && chmod 700 "$CONF" "$CONF/secrets"
   # The apps start turned off: each is turned on, and connected, on the Connections page.
-  W_NAME=$NAME W_CLAUDE=${CLAUDE:-$HOME/.local/bin/claude} W_GITHUB=$GITHUB "$NODE" -e '
-    const e = process.env, off = { slack: false, gmail: false, jira: false, confluence: false };
+  W_NAME=$NAME W_CLAUDE=${CLAUDE:-$HOME/.local/bin/claude} "$NODE" -e '
+    const e = process.env, off = { github: false, slack: false, gmail: false, jira: false, confluence: false };
     require("fs").writeFileSync(process.argv[1], JSON.stringify({
       me: { name: e.W_NAME, short: e.W_NAME.split(" ")[0] },
       claude: { bin: e.W_CLAUDE },
-      signals: { github: e.W_GITHUB === "true", ...off },
+      signals: off,
     }, null, 2) + "\n", { mode: 0o600, flag: "wx" });' "$CFG" || die 'The settings could not be written.' '无法写入设置。'
   ok "$CFG" "$CFG"
 fi

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { ghBody } from '../adapters/github.ts';
+import { harnessScript } from './workspaceScript.ts';
 import { config } from '../config.ts';
 import { db } from '../db.ts';
 import { run } from '../sh.ts';
@@ -67,8 +68,8 @@ type Version = { v: string; ahead: number; commit: string; dirty: boolean; reaso
 const labelOf = (v: Version) => `${v.v}${v.ahead ? `+${v.ahead}` : ''} (${v.commit.slice(0, 7)})${v.dirty ? ' dirty' : ''}`;
 
 async function currentVersion(cwd: string): Promise<Version | string> {
-  const script = join(cwd, '.claude/scripts/harness-version');
-  if (!existsSync(script)) return 'this worktree has no .claude/scripts/harness-version; merge the base branch of the workspace repo first';
+  const script = await harnessScript(cwd);
+  if (!script) return 'this worktree or the base branch of the workspace repo has no .claude/scripts/harness-version; merge the base branch first';
   const r = await run(script, ['--json', '--repo', cwd], { timeoutMs: 15_000 });
   if (r.code !== 0) return `harness-version failed: ${(r.stderr || r.stdout).trim().split('\n')[0]}`;
   try { return JSON.parse(r.stdout) as Version; } catch { return 'harness-version printed no JSON'; }

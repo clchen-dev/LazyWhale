@@ -46,9 +46,9 @@ const SOLARIZED_LIGHT: ITheme = { ...SOLARIZED_ANSI, background: '#fdf6e3', fore
 const SOLARIZED_DARK: ITheme = { ...SOLARIZED_ANSI, background: '#002b36', foreground: '#839496', cursor: '#839496', cursorAccent: '#073642', selectionBackground: '#073642', selectionForeground: '#93a1a1' };
 
 export const TERM_THEME_LABEL: Record<TermTheme, () => string> = {
-  ui: () => tr('跟随界面风格', 'Follow the UI style'),
-  lazywhale: () => tr('LazyWhale 深色', 'LazyWhale dark'),
-  solarized: () => tr('Solarized 自动', 'Solarized auto'),
+  ui: () => tr('termTheme.followTheUiStyle'),
+  lazywhale: () => tr('termTheme.lazywhaleDark'),
+  solarized: () => tr('termTheme.solarizedAuto'),
   'solarized-light': () => 'Solarized Light',
   'solarized-dark': () => 'Solarized Dark',
 };

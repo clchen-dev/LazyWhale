@@ -1,5 +1,5 @@
 // What keeps the desktop pet from vanishing while its window still runs (main.cjs; docs/PETS.md "Never lost"). Pure
-// decisions, no Electron, so app/server/test/petwatchdog.mts can check them.
+// decisions, no Electron, so plugins/pets/test/petwatchdog.mts can check them.
 //
 // The page (/pet) says every BEAT_MS what it shows: "shown" (LazyWhale is drawn), "hidden" (on purpose: Pets off, hidden
 // for an hour or today, or shown in the page instead) or "waiting" (it has not got the settings or the looks yet).

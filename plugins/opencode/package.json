@@ -1,0 +1,49 @@
+{
+  "name": "@lazywhale/opencode",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "engines": {
+    "lazywhale": "^0.1.11"
+  },
+  "dependencies": {
+    "@lazywhale/plugin-sdk": "*"
+  },
+  "lazywhale": {
+    "id": "lazywhale.opencode",
+    "displayName": "%manifest.displayName%",
+    "description": "%manifest.description%",
+    "activationEvents": [
+      "onStartup"
+    ],
+    "permissions": [
+      "executors.provide"
+    ],
+    "contributes": {
+      "executors": [
+        {
+          "id": "opencode",
+          "title": "OpenCode",
+          "box": true,
+          "install": {
+            "version": "2.5.1",
+            "command": "mkdir -p ~/.local/bin && curl -fL https://github.com/anomalyco/opencode/releases/download/v2.5.1/opencode-darwin-$(uname -m | sed s/x86_64/x64/).zip | tar -xf - -C ~/.local/bin && chmod +x ~/.local/bin/opencode",
+            "arm64": {
+              "url": "https://github.com/anomalyco/opencode/releases/download/v2.5.1/opencode-darwin-arm64.zip",
+              "bytes": 118286994,
+              "integrity": "sha256-8kuxfHF2qQZIJ7UJjZU1g67U34mwFDKumav+PmBo5co=",
+              "file": "opencode"
+            },
+            "x64": {
+              "url": "https://github.com/anomalyco/opencode/releases/download/v2.5.1/opencode-darwin-x64.zip",
+              "bytes": 118561340,
+              "integrity": "sha256-78DwhckYMMHeJskCKx4PTmIGlaZvD/TcYHCvoCNtFKI=",
+              "file": "opencode"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

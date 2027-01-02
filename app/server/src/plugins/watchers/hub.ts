@@ -1,4 +1,8 @@
 import type { WatchHealth, WatchId } from '@ws/shared';
+import { type AppProblem, appProblem } from '@lazywhale/plugin-sdk';
+import { logger } from '../../core/log.ts';
+
+const log = logger('hub');
 
 /*
  * The watch hub: one scheduler for every source LazyWhale watches (Slack, GitHub, Jira, Confluence, and whatever is added
@@ -19,6 +23,10 @@ import type { WatchHealth, WatchId } from '@ws/shared';
  * - A failure retries with backoff (30 s, 1, 2, 5, then every 10 minutes) instead of the normal cadence. After
  *   DOWN_AFTER failures in a row the source is "down": `onDown` fires once (a notification). The first good look after
  *   that fires `onRecovered` once.
+ * - Two failures are answers of the app, not trouble on the way (the SDK's RateLimited and SignInNeeded). When it says to
+ *   wait, the next look comes after that time and nothing counts as failed. When it no longer takes the sign-in, the
+ *   looks stop and `onDown` fires at once: asking again changes nothing, and some services lock an account for it. They
+ *   start again with checkNow (the user tested or renewed the connection, or asked to check), and once after a restart.
  * - A failure inside the hub's own tick, a throwing spec, or an accept that throws never stops the clock.
  * - checkNow(id) looks at once (the "Check now" button) and joins a look already under way.
  *
@@ -77,6 +85,8 @@ interface State<T> {
   lastLookAt: number | null;
   lastOkAt: number | null;
   error: string | null;
+  /** What the app itself answered last, when that is why it is not looked at now. */
+  problem: AppProblem['kind'] | null;
   fresh: number;
   quiet: number;
   downSince: number | null;
@@ -101,7 +111,8 @@ export class WatchHub<T> {
     const was = this.opts.restore?.[spec.id];
     const failures = was?.failures ?? 0;
     this.states.set(spec.id, {
-      spec, gen: 0, run: null, nextAt: t + (spec.firstMs ?? 0), failures,
+      // An app that said to wait is still waited for after a restart.
+      spec, gen: 0, run: null, nextAt: Math.max(t + (spec.firstMs ?? 0), was?.problem === 'rate-limit' && was.nextAt ? Date.parse(was.nextAt) : 0), failures, problem: was?.problem ?? null,
       lastLookAt: was?.lastLookAt ? Date.parse(was.lastLookAt) : null, lastOkAt: was?.lastOkAt ? Date.parse(was.lastOkAt) : null,
       error: was?.error ?? null, fresh: 0, quiet: was?.quiet ?? 0, downSince: was?.state === 'down' ? (was.lastOkAt ? Date.parse(was.lastOkAt) : t) : null,
       everyMs: spec.everyMs(new Date(t), was?.quiet ?? 0),
@@ -129,6 +140,8 @@ export class WatchHub<T> {
       try {
         if (!s.spec.enabled()) {
           if (s.run) { s.run.ctl.abort(new Error('turned off')); s.run.finish(); s.run = null; }
+          // Turned off and on again: one signed out gets another look.
+          if (s.problem === 'sign-in') { s.problem = null; s.nextAt = t; }
           continue;
         }
         // A look waiting in line for a model slot is not judged by its deadline, only by WAIT_MAX_MS.
@@ -150,17 +163,27 @@ export class WatchHub<T> {
     }
   }
 
-  /** Look at one source now (or every enabled one), and wait for the look; joins a look already under way. */
+  /** Look at one source now (or every enabled one), and wait for the look; joins a look already under way. One the app asked to wait with keeps waiting. */
   async checkNow(id?: WatchId): Promise<void> {
     const ids = id ? [id] : [...this.states.keys()];
     const waits: Promise<void>[] = [];
     for (const k of ids) {
       const s = this.states.get(k);
       if (!s || !this.isOn(s)) continue;
-      if (!s.run) { s.nextAt = this.now(); this.launch(s); }
+      if (!s.run && !(s.problem === 'rate-limit' && s.nextAt > this.now())) { s.nextAt = this.now(); this.launch(s); }
       if (s.run) waits.push(s.run.done);
     }
     await Promise.all(waits);
+  }
+
+  /** A source's cadence changed: it waits by the new one from its last good look. One that is failing, or waits because the app said so, keeps its time. */
+  retime(id: WatchId) {
+    const s = this.states.get(id);
+    if (!s) return;
+    const t = this.now();
+    s.everyMs = s.spec.everyMs(new Date(t), s.quiet);
+    if (!s.failures && !s.problem && s.lastOkAt != null) s.nextAt = Math.max(t, s.lastOkAt + s.everyMs);
+    this.changed();
   }
 
   health(): WatchHealth[] {
@@ -169,14 +192,14 @@ export class WatchHub<T> {
 
   private view(s: State<T>): WatchHealth {
     const on = this.isOn(s);
-    const state: WatchHealth['state'] = !on ? 'off' : s.downSince != null ? 'down' : s.failures > 0 ? 'retrying' : s.lastOkAt == null ? 'starting' : 'ok';
+    const state: WatchHealth['state'] = !on ? 'off' : s.downSince != null ? 'down' : s.failures > 0 || s.problem ? 'retrying' : s.lastOkAt == null ? 'starting' : 'ok';
     const iso = (n: number | null) => (n == null ? null : new Date(n).toISOString());
     let range: { min: number; max: number } | undefined;
     try { range = s.spec.rangeMs?.(new Date(this.now())); } catch { range = undefined; }
     return {
       source: s.spec.id, label: s.spec.label, state, running: !!s.run, lastLookAt: iso(s.lastLookAt), lastOkAt: iso(s.lastOkAt),
-      nextAt: on && !s.run ? iso(s.nextAt) : null, everyMs: s.everyMs,
-      ...(range ? { minMs: range.min, maxMs: range.max } : {}), quiet: s.quiet, failures: s.failures, error: s.error, fresh: s.fresh,
+      nextAt: on && !s.run && Number.isFinite(s.nextAt) ? iso(s.nextAt) : null, everyMs: s.everyMs,
+      ...(range ? { minMs: range.min, maxMs: range.max } : {}), quiet: s.quiet, failures: s.failures, error: s.error, problem: s.problem, fresh: s.fresh,
     };
   }
 
@@ -201,7 +224,7 @@ export class WatchHub<T> {
         this.ok(s, typeof got === 'number' ? { fresh: got } : got);
       } catch (e) {
         if (!current()) return;
-        this.failed(s, (e as Error)?.message ?? String(e));
+        this.failed(s, (e as Error)?.message ?? String(e), appProblem(e));
       } finally {
         if (s.run?.gen === gen) { s.run = null; finish(); this.changed(); }
       }
@@ -210,9 +233,11 @@ export class WatchHub<T> {
 
   private ok(s: State<T>, { fresh, active }: Accepted) {
     const t = this.now();
-    const wasDown = s.downSince;
+    // One that never worked and only waited for its sign-in was not reported as down either (watchers.ts).
+    const wasDown = s.problem === 'sign-in' && s.lastOkAt == null ? null : s.downSince;
     s.failures = 0;
     s.error = null;
+    s.problem = null;
     s.lastLookAt = t;
     s.lastOkAt = t;
     s.fresh = fresh;
@@ -224,14 +249,16 @@ export class WatchHub<T> {
     this.changed();
   }
 
-  private failed(s: State<T>, error: string) {
+  private failed(s: State<T>, error: string, problem: AppProblem | null = null) {
     const t = this.now();
-    s.failures++;
     s.error = error.slice(0, 300);
+    s.problem = problem?.kind ?? null;
     s.lastLookAt = t;
     s.fresh = 0;
-    s.nextAt = t + this.backoff[Math.min(s.failures - 1, this.backoff.length - 1)]!;
-    if (s.failures >= this.downAfter && s.downSince == null) {
+    if (problem?.kind === 'rate-limit') { s.nextAt = t + Math.max(problem.ms, this.backoff[0]!); this.changed(); return; }
+    s.failures++;
+    s.nextAt = problem ? Infinity : t + this.backoff[Math.min(s.failures - 1, this.backoff.length - 1)]!;
+    if ((problem || s.failures >= this.downAfter) && s.downSince == null) {
       s.downSince = s.lastOkAt ?? t;
       this.safely(`${s.spec.id} onDown`, () => this.opts.onDown?.(this.view(s)));
     }
@@ -247,7 +274,7 @@ export class WatchHub<T> {
 
   /** Runs a listener; one that throws must not break the hub, but its error is logged with what it was for. */
   private safely(what: string, f: () => unknown) {
-    const warn = (e: unknown) => console.warn(`watch hub ${what}:`, (e as Error)?.message ?? String(e));
+    const warn = (e: unknown) => log.warn(`watch hub ${what}:`, (e as Error)?.message ?? String(e));
     try { const r = f(); if (r && typeof (r as Promise<unknown>).catch === 'function') (r as Promise<unknown>).catch(warn); } catch (e) { warn(e); }
   }
 }

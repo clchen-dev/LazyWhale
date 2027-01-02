@@ -3,18 +3,23 @@
  * away from the server. An exception nothing caught is reported and the host goes on; an endless loop or running out
  * of memory takes this process down, never the server.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdirSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
+import { format } from 'node:util';
+import { texts } from '@lazywhale/language';
 import type { Caller, Connector, ConversationPage, Disposable, Env, Executor, Json, Plugin, PluginContext, StopReason, WorkText } from '@lazywhale/plugin-sdk';
-import { commandsOf } from './manifest.ts';
+import { commandsOf, partIds } from './manifest.ts';
+import { programsOf } from './programs.ts';
+import { storageOf, timersOf } from './storage.ts';
 import { MAX_MESSAGE, type FromHost, type HostedPlugin, type ToHost, type WireError } from './protocol.ts';
 
 // Every plugin gets this LazyWhale's SDK, wherever its folder is.
 const SDK = import.meta.resolve('@lazywhale/plugin-sdk');
 registerHooks({ resolve: (spec, ctx, next) => (spec === '@lazywhale/plugin-sdk' ? { url: SDK, shortCircuit: true } : next(spec, ctx)) });
 
-interface Live { p: HostedPlugin; mod: Plugin; handlers: Map<string, (args: never, call: Caller & { signal: AbortSignal }) => unknown>; events: Map<string, Set<() => unknown>>; subscriptions: Disposable[] }
+interface Live { p: HostedPlugin; mod: Plugin; handlers: Map<string, (args: never, call: Caller & { signal: AbortSignal }) => unknown>; events: Map<string, Set<() => unknown>>; subscriptions: Disposable[]; programs: ReturnType<typeof programsOf>; timers: ReturnType<typeof timersOf> }
 const known = new Map<string, HostedPlugin>();
 const live = new Map<string, Live>();
 let env: Env = { lang: 'en', me: 'the user', role: '' };
@@ -24,6 +29,26 @@ const running = new Map<number, AbortController>();
 const send = (m: FromHost) => { if (process.connected) process.send!(m); };
 const textOf = (e: unknown) => (e instanceof Error ? e.stack ?? e.message : String(e));
 const wire = (e: unknown): WireError => { const x = e as { message?: string; code?: unknown; data?: WireError['data'] }; return { message: x?.message ?? String(e), ...(typeof x?.code === 'number' ? { code: x.code } : {}), ...(x?.data && typeof x.data === 'object' ? { data: x.data } : {}) }; };
+
+// ----- the log -----
+/** Whose code runs, and in which call; a timer started in a call still knows its plugin, but that call is over. */
+interface During { plugin: string; call?: string; task?: string | null }
+const during = new AsyncLocalStorage<During>();
+const MAX_LOG = 8000;
+function write(level: 'info' | 'warn' | 'error', plugin: string, m: unknown, extra?: unknown) {
+  const now = during.getStore();
+  let data: { [k: string]: unknown } = m instanceof Error ? { error: textOf(m) } : {}, text = m instanceof Error ? m.message : String(m);
+  if (extra instanceof Error) { data.error = textOf(extra); if (!text.includes(extra.message)) text += `: ${extra.message}`; }
+  else if (extra && typeof extra === 'object') data = { ...data, ...extra }; else if (extra !== undefined && extra !== null) text += ` ${String(extra)}`;
+  let json = '';
+  try { json = JSON.stringify(data, (_k, v: unknown) => (v instanceof Error ? textOf(v) : typeof v === 'bigint' ? String(v) : v)); } catch { json = '{"data":"could not be written out"}'; }
+  send({ t: 'log', plugin, level, text: text.slice(0, MAX_LOG), ...(json !== '{}' && { data: json.length > MAX_LOG ? { cut: json.slice(0, MAX_LOG) } : JSON.parse(json) as { [k: string]: unknown } }), ...(now?.plugin === plugin && { call: now.call, task: now.task }) });
+}
+// A plugin's console goes into its log too, as does that of a package it uses.
+for (const [name, level] of [['log', 'info'], ['info', 'info'], ['debug', 'info'], ['warn', 'warn'], ['error', 'error']] as const) {
+  const plain = console[name].bind(console);
+  console[name] = (...a: unknown[]) => { const p = during.getStore()?.plugin; if (p) write(level, p, format(...a)); else plain(...a); };
+}
 const fits = (v: unknown, what: string) => { const n = JSON.stringify(v)?.length ?? 0; if (n > MAX_MESSAGE) throw new Error(`${what} is too large: ${n} characters, the limit is ${MAX_MESSAGE}`); };
 
 // ----- calls to the server -----
@@ -52,18 +77,24 @@ function contextOf(l: Live): PluginContext {
     return keep({ dispose: () => { if (l.handlers.get(key) === f) l.handlers.delete(key); } });
   };
   const c = p.manifest.contributes ?? {};
-  const log = (level: 'info' | 'warn' | 'error') => (m: unknown) => send({ t: 'log', plugin: p.id, level, text: textOf(m).slice(0, 8000) });
+  const log = (level: 'info' | 'warn' | 'error') => (m: unknown, data?: unknown) => write(level, p.id, m, data);
   const call = <T>(m: string, ...a: unknown[]) => api<T>(p.id, m, a);
   // The plugin's own values, read when asked for: they change under it.
   const value = (kind: 'settings' | 'config') => ({ get: <T>(key: string) => {
     if (!p.manifest[kind]?.includes(key) && !(kind === 'settings' && c.settings?.some((s) => s.key === key))) throw new Error(`${kind} ${key} is not in the manifest of ${p.id}`);
     return known.get(p.id)!.values[kind][key] as T;
   } });
+  let said: { lang: string; say: PluginContext['tr'] } | undefined;
   return {
     id: p.id, dataDir: p.dataDir,
     get env() { return { ...env }; },
-    l: (zh, en) => (env.lang === 'zh' ? zh : en),
+    tr: (key, values) => {
+      if (said?.lang !== env.lang) said = { lang: env.lang, say: texts([p.languages[env.lang], p.languages.en].filter((f) => !!f)) };
+      return said.say(key, values);
+    },
+    health: { set: (problem) => { void call('health.set', problem).catch(() => undefined); } },
     log: { info: log('info'), warn: log('warn'), error: log('error') },
+    programs: l.programs, timers: l.timers, storage: storageOf(p.dataDir, (level, text, data) => write(level, p.id, text, data)),
     commands: { handle: (n, f) => handle('command', commandsOf(p.manifest).map((x) => x.name), n, f as never) },
     tools: { handle: (n, f) => handle('tool', (c.tools ?? []).map((t) => t.name), n, f as never) },
     schedules: { handle: (n, f) => handle('schedule', (c.schedules ?? []).map((s) => s.id), n, f as never) },
@@ -92,22 +123,24 @@ function contextOf(l: Live): PluginContext {
       save: (ref, to) => call('conversations.save', ref, to),
       original: (id, to, { mask = true, signal } = {}) => api(p.id, 'conversations.original', [id, to, mask], signal),
     },
+    remote: { set: (r) => call('remote.set', r), seen: () => call('remote.seen') },
+    page: { key: () => call('page.key') },
     tasks: {
       types: () => call('tasks.types'), get: (ids) => call('tasks.get', ids), about: (id) => call('tasks.about', id), find: (key) => call('tasks.find', key), create: (t) => call('tasks.create', t),
       note: (id, title, text = null) => call('tasks.note', id, title, text), drop: (id, reason) => call('tasks.drop', id, reason),
       keep: (id) => call('tasks.keep', id), release: (id) => call('tasks.release', id), discard: (id) => call('tasks.discard', id),
     },
     executors: {
-      provide: (id, e) => handle('executor', (c.executors ?? []).map((x) => x.id), id, ((a: { method: keyof Executor; args: unknown[] }) => {
+      provide: (id, e) => handle('executor', (c.executors ?? []).map((x) => x.id), id, ((a: { method: keyof Executor; args: unknown[] }, { signal }: { signal: AbortSignal }) => {
         const f = e[a.method] as unknown;
-        if (typeof f !== 'function' && a.method === 'usage') return null;
+        if (typeof f !== 'function' && ['usage', 'signIn', 'signOut', 'ask'].includes(a.method)) return null;
         if (typeof f !== 'function') throw new Error(`executor ${id} has no ${a.method}`);
-        return (f as (...x: unknown[]) => unknown).apply(e, a.args);
+        return (f as (...x: unknown[]) => unknown).apply(e, a.method === 'ask' ? [...a.args, signal] : a.args);
       }) as never),
       live: () => call('executors.live'), event: (session, e) => call('executors.event', session, e), askGate: (session, x) => call('executors.askGate', session, x),
     },
     connectors: {
-      provide: (id, x: Connector) => handle('connector', (c.connectors ?? []).map((d) => d.id), id, ((a: { method: 'test' | 'look'; state: Json; others?: { [id: string]: Json } }, { signal }: { signal: AbortSignal }) =>
+      provide: (id, x: Connector) => handle('connector', partIds(p.manifest), id, ((a: { method: 'test' | 'look'; state: Json; others?: { [id: string]: Json } }, { signal }: { signal: AbortSignal }) =>
         {
         if (a.method === 'look') return x.look(a.state, signal, a.others ?? {});
         if (!x.test) throw new Error(`connector ${id} has no test`);
@@ -126,8 +159,10 @@ function contextOf(l: Live): PluginContext {
 
 async function stop(l: Live, why: StopReason) {
   if (live.get(l.p.id) === l) live.delete(l.p.id);
-  try { await l.mod.deactivate?.(why); } catch (e) { send({ t: 'log', plugin: l.p.id, level: 'error', text: `deactivate failed: ${textOf(e)}` }); }
+  l.timers.endAll();
+  try { await l.mod.deactivate?.(why); } catch (e) { write('error', l.p.id, 'it did not stop cleanly', e); }
   for (const d of l.subscriptions.splice(0).reverse()) { try { d.dispose(); } catch { /* already gone */ } }
+  await l.programs.endAll(why === 'off').catch((e) => write('error', l.p.id, 'its programs did not end', e));
 }
 
 async function activate(id: string) {
@@ -137,7 +172,7 @@ async function activate(id: string) {
   mkdirSync(p.dataDir, { recursive: true });
   const mod = ((await import(pathToFileURL(p.main).href)) as { default?: Plugin }).default;
   if (typeof mod?.activate !== 'function') throw new Error(`${p.main} has no default export made with definePlugin`);
-  const l: Live = { p, mod, handlers: new Map(), events: new Map(), subscriptions: [] };
+  const l: Live = { p, mod, handlers: new Map(), events: new Map(), subscriptions: [], programs: programsOf(p.dataDir, (level, text, data) => write(level, id, text, data)), timers: timersOf((level, text, data) => write(level, id, text, data)) };
   live.set(id, l);
   try { await mod.activate(contextOf(l)); } catch (e) { await stop(l, 'restart'); throw e; }
 }
@@ -150,20 +185,20 @@ function begin(id: string) {
   return p;
 }
 
-async function answer(id: number, f: (signal: AbortSignal) => unknown) {
+async function answer(id: number, who: During, f: (signal: AbortSignal) => unknown) {
   const ac = new AbortController();
   running.set(id, ac);
   send({ t: 'begin', id });
-  try { const ok = await f(ac.signal); fits(ok, 'the answer'); send({ t: 'reply', id, ok: ok ?? null }); } catch (e) { send({ t: 'reply', id, err: wire(e) }); } finally { running.delete(id); }
+  try { const ok = await during.run(who, () => f(ac.signal)); fits(ok, 'the answer'); send({ t: 'reply', id, ok: ok ?? null }); } catch (e) { send({ t: 'reply', id, err: wire(e) }); } finally { running.delete(id); delete who.call; delete who.task; }
 }
 
 process.on('message', (m: ToHost) => {
   if (m.t === 'ping') send({ t: 'pong', n: m.n });
   else if (m.t === 'init') { env = m.env; for (const p of m.plugins) known.set(p.id, p); }
-  else if (m.t === 'activate') void answer(m.id, () => begin(m.plugin));
-  else if (m.t === 'deactivate') void answer(m.id, async () => { await starting.get(m.plugin)?.catch(() => undefined); const l = live.get(m.plugin); if (l) await stop(l, m.why); });
+  else if (m.t === 'activate') void answer(m.id, { plugin: m.plugin, call: 'start' }, () => begin(m.plugin));
+  else if (m.t === 'deactivate') void answer(m.id, { plugin: m.plugin, call: 'stop' }, async () => { await starting.get(m.plugin)?.catch(() => undefined); const l = live.get(m.plugin); if (l) await stop(l, m.why); });
   else if (m.t === 'cancel') running.get(m.id)?.abort();
-  else if (m.t === 'call') void answer(m.id, (signal) => {
+  else if (m.t === 'call') void answer(m.id, { plugin: m.plugin, call: `${m.kind} ${m.name}`, task: m.caller?.task }, (signal) => {
     const f = live.get(m.plugin)?.handlers.get(`${m.kind}:${m.name}`);
     if (!f) throw new Error(`${m.plugin} has no handler for ${m.kind} ${m.name}`);
     return f(m.args as never, { ...(m.caller ?? { task: null }), signal });
@@ -173,7 +208,7 @@ process.on('message', (m: ToHost) => {
     env = m.env;
     for (const [id, v] of Object.entries(m.values ?? {})) { const p = known.get(id); if (p) p.values = v; }
     for (const l of live.values()) for (const f of l.events.get(m.name) ?? [])
-      void (async () => f())().catch((e) => send({ t: 'log', plugin: l.p.id, level: 'error', text: `its ${m.name} listener failed: ${textOf(e)}` }));
+      void during.run({ plugin: l.p.id }, async () => f()).catch((e) => write('error', l.p.id, `its ${m.name} listener failed`, e));
   }
 });
 
@@ -184,8 +219,9 @@ const uncaught = (e: unknown) => {
 };
 process.on('uncaughtException', uncaught);
 process.on('unhandledRejection', uncaught);
-// The server is gone: so is this process. A plugin cannot end the process the others run in.
+// The server is gone: so is this process, after the plugins' programs; the server waits 2 s for it. A plugin cannot end the
+// process the others run in.
 const exit = process.exit.bind(process);
-process.on('disconnect', () => exit(0));
+process.on('disconnect', () => { void Promise.allSettled([...live.values()].map((l) => l.programs.endAll(false, 1200))).then(() => exit(0)); });
 process.exit = ((): never => { throw new Error('a plugin may not call process.exit'); }) as typeof process.exit;
 send({ t: 'ready' });

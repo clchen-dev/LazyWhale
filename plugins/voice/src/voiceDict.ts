@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { DictEntry, DictKind, DictSource, DictStatus } from '@lazywhale/voice-contract';
-import { cfg, ctx, dataDir } from './host.ts';
+import { cfg, chinese, ctx, dataDir } from './host.ts';
 
 /*
  * The voice dictionary: the team's own words (services, tools, tenants, ticket prefixes, colleagues' names, the
@@ -564,12 +564,12 @@ const CLEANUP_SCHEMA = {
 
 const claudeCleanup: Cleanup = async (batch) => {
   const { me: ME, role: ROLE } = ctx.env;
-  const prompt = `You are building the vocabulary list of a speech recognizer (Whisper, then a Claude cleanup) used by ${ME} (${ROLE}). ${ME} speaks Mandarin mixed with English technical terms, and English.
+  const prompt = `You are building the vocabulary list of a speech recognizer (Whisper, then a Claude cleanup) used by ${ME} (${ROLE}). ${chinese() ? `${ME} speaks Mandarin mixed with English technical terms, and English.` : `${ME} does not dictate in Chinese: leave zh null and zhHeard empty.`}
 Below are candidates found in the team's Jira tickets, Confluence pages, Slack and code docs, with how often each came up (person: a colleague's name from Jira).
 
 Keep a candidate only when it is the team's own vocabulary that a general speech recognizer would likely get wrong or misspell:
 product, service, repo and tool names; infrastructure and technology names; internal concepts used as names; customer or tenant names; ticket prefixes and acronyms said out loud; colleagues' names.
-Also keep ordinary English words that are the team's core concepts and are said in English inside Chinese speech (tenant, rule, feature, case, replay, postback, checkpoint).
+Also keep ordinary English words that are the team's core concepts and are said in English${chinese() ? ' inside Chinese speech' : ''} (tenant, rule, feature, case, replay, postback, checkpoint).
 Drop ordinary words, code identifiers nobody says out loud (variable and function names, file names, config keys), version numbers, ticket numbers, sentence fragments.
 
 For each one you keep:

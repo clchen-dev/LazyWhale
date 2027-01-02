@@ -1,8 +1,8 @@
 import type { ToolDraft } from '@ws/shared';
-import { L } from '../i18n.ts';
+import { tr } from '../i18n.ts';
 
 /*
- * What the user pasted to add a tool: a link, a command, or a JSON configuration
+ * What the user pasted to add a tool (docs/CONNECTIONS.md "粘贴添加工具"): a link, a command, or a JSON configuration
  * copied from elsewhere. It is only read here; nothing is started and nothing is asked of the network.
  */
 
@@ -25,14 +25,14 @@ export function words(line: string): string[] {
     } else if (c === '"' || c === "'") { quote = c; open = true; }
     else if (c === '\\') { cur += text[++i] ?? ''; open = true; }
     else if (/\s/.test(c)) {
-      if (c === '\n' && line.slice(i).trim()) throw new Error(L('一次只能粘贴一条命令。', 'Paste one command at a time.'));
+      if (c === '\n' && line.slice(i).trim()) throw new Error(tr('toolPaste.pasteOneCommandAt'));
       if (open) out.push(cur);
       cur = ''; open = false;
     } else if (/[|&;<>`]/.test(c) || (c === '$' && text[i + 1] === '(')) {
-      throw new Error(L(`命令中不能包含 ${c}：懒鲸直接启动程序，不经过 shell。`, `The command cannot contain ${c}: LazyWhale starts the program directly, without a shell.`));
+      throw new Error(tr('toolPaste.theCommandCannotContain', { character: c }));
     } else { cur += c; open = true; }
   }
-  if (quote) throw new Error(L('引号没有成对。', 'A quote is not closed.'));
+  if (quote) throw new Error(tr('toolPaste.aQuoteIsNot'));
   if (open) out.push(cur);
   return out;
 }
@@ -51,7 +51,11 @@ function nameOfCommand(command: string, args: string[]): string {
   return last.replace(/^(mcp-server-|server-|mcp-)/, '').replace(/(-mcp-server|-mcp|-server)$/, '') || last;
 }
 
-/** A key written into the address (?api_key=…) or behind its own flag (--api-key …) becomes a key of its own, so it goes to the Keychain. */
+/** A name that holds a key wherever it stands in it: GITHUB_PAT, DB_PASS, X-Auth-Token. */
+const SECRET_NAME = /(?:^|[-_])(?:api[-_]?key|apikey|key|token|secret|password|passwd|pass|pwd|pat|auth|authorization|credentials?|cookie|bearer|jwt|dsn|session)(?:[-_]|$)/i;
+/** Headers that only say what is sent or wanted. */
+const PLAIN_HEADER = /^(?:accept(?:-.*)?|content-.*|user-agent|origin|referer|host|connection|cache-control|mcp-protocol-version)$/i;
+/** A key written into the address (?api_key=…) or behind its own flag (--api-key …, --header "Authorization: …", -e NAME=…) becomes a key of its own, so it goes to the Keychain. */
 const KEYISH = /^-*(?:[\w-]*[-_])?(?:api[-_]?key|apikey|key|token|secret|password)$/i;
 function lift(d: ToolDraft): ToolDraft {
   const keys = [...(d.keys ?? [])];
@@ -68,7 +72,19 @@ function lift(d: ToolDraft): ToolDraft {
     let plain = v; try { plain = decodeURIComponent(v); } catch { /* as it is */ }
     return `${sep}${k}=${put(k, plain)}`;
   }) };
+  /** What -H and -e carry, with the key taken out; null when there is none in it. */
+  const carried = (flag: string, v: string): string | null => {
+    if (/^(?:-H|--headers?)$/.test(flag)) {
+      const m = /^([\w-]+)(\s*:\s*)((?:Bearer|Basic|Token)\s+)?(.+)$/i.exec(v);
+      return m && !PLAIN_HEADER.test(m[1]!) && !known(m[4]!) ? `${m[1]}${m[2]}${m[3] ?? ''}${put(m[1]!, m[4]!)}` : null;
+    }
+    const m = /^(?:-e|--env)$/.test(flag) ? /^([A-Za-z_]\w*)=(.+)$/.exec(v) : null;
+    return m && !known(m[2]!) && (SECRET_NAME.test(m[1]!) || /:\/\/[^/@\s]+@/.test(m[2]!)) ? `${m[1]}=${put(m[1]!, m[2]!)}` : null;
+  };
   const args = (d.args ?? []).map((a, i, l) => {
+    const joined = /^(--(?:headers?|env))=(.+)$/.exec(a) ?? /^(-[He])(?=[\w-]+\s*[:=])(.+)$/.exec(a);
+    const inside = joined ? carried(joined[1]!, joined[2]!) : i ? carried(l[i - 1]!, a) : null;
+    if (inside !== null) return joined ? a.slice(0, a.length - joined[2]!.length) + inside : inside;
     const eq = /^(--?[\w-]+)=(.+)$/.exec(a);
     if (eq && KEYISH.test(eq[1]!) && !known(eq[2]!)) return `${eq[1]}=${put(eq[1]!, eq[2]!)}`;
     return i && /^--/.test(l[i - 1]!) && KEYISH.test(l[i - 1]!) && !a.startsWith('-') && !known(a) ? put(l[i - 1]!, a) : a;
@@ -79,31 +95,31 @@ function lift(d: ToolDraft): ToolDraft {
 /** Checks a draft whole, wherever it came from: the page sends it back when it is added. Throws what to fix. */
 export function checkDraft(d: ToolDraft): ToolDraft {
   const name = String(d.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
-  const plain = (v: unknown, max = 4000): string => { if (typeof v !== 'string' || v.length > max || /[\0\r\n]/.test(v)) throw new Error(L('内容太长，或包含换行。', 'It is too long, or has a line break in it.')); return v; };
+  const plain = (v: unknown, max = 4000): string => { if (typeof v !== 'string' || v.length > max || /[\0\r\n]/.test(v)) throw new Error(tr('toolPaste.itIsTooLong')); return v; };
   const keys = (Array.isArray(d.keys) ? d.keys : []).map((k) => {
     if (k.where !== 'env' && k.where !== 'header') throw new Error('where');
-    if (!(k.where === 'env' ? KEY : HEADER).test(String(k.name))) throw new Error(L(`密钥名称不正确：${String(k.name).slice(0, 60)}`, `Not a valid key name: ${String(k.name).slice(0, 60)}`));
+    if (!(k.where === 'env' ? KEY : HEADER).test(String(k.name))) throw new Error(tr('toolPaste.notAValidKey', { name: String(k.name).slice(0, 60) }));
     return { where: k.where, name: k.name, ...(k.value ? { value: plain(k.value) } : {}) };
   });
   const add = (text: string) => { for (const n of names(text)) {
-    if (!KEY.test(n)) throw new Error(L(`无法识别 \${${n}}：只支持 \${名字}。`, `Cannot read \${${n}}: only \${NAME} works.`));
+    if (!KEY.test(n)) throw new Error(tr('toolPaste.cannotReadOnlyWorks', { n }));
     if (!keys.some((k) => k.where === 'env' && k.name === n)) keys.push({ where: 'env', name: n });
   } };
   if (d.kind === 'http') {
     const url = plain(d.url).trim();
     let u: URL;
-    try { u = new URL(url); } catch { throw new Error(L('这不是完整的链接。', 'This is not a whole link.')); }
+    try { u = new URL(url); } catch { throw new Error(tr('toolPaste.thisIsNotA')); }
     const local = /^(localhost|127(\.\d+){3}|\[::1\])$/.test(u.hostname);
-    if (u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) throw new Error(L('链接需要使用 https（本机地址可以用 http）。', 'The link must use https (an address on this Mac may use http).'));
-    if (u.username || u.password) throw new Error(L('链接中包含账号密码。请先去掉，将密钥填在下方。', 'The link has a login in it. Take it out and fill the key in below.'));
+    if (u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) throw new Error(tr('toolPaste.theLinkMustUse'));
+    if (u.username || u.password) throw new Error(tr('toolPaste.theLinkHasA'));
     add(url);
     return { name: name || nameOfUrl(url), kind: 'http', url, keys };
   }
-  if (d.kind !== 'stdio') throw new Error(L('无法识别这个配置。', 'This configuration cannot be read.'));
+  if (d.kind !== 'stdio') throw new Error(tr('toolPaste.thisConfigurationCannotBe'));
   const command = plain(d.command).trim(), args = (d.args ?? []).map((a) => plain(a));
-  if (!command) throw new Error(L('缺少命令。', 'There is no command.'));
-  if (args.length > 100) throw new Error(L('参数太多。', 'Too many arguments.'));
-  if (keys.some((k) => k.where === 'header')) throw new Error(L('命令方式不支持请求头。', 'A command takes no headers.'));
+  if (!command) throw new Error(tr('toolPaste.thereIsNoCommand'));
+  if (args.length > 100) throw new Error(tr('toolPaste.tooManyArguments'));
+  if (keys.some((k) => k.where === 'header')) throw new Error(tr('toolPaste.aCommandTakesNo'));
   for (const a of args) add(a);
   return { name: name || nameOfCommand(command, args), kind: 'stdio', command, args, keys };
 }
@@ -129,7 +145,7 @@ function fromCommand(line: string): ToolDraft {
       else if (/^(-H|--header)$/.test(flag)) pair(value(), ':', 'header');
       else if (/^(-t|--transport|-s|--scope)$/.test(flag)) value();
       else if (flag === '--url') url = value();
-      else if (a.startsWith('-')) throw new Error(L(`无法识别 ${a}。请试试直接粘贴它后面的命令或链接。`, `Cannot read ${a}. Try pasting only the command or link after it.`));
+      else if (a.startsWith('-')) throw new Error(tr('toolPaste.cannotReadTryPasting', { text: a }));
       else rest.push(a);
     }
     const name = rest.shift() ?? '', cmd = [...rest, ...after];
@@ -147,7 +163,7 @@ function fromJson(text: string): ToolDraft[] {
   let raw: unknown;
   const tries = [text, `{${text.replace(/,\s*$/, '')}}`];
   for (const t of tries) { try { raw = JSON.parse(t.replace(/,(\s*[}\]])/g, '$1')); break; } catch { /* the next form */ } }
-  if (!isObj(raw)) throw new Error(L('这段 JSON 不完整。', 'This JSON is not complete.'));
+  if (!isObj(raw)) throw new Error(tr('toolPaste.thisJsonIsNot'));
   const one = (o: Obj) => typeof o.command === 'string' || typeof o.url === 'string' || typeof o.serverUrl === 'string' || typeof o.httpUrl === 'string';
   const inner = [raw.mcpServers, raw.servers, isObj(raw.mcp) ? raw.mcp.servers ?? raw.mcp : null, raw.context_servers].find(isObj);
   const all: [string, unknown][] = one(raw) ? [[String(raw.name ?? ''), raw]] : Object.entries(inner ?? raw);
@@ -159,7 +175,7 @@ function fromJson(text: string): ToolDraft[] {
     if (typeof o.command !== 'string') { take(o.headers, 'header'); return { name, kind: 'http', url: String(url), keys }; }
     return { name, kind: 'stdio', command: o.command, args: Array.isArray(o.args) ? o.args.map(String) : [], keys };
   });
-  if (!out.length) throw new Error(L('这段 JSON 中没有找到工具（mcpServers）。', 'No tool was found in this JSON (mcpServers).'));
+  if (!out.length) throw new Error(tr('toolPaste.noToolWasFound'));
   return out;
 }
 
@@ -167,8 +183,8 @@ function fromJson(text: string): ToolDraft[] {
 export function readPaste(text: string): ToolDraft[] { return read(text).map((d) => checkDraft(lift(d))); }
 function read(text: string): ToolDraft[] {
   const t = text.trim().replace(/^```\w*\s*\n?|\n?```$/g, '').trim();
-  if (!t) throw new Error(L('请先粘贴链接、命令或 JSON。', 'Paste a link, a command or JSON first.'));
-  if (t.length > 50_000) throw new Error(L('内容太长。', 'It is too long.'));
+  if (!t) throw new Error(tr('toolPaste.pasteALinkA'));
+  if (t.length > 50_000) throw new Error(tr('toolPaste.itIsTooLong2'));
   if (/^[{"]/.test(t)) return fromJson(t);
   if (/^[a-z][\w+.-]*:\/\/\S+$/i.test(t)) return [{ name: '', kind: 'http', url: t, keys: [] }];
   return [fromCommand(t)];

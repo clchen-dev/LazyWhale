@@ -5,7 +5,7 @@
   "type": "module",
   "main": "src/index.ts",
   "engines": {
-    "lazywhale": "^0.1.0"
+    "lazywhale": "^0.1.11"
   },
   "dependencies": {
     "@lazywhale/plugin-sdk": "*",
@@ -13,14 +13,8 @@
   },
   "lazywhale": {
     "id": "lazywhale.codex",
-    "displayName": {
-      "en": "Codex",
-      "zh": "Codex"
-    },
-    "description": {
-      "en": "Lets a task run on Codex instead of Claude. It works in a sandbox without network and asks LazyWhale before every step; what goes out waits for you.",
-      "zh": "除 Claude 外，任务也可以用 Codex 运行。它在断网的沙箱中工作，每一步都先经过懒鲸；对外发送的内容仍需你批准。"
-    },
+    "displayName": "%manifest.displayName%",
+    "description": "%manifest.description%",
     "activationEvents": [
       "onStartup"
     ],
@@ -31,7 +25,24 @@
       "executors": [
         {
           "id": "codex",
-          "title": "Codex"
+          "title": "Codex",
+          "service": "https://chatgpt.com",
+          "install": {
+            "version": "0.180.0",
+            "command": "npm install -g @openai/codex@0.180.0",
+            "arm64": {
+              "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-arm64.tgz",
+              "bytes": 147801584,
+              "integrity": "sha512-19IG8fNGmwNPqdkP9EusfDJKCP1iexr+WqpgUMSBD5fSstK25p4G+g4w43G1Mlu286PI+nFEDWyA1bjVSTxAJA==",
+              "file": "package/vendor/aarch64-apple-darwin/bin/codex"
+            },
+            "x64": {
+              "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-x64.tgz",
+              "bytes": 159255419,
+              "integrity": "sha512-ActayWiZ1sOVQCZkZEMFzRB5eEYi8Baiesav+QLZSkwjH8ZTPMRVVM/9mRkHRXv0LYdsjYrEr8okKSPNiqmHCA==",
+              "file": "package/vendor/x86_64-apple-darwin/bin/codex"
+            }
+          }
         }
       ]
     }

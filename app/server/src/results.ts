@@ -1,10 +1,10 @@
 import type { QueueItem, ResultLink } from '@ws/shared';
-import { L } from './i18n.ts';
+import { tr } from './i18n.ts';
 import { db, now } from './db.ts';
 import { changed } from './bus.ts';
 
 /*
- * Result cards (results): what a task's session said back to you, and a finished
+ * Result cards: what a task's session said back to you, and a finished
  * task's conclusion, each with the links it produced (a report page, PRs, tickets). They are the "to read" part of the
  * 等你 page: reading is enough, nothing stands still for them.
  *
@@ -23,7 +23,7 @@ const MAX_LINKS = 8;
 
 interface Row { id: number; task: string | null; session: string | null; kind: 'reply' | 'done'; title: string; body: string; links: string; chat_id: number | null; created_at: string; read_at: string | null }
 
-/** A short label for a link, cut from the link itself: "web-platform #3750", "INC-146764", "Report". */
+/** A short label for a link, cut from the link itself: "web-platform #3750", "INC-2026", "Report". */
 export function labelOf(url: string): string {
   let u: URL;
   try { u = new URL(url); } catch { return url.slice(0, 40); }
@@ -33,10 +33,10 @@ export function labelOf(url: string): string {
   if (host.endsWith('atlassian.net')) {
     const key = /\/browse\/([A-Z][A-Z0-9]+-\d+)/.exec(u.pathname)?.[1] ?? u.searchParams.get('selectedIssue');
     if (key) return key;
-    if (path[0] === 'wiki') return L('Confluence 页面', 'Confluence page');
+    if (path[0] === 'wiki') return tr('results.confluencePage');
   }
-  if (host === 'claude.ai' && path.includes('artifact')) return L('报告页面', 'Report page');
-  if (host.endsWith('slack.com')) return L('Slack 消息', 'Slack message');
+  if (host === 'claude.ai' && path.includes('artifact')) return tr('results.reportPage');
+  if (host.endsWith('slack.com')) return tr('results.slackMessage');
   if (/grafana/.test(host)) return 'Grafana';
   return host;
 }

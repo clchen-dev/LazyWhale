@@ -2,7 +2,7 @@ import { loginLeft, loginSpan } from '@ws/shared';
 import type { ClaudeAccount, QueueItem } from '@ws/shared';
 import { config } from '../config.ts';
 import { kv } from '../db.ts';
-import { L } from '../i18n.ts';
+import { tr } from '../i18n.ts';
 import { desktopNotify } from '../notify.ts';
 import { accountsState } from './accounts.ts';
 import { accountsChanged } from './accountUsage.ts';
@@ -29,18 +29,18 @@ const awake = (at: number) => { const d = new Date(at), h = d.getHours() + d.get
 const due = (at: number) => accountsState(at).list.flatMap((a) => { const left = loginLeft(a, at); return left !== null && (a.on || a.mac) ? [{ a, left }] : []; });
 
 function title(a: ClaudeAccount, left: number): string {
-  if (left <= 0) return L(`${a.email} 的 Claude 登录已过期`, `The Claude login of ${a.email} has run out`);
+  if (left <= 0) return tr('loginExpiry.theClaudeLoginOf', { email: a.email });
   const { n, unit } = loginSpan(left);
-  return unit === 'day' ? L(`${a.email} 的 Claude 登录将在 ${n} 天内过期`, `The Claude login of ${a.email} expires within ${n} day${n > 1 ? 's' : ''}`)
-    : L(`${a.email} 的 Claude 登录将在 ${n} 小时内过期`, `The Claude login of ${a.email} expires within ${n} hour${n > 1 ? 's' : ''}`);
+  return unit === 'day' ? tr('loginExpiry.theClaudeLoginOfExpires', { email: a.email, n, n2: n > 1 })
+    : tr('loginExpiry.theClaudeLoginOfExpiresWithin', { email: a.email, n, n2: n > 1 });
 }
 
 /** What stops when it runs out. */
 const stops = (a: ClaudeAccount, left: number) => [
-  left > 0 && L('过期后：', 'Once it has expired:'),
-  a.primary && L('LazyWhale 的消息、报告和后台工作都会停止，直到你重新登录。', 'messages, reports and LazyWhale\'s background work stop until you sign in again.'),
-  !a.primary && a.on && L('任务不再使用这个账号，直到你重新登录。', 'tasks do not use this account until you sign in again.'),
-  a.mac && L('你终端中的 claude 也在使用它。', 'The claude in your terminal uses it too.'),
+  left > 0 && tr('loginExpiry.onceItHasExpired'),
+  a.primary && tr('loginExpiry.messagesReportsAndLazywhales'),
+  !a.primary && a.on && tr('loginExpiry.tasksDoNotUse'),
+  a.mac && tr('loginExpiry.theClaudeInYour'),
 ].filter(Boolean).join(' ').replace(/^[a-z]/, (c) => c.toUpperCase());
 
 /** The cards on the waiting page: one per account, each day anew, until it is signed in again. */
@@ -65,7 +65,7 @@ export async function remindLogins(at = Date.now(), notify: (n: Parameters<typeo
     if (r[a.id]?.told === day || r[a.id]?.ack === day) continue;
     kv.set(KEY, { ...r, [a.id]: { ...r[a.id], told: day } });
     accountsChanged();
-    await notify({ title: 'LazyWhale', subtitle: L('重新登录 Claude', 'Sign in to Claude again'), body: `${title(a, left)}. ${L('请在设置中重新登录。', 'Sign in again in Settings.')}`, tag: `login:${a.id}`, link: { page: 'settings', section: 'accounts' } });
+    await notify({ title: 'LazyWhale', subtitle: tr('loginExpiry.signInToClaude'), body: `${title(a, left)}. ${tr('loginExpiry.signInAgainIn')}`, tag: `login:${a.id}`, link: { page: 'settings', section: 'accounts' } });
   }
 }
 

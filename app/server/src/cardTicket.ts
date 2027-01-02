@@ -7,7 +7,7 @@ import { db, kv } from './db.ts';
  * The ticket a card is about, for the line under its header: key and title as a link, the assignee and the status.
  *
  * Which ticket: only one that is certain. In two weeks of real cards (1825), 29% named their ticket themselves (a Jira
- * call's key, a branch like REL.…External.BUG-20188), another 45% belonged to a task about exactly one ticket, and
+ * call's key, a branch like REL.…External.BUG-2006), another 45% belonged to a task about exactly one ticket, and
  * 20% belonged to a task that mentions several (an on-call thread, a comparison): for those the task says nothing, and
  * the card's own PR does (its title starts with the key). So, in this order: the review digest's ticket, the one key
  * in the action itself, the one key in its PR's title, the one key in what the task is about (title, goal, source).
@@ -107,7 +107,7 @@ async function fetchWanted() {
  * is kept is older than 10 minutes; anything else asks only when nothing is kept. The page is told when it arrives.
  */
 export function cardTicket(key: string | null, live: boolean): CardTicket | null {
-  if (!key) return null;
+  if (!key || !config.signals.jiraSite) return null;
   const f = store()[key];
   if (!f || (live && Date.now() - f.at > TTL_MS)) {
     wanted.add(key);

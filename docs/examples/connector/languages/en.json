@@ -1,0 +1,15 @@
+{
+  "$language": {
+    "name": "English",
+    "english": "English",
+    "locale": "en-US"
+  },
+  "manifest.description": "Brings new posts of one JSON Feed into the inbox.",
+  "manifest.displayName": "Feed",
+  "manifest.feed.parts.feed.reads.1": "Posts that are new since the last look",
+  "manifest.feed.parts.feed.title": "New posts",
+  "manifest.feed.title": "Feed",
+  "manifest.setting.address.placeholder": "https://example.com/feed.json",
+  "manifest.setting.address.title": "Feed address",
+  "noAddress": "Put the feed's address in the plugin's settings first."
+}

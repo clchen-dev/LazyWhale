@@ -1,10 +1,13 @@
-import { existsSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { L } from './i18n.ts';
+import { tr } from './i18n.ts';
 import { config } from './config.ts';
 import { db } from './db.ts';
-import { run } from './sh.ts';
+import { remove, run } from './sh.ts';
 import { processesIn } from './ledger.ts';
+import { logger } from './core/log.ts';
+
+const log = logger('buildSweep');
 
 /*
  * Build output of idle tasks.
@@ -63,14 +66,14 @@ export async function sweepBuilds(): Promise<{ task: string; kb: number; dirs: n
       let kb = 0, n = 0;
       for (const d of dirs) {
         const size = await kbOf(d);
-        try { rmSync(d, { recursive: true, force: true }); kb += size; n++; } catch (e) { console.warn(`build sweep: ${d}`, (e as Error).message); }
+        try { await remove(d); kb += size; n++; } catch (e) { log.warn(`build sweep: ${d}`, e); }
       }
       if (!n) continue;
       out.push({ task: t.id, kb, dirs: n });
       const gb = (kb / 1048576).toFixed(1);
       // Written without taskEvent: it would count as activity on the task (its place under "Last updated").
       db.prepare('INSERT INTO events (task, kind, title, text, at) VALUES (?, ?, ?, ?, ?)').run(t.id, 'resource',
-        L(`已清理可以重新生成的目录：${n} 个（Maven target、node_modules），共 ${gb} GB（会话已闲置 ${hours} 小时以上；源码未改动，需要时重新构建或运行 npm ci）`, `Deleted ${n} folder(s) that can be made again (Maven target, node_modules), ${gb} GB (its sessions were idle for over ${hours} h; the source is untouched: build again, or npm ci, when needed)`),
+        tr('buildSweep.deletedFolderSThat', { n, gb, hours }),
         null, new Date().toISOString());
     }
   } finally { busy = false; }

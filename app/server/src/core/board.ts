@@ -7,8 +7,10 @@
  * in, and the rest of the room goes to the tasks that moved last, not to the ones made last.
  */
 
-/** Ticket keys in text ("INC-146725"), without the look-alikes ("UTF-8", "SHA-256"). */
-export const ticketsIn = (text: string) => new Set([...text.matchAll(/\b([A-Z][A-Z0-9]+-\d+)\b/g)].map((m) => m[1]!).filter((k) => !/^(UTF|ISO|SHA|AES|RFC|HTTP|TLS)-/.test(k)));
+import { ticketKeys } from '@lazywhale/plugin-sdk';
+
+/** Ticket keys in text ("INC-2025"), without the look-alikes ("UTF-8", "SHA-256"). */
+export const ticketsIn = (text: string) => new Set(ticketKeys(text));
 
 /** The heading over what LazyWhale read around a message when it arrived (plugins/watchers goalFor). */
 export const AROUND = 'What LazyWhale read around it when it arrived';
@@ -16,7 +18,7 @@ export const AROUND = 'What LazyWhale read around it when it arrived';
  * A task's goal without that block: those lines are other conversations of the same people (earlier DMs, the messages
  * before it in a channel, their tickets), not what the task is about. Signal routing (taskFor, the classifier's route
  * check) and the dispatcher's board read a goal through this. On 11-29 a review of PID-396 took six requests of
- * OPS-24249; on 12-14 GitHub mentions on [BUG-23519] PRs went to a task on WEB-15521 that named BUG-23519 only
+ * OPS-2015; on 12-14 GitHub mentions on [BUG-2009] PRs went to a task on WEB-2005 that named BUG-2009 only
  * in that block. The block is the heading and its "- " lines; what was added to the goal after it (a follow-up merged
  * into the task, your words when it started) is the task's own and stays.
  */

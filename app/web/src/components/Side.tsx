@@ -2,13 +2,15 @@
 // switch; at its foot, beside Settings, one status button: a dot and how much of the Claude allowance is used. It opens a
 // panel with the connections, the usage and this computer. Something that needs a look is a line of its own above it
 // (SideAlerts), in words, with where to go.
+import { PHONE } from '../lib/view';
 import { useRef, useState, type ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
+import { useFeedbackOn } from './FeedbackButton';
 import { useQuery } from '@tanstack/react-query';
 import type { Status, UpdateInfo } from '@ws/shared';
 import { api, errorText } from '../api';
 import { useNow, useSnapshot } from '../queries';
-import { toast, useUi } from '../store';
+import { linkTrouble, toast, useUi } from '../store';
 import { setTheme, useDark } from '../lib/theme';
 import { useAway } from '../lib/menus';
 import { groupConnections } from '../lib/connections';
@@ -27,7 +29,9 @@ const pctOf = (l: { usedPct: number | null; resetsAt: string | null } | null | u
 /** Past these the number is red. */
 const FULL_CPU = 85, FULL_MEM = 88;
 
-const GEAR = 'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z';
+// Filled, so they stay clear at this small size.
+const GEAR = 'M9.89 4.39L10.21 1.55L13.79 1.55L14.11 4.39L15.89 5.13L18.12 3.34L20.66 5.88L18.87 8.11L19.61 9.89L22.45 10.21L22.45 13.79L19.61 14.11L18.87 15.89L20.66 18.12L18.12 20.66L15.89 18.87L14.11 19.61L13.79 22.45L10.21 22.45L9.89 19.61L8.11 18.87L5.88 20.66L3.34 18.12L5.13 15.89L4.39 14.11L1.55 13.79L1.55 10.21L4.39 9.89L5.13 8.11L3.34 5.88L5.88 3.34L8.11 5.13zM12 8.7a3.3 3.3 0 1 0 0 6.6 3.3 3.3 0 0 0 0-6.6z';
+const HORN = 'M4 10v4h3.5L17 18.5v-13L7.5 10zM8 15l1.500 5M20.500 10v4';
 
 /**
  * 立即同步: pull GitHub, Jira and Slack now, check every waiting card, handle everything in LazyWhale's inbox without waiting
@@ -42,17 +46,16 @@ function Sync() {
     try {
       const r = await api.sync();
       const sec = Math.round(r.ms / 1000);
-      const did = tr(`同步完成（${sec} 秒）：${r.fresh} 条新消息，处理了 ${r.handled} 个事件${r.staleCards ? `，收起 ${r.staleCards} 张过时的卡片` : ''}${r.followed ? `，跟进了 ${r.followed} 个任务` : ''}`,
-        `Synced (${sec}s): ${r.fresh} new ${r.fresh === 1 ? 'message' : 'messages'}, ${r.handled} ${r.handled === 1 ? 'event' : 'events'} handled${r.staleCards ? `, ${r.staleCards} out-of-date ${r.staleCards === 1 ? 'card' : 'cards'} put away` : ''}${r.followed ? `, ${r.followed} ${r.followed === 1 ? 'task' : 'tasks'} followed up` : ''}`);
-      toast(r.errors.length ? tr(`${did}。有问题：${r.errors.join('；')}`, `${did}. Problems: ${r.errors.join('; ')}`) : did, r.errors.length > 0);
+      const did = tr('side.syncedSNewOne', { sec, fresh: r.fresh, handled: r.handled, staleCards: r.staleCards ? r.staleCards : '', hasStaleCards: !!r.staleCards, followed: r.followed ? r.followed : '', hasFollowed: !!r.followed });
+      toast(r.errors.length ? tr('side.problems', { summary: did, errors: r.errors.join(tr('common.semicolon')) }) : did, r.errors.length > 0);
     } catch (e) { toast(errorText(e), true); } finally { setBusy(false); }
   };
   const on = busy || !!ib?.syncing;
-  const last = ib?.last ? tr(`上次同步 ${new Date(ib.last.at).toLocaleTimeString()}：${ib.last.fresh} 条新消息，处理了 ${ib.last.handled} 个事件`, `Last sync ${new Date(ib.last.at).toLocaleTimeString()}: ${ib.last.fresh} new, ${ib.last.handled} handled`) : tr('还没有手动同步过', 'Not synced by hand yet');
+  const last = ib?.last ? tr('side.lastSyncNewHandled', { time: new Date(ib.last.at).toLocaleTimeString(), fresh: ib.last.fresh, handled: ib.last.handled }) : tr('side.notSyncedByHand');
   return (
     <button type="button" className="btn sm" disabled={on} onClick={() => void go()}
-      title={tr(`立即拉取 GitHub、Jira 和 Slack 的最新消息，核对所有待批准的卡片，并马上处理收件箱中的全部事件（不等待合并处理）。${ib?.waiting ? `收件箱中有 ${ib.waiting} 个事件等待处理。` : ''}${last}`, `Pull the latest from GitHub / Jira / Slack now, check every waiting card, and handle everything in the inbox at once (no waiting for a batch). ${ib?.waiting ? `${ib.waiting} ${ib.waiting === 1 ? 'event waits' : 'events wait'} in the inbox. ` : ''}${last}`)}>
-      {on ? tr('正在同步…', 'Syncing…') : tr('立即同步', 'Sync now')}{!on && ib?.waiting ? ` · ${ib.waiting}` : ''}
+      title={tr('side.pullTheLatestFrom', { waiting: ib?.waiting ? ib.waiting : '', hasWaiting: !!ib?.waiting, last })}>
+      {on ? tr('side.syncing') : tr('side.syncNow')}{!on && ib?.waiting ? ` · ${ib.waiting}` : ''}
     </button>
   );
 }
@@ -61,12 +64,11 @@ function Sync() {
 const OLD_READING = 10 * 60_000;
 
 /** A part of the status panel: its name leads to its page, the short answer stands at the right. */
-function Part({ to, name, note, bad = false, act, children }: { to: 'connections' | 'models' | 'machine'; name: string; note?: ReactNode; bad?: boolean; act?: ReactNode; children?: ReactNode }) {
-  const head = <><b>{name}</b><span className="st-go" aria-hidden>›</span></>;
+function Part({ to, name, note, bad = false, act, children }: { to: 'connectors' | 'models' | 'machine'; name: string; note?: ReactNode; bad?: boolean; act?: ReactNode; children?: ReactNode }) {
   return (
     <section className="st-part">
       <div className="st-h">
-        {to === 'connections' ? <Link to="/connections">{head}</Link> : <Link to="/settings/$section" params={{ section: to }}>{head}</Link>}
+        {PHONE ? <b>{name}</b> : <Link to="/settings/$section" params={{ section: to }}><b>{name}</b><span className="st-go" aria-hidden>›</span></Link>}
         {note && <span className={bad ? 'bad' : 'dim'}>{note}</span>}
         {act}
       </div>
@@ -80,7 +82,7 @@ function Part({ to, name, note, bad = false, act, children }: { to: 'connections
  * per window (name, bar, percent), then its reset time in small print. With several Claude accounts (Settings → Claude
  * accounts) it lists each.
  */
-function UsagePart({ u }: { u: ClaudeUsage }) {
+export function UsagePart({ u }: { u: ClaudeUsage }) {
   const now = useNow(60_000);
   const five = pctOf(u, now), week = pctOf(u?.week, now);
   const list = useQuery({ queryKey: ['accounts'], queryFn: api.accounts, staleTime: 30_000, refetchInterval: (q) => ((q.state.data?.list.length ?? 0) > 1 ? 60_000 : false) }).data?.list ?? [];
@@ -88,18 +90,18 @@ function UsagePart({ u }: { u: ClaudeUsage }) {
   if (five == null && week == null && !several) return null;
   const a = u?.account;
   return (
-    <Part to="models" name={tr('Claude 额度', 'Claude usage')} note={!several && (a?.org || a?.name || a?.email)}>
+    <Part to="models" name={tr('side.claudeUsage')} note={!several && (a?.org || a?.name || a?.email)}>
       {several ? list.map((x) => (
         <span key={x.id} className="usage-one">
-          <span className="usage-who"><b>{x.email}</b>{x.primary && <span className="chip ok">{tr('主账号', 'Primary')}</span>}<LoginChip a={x} now={now} />{x.signedIn && !x.on && <span className="chip off">{tr('已停用', 'Disabled')}</span>}</span>
-          <Limit name={tr('5 小时', '5 hours')} l={x.five} now={now} />
-          <Limit name={tr('本周', 'This week')} l={x.week} now={now} />
-          {x.usageAt && now - Date.parse(x.usageAt) > OLD_READING && <span className="usage-note dim">{tr(`${fmtAgo(x.usageAt, now)}更新`, `Updated ${fmtAgo(x.usageAt, now)}`)}</span>}
+          <span className="usage-who"><b>{x.email}</b>{x.primary && <span className="chip ok">{tr('common.primary')}</span>}<LoginChip a={x} now={now} />{x.signedIn && !x.on && <span className="chip off">{tr('common.disabled')}</span>}</span>
+          <Limit name={tr('side.n5Hours')} l={x.five} now={now} />
+          <Limit name={tr('common.thisWeek')} l={x.week} now={now} />
+          {x.usageAt && now - Date.parse(x.usageAt) > OLD_READING && <span className="usage-note dim">{tr('side.updated', { usageAt: fmtAgo(x.usageAt, now) })}</span>}
         </span>
       )) : <>
-        {five != null && <Limit name={tr('5 小时', '5 hours')} l={{ usedPct: five, resetsAt: u?.resetsAt ?? null }} now={now} />}
-        {week != null && <Limit name={tr('本周', 'This week')} l={{ usedPct: week, resetsAt: u?.week?.resetsAt ?? null }} now={now} />}
-        {u?.at && now - Date.parse(u.at) > OLD_READING && <span className="usage-note dim">{tr(`${fmtAgo(u.at, now)}更新`, `Updated ${fmtAgo(u.at, now)}`)}</span>}
+        {five != null && <Limit name={tr('side.n5Hours')} l={{ usedPct: five, resetsAt: u?.resetsAt ?? null }} now={now} />}
+        {week != null && <Limit name={tr('common.thisWeek')} l={{ usedPct: week, resetsAt: u?.week?.resetsAt ?? null }} now={now} />}
+        {u?.at && now - Date.parse(u.at) > OLD_READING && <span className="usage-note dim">{tr('side.updated2', { at: fmtAgo(u.at, now) })}</span>}
       </>}
     </Part>
   );
@@ -110,9 +112,9 @@ function UsagePart({ u }: { u: ClaudeUsage }) {
  * each with its state, each service with its own checks under it (lib/connections.ts).
  */
 export function ConnList({ list }: { list: Status['access'] }) {
-  const word = (s: string) => (s === 'ok' ? tr('正常', 'OK') : s === 'bad' ? tr('有问题', 'Trouble') : tr('未确认', 'Not confirmed'));
+  const word = (s: string) => (s === 'ok' ? tr('common.ok') : s === 'bad' ? tr('side.trouble') : tr('side.notConfirmed'));
   const state = (s: string) => <span className={`conn-state ${s === 'bad' ? 'bad' : 'dim'}`}>{word(s)}</span>;
-  const fix = (a: Status['access'][number] | null) => a?.health.link && <a className="linky" href={safeHref(a.health.link)} target="_blank" rel="noopener noreferrer">{tr('去修复', 'Fix it')} ↗</a>;
+  const fix = (a: Status['access'][number] | null) => a?.health.link && <a className="linky" href={safeHref(a.health.link)} target="_blank" rel="noopener noreferrer">{tr('side.fixIt')} ↗</a>;
   return groupConnections(list).map((g) => (
     <span key={g.id} className="conn-group">
       <span className="conn-row">
@@ -145,12 +147,12 @@ export function ConnList({ list }: { list: Status['access'] }) {
   ));
 }
 
-/** The connections in one line; only those in trouble are named (all of them are on the Connections page). */
+/** The connections in one line; only those in trouble are named (all of them are on the Connectors page). */
 function ConnectionsPart({ list }: { list: Status['access'] }) {
   const bad = list.filter((a) => a.health.state === 'bad'), ok = list.filter((a) => a.health.state === 'ok').length;
   return (
-    <Part to="connections" name={tr('连接', 'Connections')} bad={bad.length > 0} act={<Sync />}
-      note={!list.length ? tr('暂无', 'None yet') : bad.length ? tr(`${bad.length} 个有问题`, `${bad.length} in trouble`) : tr(`${ok}/${list.length} 正常`, `${ok} of ${list.length} OK`)}>
+    <Part to="connectors" name={tr('side.connections')} bad={bad.length > 0} act={<Sync />}
+      note={!list.length ? tr('common.noneYet') : bad.length ? tr('side.inTrouble', { n: bad.length }) : tr('side.ofOk', { ok, n: list.length })}>
       {bad.length > 0 && <ConnList list={bad} />}
     </Part>
   );
@@ -160,8 +162,8 @@ function ConnectionsPart({ list }: { list: Status['access'] }) {
 function MachinePart({ m }: { m: NonNullable<Status['machine']> }) {
   const n = (bad: boolean, text: string) => <span className={bad ? 'bad' : ''}>{text}</span>;
   return (
-    <Part to="machine" name={tr('这台电脑', 'This computer')}>
-      <span className="st-line">{n(m.cpuPct >= FULL_CPU, `CPU ${m.cpuPct}%`)}{n(m.memUsedPct >= FULL_MEM, tr(`内存 ${m.memUsedPct}%`, `Memory ${m.memUsedPct}%`))}{n(m.diskFreeGb < LOW_DISK_GB, tr(`磁盘剩余 ${m.diskFreeGb} GB`, `${m.diskFreeGb} GB free`))}</span>
+    <Part to="machine" name={tr('common.thisComputer')}>
+      <span className="st-line">{n(m.cpuPct >= FULL_CPU, `CPU ${m.cpuPct}%`)}{n(m.memUsedPct >= FULL_MEM, tr('side.memory', { memUsedPct: m.memUsedPct }))}{n(m.diskFreeGb < LOW_DISK_GB, tr('side.gbFree', { diskFreeGb: m.diskFreeGb }))}</span>
     </Part>
   );
 }
@@ -177,16 +179,16 @@ function StatusButton({ st }: { st: Status }) {
   const now = useNow(60_000), u = st.claudeUsage ?? null;
   const five = pctOf(u, now), week = pctOf(u?.week, now), shown = five ?? week;
   const bad = st.access.some((a) => a.health.state === 'bad') || (five ?? 0) >= NEARLY_FULL || (week ?? 0) >= NEARLY_FULL || (!!st.machine && st.machine.diskFreeGb < LOW_DISK_GB);
-  const label = `${bad ? tr('状态：有问题需要查看', 'Status: something needs a look') : tr('状态：正常', 'Status: all good')}${five != null ? tr(`，5 小时额度已用 ${Math.round(five)}%`, `, ${Math.round(five)}% of the 5-hour allowance used`) : ''}`;
+  const label = `${bad ? tr('side.statusSomethingNeedsA') : tr('side.statusAllGood')}${five != null ? tr('side.ofThe5Hour', { five: Math.round(five) }) : ''}`;
   return (
     <span className="status" ref={box}>
       <button type="button" className="side-mark" ref={btn} aria-expanded={open} aria-haspopup="dialog" aria-label={label} title={label} onClick={() => setOpen(!open)}>
         <i className={`side-dot ${bad ? 'bad' : st.access.length ? 'ok' : ''}`} aria-hidden />
-        {shown == null ? tr('状态', 'Status') : <>{five != null ? tr('5 小时', '5h') : tr('本周', 'Week')} <b className={shown >= NEARLY_FULL ? 'bad' : ''}>{Math.round(shown)}%</b></>}
+        {shown == null ? tr('common.status') : <><span className="side-span">{five != null ? tr('side.n5H') : tr('side.week')}</span> <b className={shown >= NEARLY_FULL ? 'bad' : ''}>{Math.round(shown)}%</b></>}
       </button>
       {open && (
         // Going to one of its pages closes it; the sync button does not.
-        <div className="usage-pop st-pop" role="dialog" aria-label={tr('状态', 'Status')} onClick={(e) => { if ((e.target as Element).closest('a')) setOpen(false); }}>
+        <div className="usage-pop st-pop" role="dialog" aria-label={tr('common.status')} onClick={(e) => { if ((e.target as Element).closest('a')) setOpen(false); }}>
           <ConnectionsPart list={st.access} />
           <UsagePart u={u} />
           {st.machine && <MachinePart m={st.machine} />}
@@ -199,7 +201,7 @@ function StatusButton({ st }: { st: Status }) {
 /** The quick switch at the head of the column: one click turns the page light or dark (and fixes it; Settings can put it back on "system"). */
 function ThemeToggle() {
   const dark = useDark();
-  const label = dark ? tr('切换到浅色', 'Switch to light') : tr('切换到深色', 'Switch to dark');
+  const label = dark ? tr('side.switchToLight') : tr('side.switchToDark');
   return (
     <button type="button" className="theme-btn" title={label} aria-label={label} onClick={() => setTheme(dark ? 'light' : 'dark')}>
       {dark
@@ -209,10 +211,13 @@ function ThemeToggle() {
   );
 }
 
-/** The page's link to the LazyWhale server: said only when it is not there. */
+/** The page's link to the LazyWhale server: said only when it is not there, or when an update left this page behind. */
 export function LostLink() {
-  const connecting = useUi((s) => s.connection) === 'connecting';
-  return <span className={`side-line conn-lost ${connecting ? '' : 'bad'}`} role="status"><i aria-hidden /><span>{connecting ? tr('正在连接 LazyWhale…', 'Connecting to LazyWhale…') : tr('与 LazyWhale 的连接已断开，正在重连', 'Lost the link to LazyWhale, reconnecting')}</span></span>;
+  const connection = useUi((s) => s.connection), leaving = useUi((s) => s.leaving), older = useUi((s) => s.older);
+  if (older) return <span className="side-line conn-lost" role="status"><i aria-hidden /><span>{tr('side.lazywhaleWasUpdated')}</span><button type="button" onClick={() => window.location.reload()}>{tr('side.refresh')}</button></span>;
+  const text = leaving === 'update' ? tr('side.startingTheNewVersion') : leaving === 'restart' ? tr('side.restarting')
+    : connection === 'connecting' ? tr('side.connectingToLazywhale') : tr('side.lostTheLinkTo');
+  return <span className={`side-line conn-lost ${connection === 'down' && !leaving ? 'bad' : ''}`} role="status"><span className="typing-dots" aria-hidden><i /><i /><i /></span><span>{text}</span></span>;
 }
 
 /** One line: a dot, what it is, and where to go. */
@@ -223,22 +228,22 @@ function Line({ bad, title, children, act }: { bad?: boolean; title?: string; ch
 /** New versions, and an update that went wrong. Up to date: nothing; the version is in the settings (Updates, About). */
 function UpdateLines({ u }: { u: UpdateInfo }) {
   const [busy, setBusy] = useState(false);
-  const check = async () => { setBusy(true); try { await api.checkUpdate(); toast(tr('检查完成', 'Checked')); } catch (e) { toast(errorText(e), true); } finally { setBusy(false); } };
+  const check = async () => { setBusy(true); try { await api.checkUpdate(); toast(tr('common.checked')); } catch (e) { toast(errorText(e), true); } finally { setBusy(false); } };
   const see = (word: string) => <Link to="/settings/$section" params={{ section: 'updates' }}>{word}</Link>;
-  if (u.state === 'updating' || busy) return <Line>{u.state === 'updating' ? tr('正在更新…', 'Updating…') : tr('正在检查…', 'Checking…')}</Line>;
+  if (u.state === 'updating' || busy) return <Line>{u.state === 'updating' ? tr('common.updating') : tr('common.checking')}</Line>;
   // The server wrote u.last in the language of that moment: "已更新…" or "Updated to …" both mean it went through.
-  const updated = !!u.last && (u.last.startsWith('已更新') || u.last.startsWith('Updated'));
+  const updated = !!u.last && !!u.lastOk;
   const split = u.tracked && u.behind > 0 && u.ahead > 0;
   return (
     <>
-      {u.error && <Line bad title={u.error} act={see(tr('查看', 'Look'))}>{tr('更新出错', 'Update failed')}</Line>}
-      {u.last && <Line bad={!updated} title={u.last} act={see(updated ? tr('查看更新内容', 'What is new') : tr('查看', 'Look'))}>{updated ? u.last : tr('更新已退回', 'Update rolled back')}</Line>}
-      {u.mainBehind > 0 && u.branch !== u.main && <Line title={tr(`${u.main} 有 ${u.mainBehind} 个更新尚未合并到 ${u.branch}`, `${u.main} has ${u.mainBehind} update${u.mainBehind === 1 ? '' : 's'} not merged into ${u.branch}`)} act={see(tr('查看', 'Look'))}>{tr(`${u.main} 有 ${u.mainBehind} 个更新`, `${u.mainBehind} update${u.mainBehind === 1 ? '' : 's'} on ${u.main}`)}</Line>}
+      {u.error && <Line bad title={u.error} act={see(tr('side.look'))}>{tr('side.updateFailed')}</Line>}
+      {u.last && <Line bad={!updated} title={u.last} act={see(updated ? tr('side.whatIsNew') : tr('side.look'))}>{updated ? u.last : tr('side.updateRolledBack')}</Line>}
+      {u.mainBehind > 0 && u.branch !== u.main && <Line title={tr('common.hasUpdateOneOther', { main: u.main, mainBehind: u.mainBehind, branch: u.branch })} act={see(tr('side.look'))}>{tr('side.updateOneOtherOn', { mainBehind: u.mainBehind, main: u.main })}</Line>}
       {split
         // This checkout and origin have split: an update could only fail here, so it says so instead.
-        ? <Line bad title={tr(`本地的 ${u.branch} 与 origin/${u.branch} 已分叉：本地有 ${u.ahead} 个提交不在 origin 上，origin 有 ${u.behind} 个提交不在本地，所以无法直接更新。请先合并两边（rebase 后推送，或重置到 origin），再检查更新。`, `${u.branch} here and origin/${u.branch} have split: ${u.ahead} commit${u.ahead === 1 ? '' : 's'} here that origin lacks, ${u.behind} on origin that this checkout lacks, so it cannot update by itself. Bring them together first (rebase and push, or reset to origin), then check again.`)}
-          act={<button type="button" onClick={() => void check()}>{tr('重新检查', 'Check again')}</button>}>{tr(`${u.branch} 与 origin 已分叉`, `${u.branch} has split from origin`)}</Line>
-        : u.behind > 0 && <Line act={see(tr('前往更新', 'Update'))}>{tr('有新版本', 'A new version is ready')}</Line>}
+        ? <Line bad title={tr('side.hereAndOriginHave', { branch: u.branch, ahead: u.ahead, behind: u.behind })}
+          act={<button type="button" onClick={() => void check()}>{tr('common.checkAgain')}</button>}>{tr('side.hasSplitFromOrigin', { branch: u.branch })}</Line>
+        : u.behind > 0 && <Line act={see(tr('side.update'))}>{tr('side.aNewVersionIs')}</Line>}
     </>
   );
 }
@@ -253,28 +258,28 @@ export function useTrouble(): boolean {
 /** What needs a look, a line each; nothing while all is well. */
 export function SideAlerts() {
   const { data } = useSnapshot();
-  const conn = useUi((s) => s.connection), now = useNow(60_000);
+  const lost = useUi(linkTrouble), now = useNow(60_000);
   const st = data?.status, u = st?.claudeUsage;
   const lone = data?.tasks.filter((t) => t.follow?.unattended) ?? [];
   const bad = st?.access.filter((a) => a.health.state === 'bad') ?? [];
-  const full = ([[tr('5 小时', '5-hour'), pctOf(u, now)], [tr('本周', 'Weekly'), pctOf(u?.week, now)]] as const).filter(([, p]) => p !== null && p >= NEARLY_FULL);
+  const full = ([[tr('common.n5Hour'), pctOf(u, now)], [tr('side.weekly'), pctOf(u?.week, now)]] as const).filter(([, p]) => p !== null && p >= NEARLY_FULL);
   const free = st?.machine && st.machine.diskFreeGb < LOW_DISK_GB ? st.machine.diskFreeGb : null;
-  // One with a page that fixes it goes right there; else the Connections page says what is wrong with each.
+  // One with a page that fixes it goes right there; else the Connectors page says what is wrong with each.
   const link = bad.length === 1 && bad[0]!.health.link;
   return (
     <div className="side-lines">
-      {conn !== 'open' && <LostLink />}
+      {lost && <LostLink />}
       {bad.length > 0 && (
-        <Line bad title={bad.map((a) => `${a.name}: ${a.health.text}`).join('\n')} act={link ? <a href={safeHref(link)} target="_blank" rel="noopener noreferrer">{tr('去修复', 'Fix it')}</a>
-          : <Link to="/connections">{tr('去修复', 'Fix it')}</Link>}>
-          {bad.length > 2 ? tr(`${bad.length} 个连接有问题`, `${bad.length} connections in trouble`) : tr(`${bad.map((a) => a.name).join('、')} 有问题`, `Trouble: ${bad.map((a) => a.name).join(', ')}`)}
+        <Line bad title={bad.map((a) => `${a.name}: ${a.health.text}`).join('\n')} act={link ? <a href={safeHref(link)} target="_blank" rel="noopener noreferrer">{tr('side.fixIt')}</a>
+          : <Link to="/settings/$section" params={{ section: 'connectors' }}>{tr('side.fixIt')}</Link>}>
+          {bad.length > 2 ? tr('side.connectionsInTrouble', { n: bad.length }) : tr('side.trouble2', { bad: bad.map((a) => a.name).join(tr('common.and')) })}
         </Line>
       )}
-      {full.map(([name, p]) => <Line key={name} bad act={<Link to="/settings/$section" params={{ section: 'models' }}>{tr('查看', 'Look')}</Link>}>{tr(`${name}额度已用 ${Math.round(p!)}%`, `${name} allowance ${Math.round(p!)}% used`)}</Line>)}
-      {free !== null && <Line bad act={<Link to="/settings/$section" params={{ section: 'machine' }}>{tr('前往清理', 'Clean up')}</Link>}>{tr(`磁盘仅剩 ${free} GB`, `Only ${free} GB of disk free`)}</Line>}
+      {full.map(([name, p]) => <Line key={name} bad act={<Link to="/settings/$section" params={{ section: 'models' }}>{tr('side.look')}</Link>}>{tr('side.allowanceUsed', { name, percent: Math.round(p!) })}</Line>)}
+      {free !== null && <Line bad act={<Link to="/settings/$section" params={{ section: 'machine' }}>{tr('side.cleanUp')}</Link>}>{tr('side.onlyGbOfDisk', { free })}</Line>}
       {lone.length > 0 && (
-        <Line bad title={tr('这些任务尚未结束，但会话已休眠，没有卡片在等你，也没有安排下次跟进。LazyWhale 会在一分钟内为它们安排跟进；如果一直显示在这里才需要查看。点编号打开任务。', 'Open tasks whose session is asleep, with no card waiting on you and no follow-up time. LazyWhale gives them a follow-up time within a minute; look only if this stays. Click a number to open the task.')}>
-          {tr('无人跟进：', 'Unattended: ')}{lone.slice(0, 2).map((t, i) => <span key={t.id}>{i > 0 && tr('、', ', ')}<TaskLink id={t.id} className="" /></span>)}{lone.length > 2 && tr(` 等 ${lone.length} 个`, `, ${lone.length} in all`)}
+        <Line bad title={tr('side.openTasksWhoseSession')}>
+          {tr('side.unattended')}{lone.slice(0, 2).map((t, i) => <span key={t.id}>{i > 0 && tr('common.and')}<TaskLink id={t.id} className="" /></span>)}{lone.length > 2 && tr('side.inAll', { n: lone.length })}
         </Line>
       )}
       {st?.update && <UpdateLines u={st.update} />}
@@ -287,28 +292,37 @@ export function SideHead() {
   const observe = useSnapshot().data?.status?.observe;
   return (
     <div className="side-head">
-      <Link to="/" className="brand" title={tr('返回主会话', 'Back to the main chat')}><img className="logo" src="/icon.png" alt="" width={22} height={22} style={{ borderRadius: 6 }} /> LazyWhale</Link>
-      {observe && <span className="chip you" title={tr('只读模式（LAZYWHALE_OBSERVE=1）：这个 LazyWhale 只能查看，不启动会话、不处理消息，也不修改任何内容。', 'Watch only (LAZYWHALE_OBSERVE=1): this LazyWhale only reads. It starts no session, handles no message and changes nothing.')}>{tr('只读', 'Watch only')}</span>}
+      <Link to="/" className="brand" title={tr('common.backToTheMain')}><img className="logo" src="/icon.png" alt="" style={{ width: '1.375rem', height: '1.375rem', borderRadius: '.375rem' }} /> LazyWhale</Link>
+      {observe && <span className="chip you" title={tr('side.watchOnlyLazywhaleObserve')}>{tr('side.watchOnly')}</span>}
       <span className="grow" />
       <ThemeToggle />
     </div>
   );
 }
 
-/** The foot of the column: Settings, and the status button, whose panel opens upwards. */
-export function SideFoot() {
-  const st = useSnapshot().data?.status;
+/** One of the foot's pages: always with its name. */
+function FootLink({ to, icon, name, title }: { to: '/settings' | '/feedback'; icon: string; name: string; title?: string }) {
   return (
-    <div className="board-f">
-      <SideAlerts />
-      <div className="side-foot">
-        <Link to="/settings" className="navrow">
-          <svg className="nav-ico" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="12" cy="12" r="3" /><path d={GEAR} /></svg>
-          <span className="nav-name">{tr('设置', 'Settings')}</span>
-        </Link>
-        <span className="grow" />
-        {st && <StatusButton st={st} />}
-      </div>
+    <Link to={to} className="navrow" title={title ?? name} aria-label={name}>
+      <svg className="nav-ico" viewBox="0 0 24 24" width="1.0625rem" height="1.0625rem" fill="currentColor" fillRule="evenodd" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={icon} /></svg>
+      <span className="nav-name">{name}</span>
+    </Link>
+  );
+}
+
+/**
+ * One line at the foot of the column: Settings, Feedback while its plugin is on, and the status button, whose panel opens
+ * upwards. The settings' own column is narrower and has Feedback in its list, so it does without (`feedback={false}`).
+ */
+export function FootRow({ feedback: wanted = true }: { feedback?: boolean }) {
+  const st = useSnapshot().data?.status, feedback = useFeedbackOn() && wanted;
+  return (
+    <div className="side-foot">
+      <FootLink to="/settings" icon={GEAR} name={tr('common.settings')} />
+      {feedback && <FootLink to="/feedback" icon={HORN} name={tr('feedback.feedback')} title={tr('feedback.askForAChange')} />}
+      <span className="grow" />
+      {st && <StatusButton st={st} />}
     </div>
   );
 }
+export const SideFoot = () => <div className="board-f"><SideAlerts /><FootRow /></div>;

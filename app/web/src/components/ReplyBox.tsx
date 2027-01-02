@@ -1,4 +1,5 @@
 // The one input box used everywhere: Enter sends, Shift+Enter is a new line, and the button does exactly what Enter does.
+// On the phone's page Enter is a new line, as its keyboard has no Shift+Enter, and a chat does not open the keyboard by itself.
 // The mic next to it types speech into the box (lib/voice.ts); nothing is sent until you press Enter. Images pasted or
 // dropped into it go with the message (components/Attach.tsx). What is in the box is its draft (lib/drafts.ts, by the
 // `draft` key), with the files already uploaded: it stays when you switch tabs, open another task or reload, and goes
@@ -6,17 +7,21 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { errorText } from '../api';
 import { toast } from '../store';
+import { PHONE } from '../lib/view';
 import { tr } from '../lib/i18n';
-import { getDraft, setDraft, useDraft } from '../lib/drafts';
+import { getDraft, putBack, sending, useDraft } from '../lib/drafts';
 import { fitText } from '../lib/fitText';
 import { TALK_KEY, insertAt, useVoice } from '../lib/voice';
 import { VoiceButton, VoicePanel } from './Voice';
 import { AttachButton, AttachRow, useAttachments } from './Attach';
+import { composing } from '../lib/composing';
 
-export function ReplyBox({ draft, placeholder, onSend, sendLabel = tr('发送', 'Send'), allowEmpty = false, minRows = 2, autoFocus = false, id, className = '', always = false, chat = false, onStop }: {
+export function ReplyBox({ draft, placeholder: words, short, onSend, sendLabel = tr('replyBox.send'), allowEmpty = false, minRows = 2, autoFocus = false, id, className = '', always = false, chat = false, onStop }: {
   /** The box's name: its draft and its voice input are kept under it (lib/drafts.ts lists the names). */
   draft: string;
   placeholder: string;
+  /** What stands there on a phone, where a whole sentence does not fit. */
+  short?: string;
   /**
    * `always`: the 以后都这样 box was ticked (only offered with the `always` prop). Return (or resolve to) false when it
    * was not sent (the caller already said why): the text and files stay. A throw keeps them too, with the error shown.
@@ -40,6 +45,9 @@ export function ReplyBox({ draft, placeholder, onSend, sendLabel = tr('发送', 
   /** Offer 以后都这样: what is typed also becomes a memory candidate. */
   always?: boolean;
 }) {
+  const placeholder = PHONE && short ? short : words;
+  // On a phone a plain answer has the chat's bar too: one line high, so the card above keeps the screen.
+  const bar = chat || (PHONE && sendLabel === tr('replyBox.send'));
   const [keep, setKeep] = useState(false);
   const [stored, store] = useDraft(draft);
   const text = stored ?? '';
@@ -75,42 +83,46 @@ export function ReplyBox({ draft, placeholder, onSend, sendLabel = tr('发送', 
     if (!can) return;
     if (chat) {
       const said = att.message(text.trim());
-      const back = () => { const typed = getDraft(draft); setDraft(draft, typed ? `${said}\n${typed}` : said); };
+      const back = () => putBack(draft, said);
+      const arrived = sending(draft, said);
       setText(''); att.clear();
-      try { if ((await onSend(said, false)) === false) back(); } catch (e) { back(); toast(tr(`发送失败，文字已放回输入框：${errorText(e)}`, `Not sent, your words are back in the box: ${errorText(e)}`), true); }
+      try { if ((await onSend(said, false)) === false) back(); } catch (e) { back(); toast(tr('replyBox.notSentYourWords', { error: errorText(e) }), true); } finally { arrived(); }
       return;
     }
     setBusy(true);
-    try { if ((await onSend(att.message(text.trim()), always && keep && !!text.trim())) === false) return; setText(''); setKeep(false); att.clear(); } catch (e) { toast(tr(`发送失败：${errorText(e)}`, `Not sent: ${errorText(e)}`), true); } finally { setBusy(false); ref.current?.focus(); }
+    try { if ((await onSend(att.message(text.trim()), always && keep && !!text.trim())) === false) return; setText(''); setKeep(false); att.clear(); } catch (e) { toast(tr('replyBox.notSent', { error: errorText(e) }), true); } finally { setBusy(false); ref.current?.focus(); }
   };
-  return (
-    <div className={`replybox ${chat ? 'chat-box' : ''} ${className} ${att.dragging ? 'dropping' : ''}`} ref={box} {...att.dropProps}>
+  const alwaysBox = always && (
+    <label className={`always small ${text.trim() ? '' : 'dim'}`} title={tr('replyBox.whenTickedWhatYou')}>
+      <input type="checkbox" checked={keep} disabled={!text.trim()} onChange={(e) => setKeep(e.target.checked)} /> {tr('replyBox.alwaysLikeThis')}
+    </label>
+  );
+  const whole = (
+    <div className={`replybox ${bar ? 'chat-box' : ''} ${className} ${att.dragging ? 'dropping' : ''}`} ref={box} {...att.dropProps}>
       <VoicePanel c={voice} />
       <AttachRow a={att} />
-      {chat && <AttachButton a={att} />}
-      <textarea id={id} ref={ref} value={text} autoFocus={autoFocus} aria-label={placeholder} title={tr('Enter 发送，Shift+Enter 换行', 'Enter to send, Shift+Enter for a new line') + (talk && tr(`，按住${talk}说话`, `, hold ${talk} to talk`))} placeholder={placeholder}
-        rows={minRows}
+      {bar && text.trim() && alwaysBox}
+      {bar && <AttachButton a={att} />}
+      <textarea id={id} ref={ref} value={text} autoFocus={autoFocus && !(PHONE && chat)} aria-label={placeholder} title={PHONE ? undefined : tr('replyBox.enterToSendShift') + (talk && tr('replyBox.holdToTalk', { talk }))} placeholder={placeholder}
+        rows={bar || PHONE ? 1 : minRows}
         onChange={(e) => setText(e.target.value)} onPaste={att.onPaste}
-        onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
-      {!chat && <AttachButton a={att} />}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !PHONE && !e.shiftKey && !composing(e.nativeEvent)) { e.preventDefault(); void send(); } }} />
+      {!bar && <AttachButton a={att} />}
       <VoiceButton c={voice} />
       {chat && onStop && (
-        <button className="stop-pill" type="button" disabled={stopping} title={tr('停止当前的工作', 'Make it stop what it is doing')} onClick={stop}>
-          <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden><rect width="12" height="12" rx="2.5" fill="currentColor" /></svg>{stopping ? tr('正在停止…', 'Stopping…') : tr('停止', 'Stop')}
+        <button className="stop-pill" type="button" disabled={stopping} title={tr('replyBox.makeItStopWhat')} onClick={stop}>
+          <svg viewBox="0 0 12 12" width="0.6875rem" height="0.6875rem" aria-hidden><rect width="12" height="12" rx="2.5" fill="currentColor" /></svg>{stopping ? tr('replyBox.stopping') : tr('common.stop')}
         </button>
       )}
-      {chat ? (!onStop || can) && (
+      {bar ? (!onStop || can) && (
         <button className="send-round" type="button" disabled={!can} aria-label={sendLabel} title={sendLabel} onClick={() => void send()}>
-          <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden><path d="M10 16V4.5M5 9.2l5-5 5 5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          <svg viewBox="0 0 20 20" width="1.125rem" height="1.125rem" aria-hidden><path d="M10 16V4.5M5 9.2l5-5 5 5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
         </button>
       ) : <span className="replybox-side">
-        {always && (
-          <label className={`always small ${text.trim() ? '' : 'dim'}`} title={tr('勾选后，你写的这段话会写入记忆，今后的任务、卡片说明和提问都会参考它。记忆为手动模式时，会先在「后台 → 记忆」中等你确认。', 'When ticked, what you write goes to memory, and later tasks, card briefs and questions use it. With memory on manual, it first waits for you under Background → Memory.')}>
-            <input type="checkbox" checked={keep} disabled={!text.trim()} onChange={(e) => setKeep(e.target.checked)} /> {tr('以后都这样', 'Always like this')}
-          </label>
-        )}
-        <button className="btn you" type="button" disabled={!can} onClick={() => void send()}>{busy ? <span className="typing-dots btn-dots" role="status" aria-label={tr('正在发送…', 'Sending')}><i /><i /><i /></span> : sendLabel}</button>
+        {alwaysBox}
+        <button className="btn you" type="button" disabled={!can} onClick={() => void send()}>{busy ? <span className="typing-dots btn-dots" role="status" aria-label={tr('replyBox.sending')}><i /><i /><i /></span> : sendLabel}</button>
       </span>}
     </div>
   );
+  return bar && !chat ? <div className="ph-reply">{whole}</div> : whole;
 }

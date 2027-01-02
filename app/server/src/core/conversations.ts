@@ -2,6 +2,9 @@ import { chmodSync, closeSync, constants, copyFileSync, existsSync, lstatSync, m
 import { basename, dirname, join } from 'node:path';
 import { config } from '../config.ts';
 import { db } from '../db.ts';
+import { logger } from './log.ts';
+
+const log = logger('conversations');
 
 /*
  * Every conversation is kept on this Mac for good, also after its task ended and
@@ -138,13 +141,13 @@ const SESSIONS = 'SELECT id, task, executor, title, transcript, created_at FROM 
 /** After a turn, and before a session goes on in another file. Never throws: the next round tries again. */
 export function keepSession(id: string): void {
   try { const s = db.prepare(`${SESSIONS} WHERE id = ?`).get(id) as Session | undefined; if (s) keepOf(s); }
-  catch (e) { console.warn(`conversation of session ${id.slice(0, 8)} not kept yet:`, (e as Error).message); }
+  catch (e) { log.warn(`conversation of session ${id.slice(0, 8)} not kept yet:`, e); }
 }
 
 /** Every conversation LazyWhale knows, also one a session left with /clear. Returns how many could not be copied. */
 export function keepAll(): number {
   let failed = 0;
-  const each = (what: string, f: () => unknown) => { try { f(); } catch (e) { failed++; console.warn(`conversation ${what} not kept yet:`, (e as Error).message); } };
+  const each = (what: string, f: () => unknown) => { try { f(); } catch (e) { failed++; log.warn(`conversation ${what} not kept yet:`, e); } };
   const seen = new Set<string>();
   for (const s of db.prepare(SESSIONS).all() as Session[]) { if (s.transcript) seen.add(s.transcript); each(s.id.slice(0, 8), () => keepOf(s)); }
   for (const r of db.prepare("SELECT source FROM kept_conversations WHERE source LIKE '/%'").all() as { source: string }[]) if (!seen.has(r.source)) each(basename(r.source), () => keepTranscript(r.source));
@@ -160,7 +163,7 @@ export function keptWhole(transcript: string, task: string): boolean {
     if (n === null) return false;
     const copy = join(folder(n), MAIN), size = statSync(transcript).size;
     return statSync(copy).size === size && sameUpTo(transcript, copy, size);
-  } catch (e) { console.warn(`${basename(transcript)} stays: it could not be kept first:`, (e as Error).message); return false; }
+  } catch (e) { log.warn(`${basename(transcript)} stays: it could not be kept first:`, e); return false; }
 }
 
 /** Where to read a transcript: the agent's own file, or the kept copy once that is gone. */

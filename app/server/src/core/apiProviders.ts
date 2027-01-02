@@ -1,12 +1,14 @@
 import type { ApiFormat, ApiProvider } from '@ws/shared';
+import type { Text } from '@lazywhale/language';
+import { every } from '../languages.ts';
 
 /*
- * The model APIs a user adds with a key only. One entry is all a provider needs; the
+ * The model APIs a user adds with a key only (docs/MODEL-ACCESS.md "填 API"). One entry is all a provider needs; the
  * addresses were checked against each one's own documentation on 2026-12-31. `format` is the one LazyWhale speaks to it.
  */
 
-const same = (s: string) => ({ zh: s, en: s });
-const CN = { zh: '中国大陆', en: 'Mainland China' }, INTL = { zh: '国际', en: 'International' };
+const same = (s: string): Text => ({ en: s });
+const CN = every('apiProviders.mainlandChina'), INTL = every('apiProviders.international');
 
 export interface Provider extends ApiProvider {
   format: ApiFormat;
@@ -33,12 +35,12 @@ export const PROVIDERS: Provider[] = [
   { id: 'kimi', title: same('Kimi'), format: 'chat', local: false, keyPage: 'https://platform.kimi.com',
     sites: [{ id: 'cn', title: CN, base: 'https://api.moonshot.cn/v1' }, { id: 'intl', title: INTL, base: 'https://api.moonshot.ai/v1' }], prices: { cn: 'moonshotai-cn', intl: 'moonshotai' },
     balance: { path: '/users/me/balance', read: (j: { data?: { available_balance?: number } }, site) => [{ amount: Number(j.data?.available_balance), currency: site === 'cn' ? 'CNY' : 'USD' }] } },
-  { id: 'qwen', title: { zh: '通义千问', en: 'Qwen' }, format: 'chat', local: false, keyPage: 'https://bailian.console.aliyun.com',
+  { id: 'qwen', title: every('apiProviders.qwen'), format: 'chat', local: false, keyPage: 'https://bailian.console.aliyun.com',
     sites: [{ id: 'cn', title: CN, base: 'https://dashscope.aliyuncs.com/compatible-mode/v1' }, { id: 'intl', title: INTL, base: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1' }], prices: { cn: 'alibaba-cn', intl: 'alibaba' } },
   { id: 'minimax', title: same('MiniMax'), format: 'chat', local: false, keyPage: 'https://platform.minimax.io',
     sites: [{ id: 'cn', title: CN, base: 'https://api.minimax.cn/v1' }, { id: 'intl', title: INTL, base: 'https://api.minimax.io/v1' }], prices: { cn: 'minimax-cn', intl: 'minimax' } },
-  { id: 'glm', title: { zh: '智谱 GLM', en: 'Zhipu GLM' }, format: 'chat', local: false, keyPage: 'https://open.bigmodel.cn',
-    sites: [{ id: 'cn', title: CN, base: 'https://open.bigmodel.cn/api/paas/v4' }, { id: 'intl', title: { zh: '国际（Z.ai）', en: 'International (Z.ai)' }, base: 'https://api.z.ai/api/paas/v4' }], prices: { cn: 'zhipuai', intl: 'zai' } },
+  { id: 'glm', title: every('apiProviders.zhipuGlm'), format: 'chat', local: false, keyPage: 'https://open.bigmodel.cn',
+    sites: [{ id: 'cn', title: CN, base: 'https://open.bigmodel.cn/api/paas/v4' }, { id: 'intl', title: every('apiProviders.internationalZAi'), base: 'https://api.z.ai/api/paas/v4' }], prices: { cn: 'zhipuai', intl: 'zai' } },
   // Its model list answers without a key, and each answer names its own cost.
   { id: 'openrouter', title: same('OpenRouter'), format: 'chat', local: false, keyPage: 'https://openrouter.ai/keys', keyCheck: '/key',
     sites: [{ id: 'main', title: INTL, base: 'https://openrouter.ai/api/v1' }],

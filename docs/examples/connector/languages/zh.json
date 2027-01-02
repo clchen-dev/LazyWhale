@@ -1,0 +1,15 @@
+{
+  "$language": {
+    "name": "简体中文",
+    "english": "Simplified Chinese",
+    "locale": "zh-CN"
+  },
+  "manifest.description": "将一个 JSON Feed 的新文章带进收件箱。",
+  "manifest.displayName": "订阅",
+  "manifest.feed.parts.feed.reads.1": "上次检查之后的新文章",
+  "manifest.feed.parts.feed.title": "新文章",
+  "manifest.feed.title": "订阅",
+  "manifest.setting.address.placeholder": "https://example.com/feed.json",
+  "manifest.setting.address.title": "订阅地址",
+  "noAddress": "请先在插件设置中填写订阅地址。"
+}

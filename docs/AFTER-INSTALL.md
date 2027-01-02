@@ -22,13 +22,13 @@ default is in `app/lazywhale.config.example.json`, and the layout is in [CONFIG.
 | `memory` | What you correct becomes notes, which later tasks read. `memory.enabled: false` turns it off |
 | `signals.notify` | Notifications. To have a click open LazyWhale, let the browser show them (Settings → Notifications) |
 
-Tasks run with `--dangerously-skip-permissions`: what protects the outside is the action gate. What may go out without
+How much Claude Code asks is chosen under Settings → Autopilot; the action gate holds what goes out in each. What may go out without
 a card is listed under Settings → Auto rules. Leave the rules that are off as they are until you have read what each
 would let through.
 
 ## Connecting apps
 
-Turn each on, on the **Connections** page. Slack, Gmail, Jira and Confluence are read through the connectors of your
+Turn each on under **Settings → Connectors**. Slack, Gmail, Jira and Confluence are read through the connectors of your
 claude.ai account, so there is no token to create: on claude.ai, Settings > Connectors, connect the app, then turn it on
 in LazyWhale. Reading them uses your Claude subscription, a little at each look.
 

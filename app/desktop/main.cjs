@@ -18,11 +18,23 @@ const { readFileSync, writeFileSync, mkdirSync } = require('node:fs');
 const { join } = require('node:path');
 const { BEAT_MS, verdict, heard, slept, retryable, loader, onAnyDisplay } = require('./watchdog.cjs');
 
+// LazyWhale's server reads what this process logs. It restarts without this window, and a line written after that fails
+// with EPIPE: that is no reason to stop, nor for Electron's error window.
+for (const s of [process.stdout, process.stderr]) s.on('error', () => { /* nobody reads it any more */ });
+
 const BASE = (process.env.LAZYWHALE_URL || process.env.MOSS_URL || 'http://localhost:8860').replace(/\/$/, '');
 // A URL is LazyWhale's only when its origin is exactly LazyWhale's: "http://localhost:8860.evil.example" starts with BASE but is
-// another site.
+// another site (docs/SECURITY-UPGRADE.md S23).
 const ORIGIN = new URL(BASE).origin;
 const PET_PATH = new URL(`${BASE}/pet`).pathname;
+/** The page's key, which LazyWhale's server writes to this process when it starts it; none when you start it by hand. */
+let key = '';
+const keyGiven = process.stdin.isTTY ? Promise.resolve() : new Promise((done) => {
+  let s = '';
+  const end = () => { key = /^[0-9a-f]{64}$/.test(s.trim()) ? s.trim() : ''; done(); };
+  process.stdin.setEncoding('utf8').on('data', (d) => { s += d; }).on('end', end).on('error', end);
+  setTimeout(end, 5000).unref();
+});
 const ours = (u) => { try { return new URL(String(u)).origin === ORIGIN; } catch { return false; } };
 /** An IPC message counts only from the pet's own window, showing LazyWhale's page. */
 const fromPet = (e) => !!win && e.sender === win.webContents && (!e.senderFrame || ours(e.senderFrame.url));
@@ -123,7 +135,7 @@ const pager = loader(() => {
   if (!win) return;
   navAt = Date.now();
   beat = null;
-  win.loadURL(`${BASE}/pet`).catch(() => { /* did-fail-load retries */ });
+  win.loadURL(`${BASE}/pet${key ? `#browser=${key}` : ''}`).catch(() => { /* did-fail-load retries */ });
 });
 const load = () => pager.now();
 /** Loads the page again soon, unless a load is already pending, for a reason the watchdog or a crash gives. */
@@ -188,7 +200,7 @@ function create() {
   load();
 }
 
-app.whenReady().then(() => {
+Promise.all([app.whenReady(), keyGiven]).then(() => {
   // The microphone for voice input, for LazyWhale's page only; nothing else (camera, location, notifications…).
   session.defaultSession.setPermissionRequestHandler((wc, perm, cb, details) => cb(perm === 'media' && ours(details.requestingUrl) && !(details.mediaTypes || []).includes('video')));
   session.defaultSession.setPermissionCheckHandler((wc, perm, origin) => perm === 'media' && ours(origin));

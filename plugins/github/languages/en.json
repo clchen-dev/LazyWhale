@@ -1,0 +1,16 @@
+{
+  "$language": {
+    "name": "English",
+    "english": "English",
+    "locale": "en-US"
+  },
+  "askedYouToReview": "{login} asked you to review {n}#{number}: {title}",
+  "assignedYou": "assigned you",
+  "hasNewActivityOn": "has new activity on your PR",
+  "manifest.description": "Reads your review requests, mentions and what happens on your pull requests, with this Mac's gh login.",
+  "manifest.displayName": "GitHub",
+  "manifest.github.parts.github.reads.1": "Pull requests that ask for your review",
+  "manifest.github.parts.github.reads.2": "Mentions, assignments and activity on your own pull requests",
+  "mentionedYou": "mentioned you",
+  "otherOther": "{hasAuthor, select, yes {{author}} other {GitHub}} {what}: {n}{hasNum, select, yes {#{num}} other {}} {title}"
+}

@@ -1,9 +1,13 @@
 import { deferredUntil } from './cardMarks.ts';
-import { L } from './i18n.ts';
+import { pause } from './core/pace.ts';
+import { liftLimit, markOutside } from './core/outside.ts';
+import { goalText } from './core/fence.ts';
+import { tr, type Key } from './i18n.ts';
 import { names } from './slackNames.ts';
-import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { HarnessVersion, Priority, QueueItem, TaskDetail, TaskEvent, TaskState, TaskSummary } from '@ws/shared';
+import { pagesOf } from './pages.ts';
 import { LIVE_STATES, waitCounts } from '@ws/shared';
 import { checkWorkspace, requireWorkspace } from './workspace.ts';
 import { config, ME } from './config.ts';
@@ -12,9 +16,14 @@ import { changed } from './bus.ts';
 import { run } from './sh.ts';
 import { desktopNotify } from './notify.ts';
 import { tmux, safeName } from './tmux.ts';
-import { CLAUDE, hasMessages, known as knownExecutor } from './core/executors.ts';
-import { hold, keepTranscripts, nestedWorktrees, processesIn, releaseAll, resourcesFor, teardownBlockers } from './ledger.ts';
-import { BLANK_TITLE, BLANK_TITLES, getTemplate, sessionRole } from './templates.ts';
+import { randomUUID } from 'node:crypto';
+import { clip } from './core/clip.ts';
+import { CLAUDE, claudeNeeds, hasMessages, known as knownExecutor, listExecutors } from './core/executors.ts';
+import { executorNow, nameOf, settle } from './core/inUse.ts';
+import { taskApi } from './core/modelApis.ts';
+import { briefOf, withBrief, type Before } from './core/handover.ts';
+import { hold, inUse, keepTranscripts, nestedWorktrees, releaseAll, resourcesFor, runningIn, teardownBlockers } from './ledger.ts';
+import { BLANK_TITLE, isBlankTitle, getTemplate, sessionRole } from './templates.ts';
 import { actionsFor, expireFor, pendingQueue } from './gate.ts';
 import { askQueue, dismissAsksFor } from './mcpApi.ts';
 import { endFor as endPlans, planQueue } from './plans.ts';
@@ -25,7 +34,7 @@ import { cardKindOff, pluginCards } from './core/plugins.ts';
 import { ask } from './core/bus.ts';
 import { pausedWhy } from './core/accountRoute.ts';
 import { loginCards } from './core/loginExpiry.ts';
-import { editUpNext, isHandsOn, memoryFull, queuedFor, queuedSessions, upNext } from './core/slots.ts';
+import { editUpNext, isHandsOn, memoryFull, queueMessage, queuedFor, queuedSessions, takeQueued, upNext } from './core/slots.ts';
 import { getSettings } from './settings.ts';
 import { relatedOf } from './related.ts';
 import { listTaskChat } from './taskChat.ts';
@@ -40,7 +49,7 @@ import { addResult, linksOf } from './results.ts';
  */
 
 interface Row {
-  id: string; n: number; title: string; goal: string; template: string; source_key: string | null; source_url: string | null;
+  id: string; n: number; title: string; goal: string; template: string; source_key: string | null; source_url: string | null; own_words: string | null;
   state: TaskState; priority: Priority; project: string | null; workdir: string | null; summary: string | null;
   created_at: string; updated_at: string; closed_at: string | null; teardown_at: string | null; resident: number; tags: string; pinned: number;
   harness: string | null; observing: number; follow: number; follow_keep: number | null; follow_at: string | null; follow_on: string | null; follow_n: number;
@@ -90,17 +99,23 @@ export function buildQueue(): QueueItem[] {
   // Sleeping tasks that wait on you with no card of their own, and the list of the ones long asleep (follow.ts).
   items.push(...yoursQueue(items));
   for (const r of db.prepare("SELECT * FROM tasks WHERE state IN ('blocked','proposed') AND observing = 0 ORDER BY n").all() as Row[]) {
-    if (r.state === 'blocked') {
+    if (r.state === 'blocked' && kv.get<boolean>(`inUse.${r.id}`)) {
       items.push({
-        id: `teardown:${r.id}`, kind: 'teardown', urgency: 2, task: r.id, title: L(`${r.id} 已结束，但有未保存的工作`, `${r.id} ended, but it has unsaved work`),
+        id: `teardown:${r.id}`, kind: 'teardown', urgency: 3, task: r.id, title: tr('tasks.endedButYouHaveItOpen', { id: r.id }),
+        body: `${(kv.get<string[]>(`blockers.${r.id}`) ?? []).join('\n')}\n\n${tr('tasks.closeThemAndItGoesOn')}`, source: 'LazyWhale', createdAt: r.updated_at,
+        options: [{ id: 'keep', label: tr('tasks.keepForNow') }, { id: 'force', label: tr('tasks.cleanUpAnyway') }],
+      });
+    } else if (r.state === 'blocked') {
+      items.push({
+        id: `teardown:${r.id}`, kind: 'teardown', urgency: 2, task: r.id, title: tr('tasks.endedButItHas', { id: r.id }),
         body: (kv.get<string[]>(`blockers.${r.id}`) ?? []).join('\n'), source: 'LazyWhale', createdAt: r.updated_at,
-        options: [{ id: 'resume', label: L('让它先推送', 'Let it push first'), recommended: true }, { id: 'force', label: L('放弃，直接清理', 'Discard and clean up') }, { id: 'keep', label: L('先保留', 'Keep for now') }],
+        options: [{ id: 'resume', label: tr('tasks.letItPushFirst'), recommended: true }, { id: 'force', label: tr('tasks.discardAndCleanUp') }, { id: 'keep', label: tr('tasks.keepForNow') }],
       });
     } else {
       items.push({
         id: `task:${r.id}`, kind: 'task', urgency: 3, task: r.id, title: r.title, body: r.goal, url: r.source_url ?? undefined,
         source: getTemplate(r.template).label, createdAt: r.created_at,
-        options: [{ id: 'go', label: L('开始', 'Start'), recommended: true }, { id: 'drop', label: L('不做了', 'Skip') }],
+        options: [{ id: 'go', label: tr('tasks.start'), recommended: true }, { id: 'drop', label: tr('tasks.skip') }],
       });
     }
   }
@@ -124,6 +139,8 @@ function harnessOf(id: string | null) {
 }
 
 function toSummary(r: Row, queue: QueueItem[], sessions: ReturnType<typeof listSessions>): TaskSummary {
+  // What its session runs on: the chosen agent takes over with the next message (handOver).
+  const runs = sessions.filter((s) => s.task === r.id && s.role === 'worker').at(-1)?.executor ?? r.executor;
   return {
     id: r.id, title: r.title, goal: r.goal, template: r.template, sourceKey: r.source_key, sourceUrl: r.source_url,
     state: r.state, priority: r.priority, project: r.project, workdir: r.workdir, createdAt: r.created_at, updatedAt: r.updated_at,
@@ -137,9 +154,9 @@ function toSummary(r: Row, queue: QueueItem[], sessions: ReturnType<typeof listS
     ...(sessions.some((s) => s.task === r.id && isHandsOn(s.id)) ? { handsOn: true } : {}),
     ...((rel) => (rel.length ? { related: rel } : {}))(relatedOf(r.id)),
     ...(queuedSessions().length ? ((n) => (n ? { queuedMessages: n } : {}))(sessions.filter((s) => s.task === r.id).reduce((n, s) => n + queuedFor(s.id).length, 0)) : {}),
-    blank: isBlank(r) && LIVE_STATES.includes(r.state), executor: r.executor,
+    blank: isBlank(r) && LIVE_STATES.includes(r.state), executor: runs,
     // Another executor's window shows only its log: there is nothing to attach to.
-    attach: r.executor === CLAUDE && (LIVE_STATES.includes(r.state) || r.state === 'blocked') ? attachCommand(r.id) : null,
+    attach: runs === CLAUDE && (LIVE_STATES.includes(r.state) || r.state === 'blocked') ? attachCommand(r.id) : null,
   };
 }
 
@@ -210,7 +227,7 @@ export async function startObserved(id: string, why: string, template?: string):
   const r = getRow(id);
   if (!r || !r.observing || r.state !== 'proposed') return false;
   db.prepare("UPDATE tasks SET observing = 0, state = 'ready', template = COALESCE(?, template), updated_at = ? WHERE id = ?").run(template ?? null, now(), id);
-  taskEvent(id, 'state', L('开始处理', 'Work starts'), why);
+  taskEvent(id, 'state', tr('tasks.workStarts'), why);
   changed('tasks');
   await startReady();
   return true;
@@ -220,7 +237,7 @@ export function endObserved(id: string, summary: string): boolean {
   const r = getRow(id);
   if (!r || !r.observing || r.state !== 'proposed') return false;
   setState(id, 'done', { summary, closed_at: now(), teardown_at: now() });
-  taskEvent(id, 'state', L('结束（没有需要处理的事项）', 'Ended (nothing needed doing)'), summary, { next: 'none', owner: 'none' });
+  taskEvent(id, 'state', tr('tasks.endedNothingNeededDoing'), summary, { next: 'none', owner: 'none' });
   return true;
 }
 /** What was watched came back: an ended observing task watches again. */
@@ -228,9 +245,16 @@ export function resumeObserved(id: string, why: string): boolean {
   const r = getRow(id);
   if (!r || !r.observing || r.state !== 'done') return false;
   setState(id, 'proposed', { closed_at: null, teardown_at: null });
-  taskEvent(id, 'state', L('再次出现，继续观察', 'It came back: watching again'), why);
+  taskEvent(id, 'state', tr('tasks.itCameBackWatching'), why);
   return true;
 }
+
+/** A task's state as the page calls it (app/web/src/lib/format.ts). */
+const STATE_KEY: Record<TaskState, Key> = {
+  proposed: 'format.suggested', ready: 'common.queued', running: 'common.running', waiting: 'format.needsYou', sleeping: 'common.asleep',
+  done: 'common.done', dropped: 'format.dropped', blocked: 'format.blocked', archived: 'format.cleanedUp',
+};
+const stateWord = (s: string) => (s in STATE_KEY ? tr(STATE_KEY[s as TaskState]) : s);
 
 export function getTask(id: string): TaskSummary | null {
   const r = getRow(id);
@@ -240,7 +264,7 @@ export function getTask(id: string): TaskSummary | null {
 export function taskDetail(id: string): TaskDetail | null {
   const task = getTask(id);
   if (!task) return null;
-  return { task, events: eventsFor(id), resources: resourcesFor(id), actions: actionsFor(id), sessions: sessionsForTask(id), chat: listTaskChat(id), kept: keptFor(id) };
+  return { task, events: eventsFor(id), resources: resourcesFor(id), actions: actionsFor(id), sessions: sessionsForTask(id), chat: listTaskChat(id), pages: pagesOf(id, task.workdir), kept: keptFor(id) };
 }
 
 /** Running / waiting / sleeping follow from the sessions and the queue; called whenever either changes. */
@@ -253,7 +277,7 @@ export function refreshStates(queue: QueueItem[]) {
     // or failed without a trace. It would hold a session slot and its tag's slot forever; it goes back in the queue.
     if (!ss.length && !r.resident && !startingIds.has(r.id) && Date.now() - Date.parse(r.updated_at) > 3 * 60_000) {
       db.prepare("UPDATE tasks SET state = 'ready', updated_at = ? WHERE id = ?").run(now(), r.id);
-      taskEvent(r.id, 'state', L('启动未完成（没有会话），重新排队', 'The start did not finish (no session), queued again'), L('任务标记为运行中之后一直没有会话，可能是 LazyWhale 在启动过程中重启了。', 'It was marked running but never got a session; most likely I restarted in the middle of starting it.'));
+      taskEvent(r.id, 'state', tr('tasks.theStartDidNot'), tr('tasks.itWasMarkedRunning'));
       moved = true; requeued = true;
       continue;
     }
@@ -293,7 +317,7 @@ const anySessionAlive = async (task: string) => {
 const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 async function notifyDown(id: string, title: string, since: string) {
   const t = when(since);
-  await desktopNotify({ title: 'LazyWhale', subtitle: L('常驻任务已停止', 'Kept-awake task stopped'), body: L(`${id} ${title}：没有运行中的会话（最后一次运行 ${t}）`, `${id} ${title}: no live session (last seen ${t})`),
+  await desktopNotify({ title: 'LazyWhale', subtitle: tr('tasks.keptAwakeTaskStopped'), body: tr('tasks.noLiveSessionLast', { id, title, time: t }),
     tag: `down:${id}`, link: { page: 'task', id } });
 }
 
@@ -304,15 +328,15 @@ export async function checkResident(alive = anySessionAlive, notify = notifyDown
   for (const t of db.prepare("SELECT id, title FROM tasks WHERE resident = 1 AND state IN ('running','waiting','sleeping') ORDER BY n").all() as { id: string; title: string }[]) {
     const was = before[t.id];
     if (startingIds.has(t.id) || (await alive(t.id))) {
-      if (was?.told) taskEvent(t.id, 'state', L('会话已恢复运行', 'Its session is running again'), null);
+      if (was?.told) taskEvent(t.id, 'state', tr('tasks.itsSessionIsRunning'), null);
       continue;
     }
     const last = (db.prepare('SELECT MAX(updated_at) AS at FROM sessions WHERE task = ?').get(t.id) as { at: string | null }).at;
     const d: Down = was ? { ...was, seen: was.seen + 1 } : { since: last ?? now(), seen: 1, told: false };
     if (d.seen >= 2 && !d.told) {
       d.told = true;
-      taskEvent(t.id, 'state', L('常驻任务没有运行中的会话', 'Kept-awake task has no live session'),
-        L(`最后一次活动是 ${when(d.since)}。打开它的终端，或发一条消息，即可唤醒。`, `Last sign of life ${when(d.since)}. Opening its terminal or sending it a message wakes it.`));
+      taskEvent(t.id, 'state', tr('tasks.keptAwakeTaskHas'),
+        tr('tasks.lastSignOfLife', { since: when(d.since) }));
       void notify(t.id, t.title, d.since).catch(() => undefined);
     }
     after[t.id] = d;
@@ -322,15 +346,37 @@ export async function checkResident(alive = anySessionAlive, notify = notifyDown
 
 // ---------- create / start ----------
 
-export interface NewTask { /** Its session may send nothing; the reason it is told (core/noOutward.ts). */ noOutward?: string | null; title: string; goal: string; template?: string; tags?: string[]; sourceKey?: string | null; sourceUrl?: string | null; priority?: Priority; project?: string | null; start?: boolean; /** What runs it: Claude, or an executor of a plugin. */ executor?: string }
+export interface NewTask { /** Its session may send nothing; the reason it is told (core/noOutward.ts). */ noOutward?: string | null; title: string; goal: string; template?: string; tags?: string[]; sourceKey?: string | null; sourceUrl?: string | null; priority?: Priority; project?: string | null; start?: boolean; /** A message from outside starts it, not the user: it only reads until they take part (core/outside.ts). */ outside?: boolean; /** Its goal is made from someone else's message: its session gets it as data (core/fence.ts). */ fromMessage?: boolean; /** What runs it: Claude, or an executor of a plugin. */ executor?: string }
+
+/**
+ * The highest task number the folders and branches of earlier tasks carry. A new or lost database would start at M-1 again,
+ * and a task would be given the folder or the branch of an old one. Looked up once per workspace.
+ */
+const floors = new Map<string, number>(), looked = new Set<string>();
+const floorKey = () => `${config.workspace.repo}|${config.workspace.taskRoot}|${config.workspace.branchPrefix}`;
+async function usedNumbers() {
+  const key = floorKey();
+  if (looked.has(key)) return;
+  const names: string[] = [];
+  try { names.push(...readdirSync(config.workspace.taskRoot)); } catch { /* no task yet */ }
+  const g = await run('git', ['-C', config.workspace.repo, 'for-each-ref', '--format=%(refname:lstrip=-1)', `refs/heads/${config.workspace.branchPrefix}/`], { timeoutMs: 30_000 });
+  if (g.code === 0) names.push(...g.stdout.split('\n'));
+  const top = Math.max(0, ...names.map((x) => Number(/^M-(\d{1,7})(-\d+)?$/.exec(x.trim())?.[1] ?? 0)));
+  floors.set(key, top);
+  // A repo that is not there yet is asked again next time.
+  if (g.code === 0) looked.add(key);
+}
+const nextNumber = () => Math.max((db.prepare('SELECT MAX(n) AS n FROM tasks').get() as { n: number | null }).n ?? 0, floors.get(floorKey()) ?? 0) + 1;
 
 export async function createTask(t: NewTask): Promise<{ task: TaskSummary; existed: boolean }> {
-  const executor = knownExecutor(t.executor);
+  if (!t.executor) await settle();
+  const executor = knownExecutor(t.executor || executorNow());
   if (t.sourceKey) {
     const dup = db.prepare(`SELECT * FROM tasks WHERE source_key = ? AND state NOT IN ('archived','dropped') ORDER BY n DESC LIMIT 1`).get(t.sourceKey) as Row | undefined;
     if (dup) return { task: getTask(dup.id)!, existed: true };
   }
-  const n = ((db.prepare('SELECT MAX(n) AS n FROM tasks').get() as { n: number | null }).n ?? 0) + 1;
+  await usedNumbers();
+  const n = nextNumber();
   const id = `M-${n}`;
   const at = now();
   const template = getTemplate(t.template ?? 'generic').id;
@@ -339,7 +385,10 @@ export async function createTask(t: NewTask): Promise<{ task: TaskSummary; exist
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(id, n, t.title.slice(0, 200), t.goal, template, t.sourceKey ?? null, t.sourceUrl ?? null,
       t.start === false ? 'proposed' : 'ready', t.priority ?? 'today', t.project ?? null, at, at, JSON.stringify(tags), t.noOutward ?? null, executor);
-  taskEvent(id, 'state', t.start === false ? L('建议的任务，等你点「开始」', 'Suggested task, waiting for you to press Start') : L('任务已创建', 'Task created'), t.goal);
+  if (t.fromMessage) db.prepare('UPDATE tasks SET from_message = 1 WHERE id = ?').run(id);
+  const limited = !!t.outside && t.start !== false;
+  if (limited) markOutside(id);
+  taskEvent(id, 'state', t.start === false ? tr('tasks.suggestedTaskWaitingFor') : limited ? tr('tasks.aMessageStartedThis') : tr('tasks.taskCreated'), t.goal);
   if (t.start !== false) void startReady();
   return { task: getTask(id)!, existed: false };
 }
@@ -350,24 +399,26 @@ export async function createTask(t: NewTask): Promise<{ task: TaskSummary; exist
  * terminal, your own terminal or the main chat, becomes the goal (fillBlank). Not followed up until then.
  */
 export async function createBlankTask(on?: string): Promise<TaskSummary> {
-  const executor = knownExecutor(on);
+  if (!on) await settle();
+  const executor = knownExecutor(on || executorNow());
   // No workspace repo, no task: the page shows what to fix instead of an empty row that never starts.
   await requireWorkspace();
-  const n = ((db.prepare('SELECT MAX(n) AS n FROM tasks').get() as { n: number | null }).n ?? 0) + 1;
+  await usedNumbers();
+  const n = nextNumber();
   const id = `M-${n}`;
   const at = now();
   // Straight to running (not ready), so startReady never picks it up as well while its worktree is being made.
   db.prepare(`INSERT INTO tasks (id, n, title, goal, template, state, priority, created_at, updated_at, tags, follow, executor)
     VALUES (?, ?, ?, '', 'blank', 'running', 'today', ?, ?, '[]', 0, ?)`).run(id, n, BLANK_TITLE(), at, at, executor);
-  taskEvent(id, 'state', L('你点 + 新建的空白任务，等你说第一句话', 'Opened with +, waiting for your first instruction'),
-    L('在任务的对话、你自己的终端或主会话中说第一句话，它就是这个任务的目标。', 'Your first message, in the task\'s conversation, your own terminal or the main chat, becomes this task\'s goal.'),
-    { next: L('请说第一句话：这个任务要做什么', 'Give the first instruction: what this task should do'), owner: 'you' });
+  taskEvent(id, 'state', tr('tasks.openedWithWaitingFor'),
+    tr('tasks.yourFirstMessageIn'),
+    { next: tr('tasks.giveTheFirstInstruction'), owner: 'you' });
   startingIds.add(id);
   void startTaskSession(id, getRow(id)!)
     .catch((e) => {
-      setState(id, 'blocked', { summary: L(`启动失败：${(e as Error).message}`, `Start failed: ${(e as Error).message}`) });
-      kv.set(`blockers.${id}`, [L(`启动失败：${(e as Error).message}`, `Start failed: ${(e as Error).message}`)]);
-      taskEvent(id, 'state', L('启动失败', 'Start failed'), String((e as Error).message));
+      setState(id, 'blocked', { summary: tr('tasks.startFailed', { message: (e as Error).message }) });
+      kv.set(`blockers.${id}`, [tr('tasks.startFailed', { message: (e as Error).message })]);
+      taskEvent(id, 'state', tr('tasks.startFailed2'), String((e as Error).message));
     })
     .finally(() => { startingIds.delete(id); changed('tasks'); });
   changed('tasks');
@@ -385,13 +436,13 @@ export function fillBlank(id: string, text: string): boolean {
   if (!r || !isBlank(r) || !goal || /^LazyWhale\b/.test(goal)) return false;
   const res = db.prepare("UPDATE tasks SET goal = ?, follow = 1, follow_n = 0, updated_at = ? WHERE id = ? AND template = 'blank' AND goal = ''").run(goal, now(), id);
   if (!res.changes) return false;
-  taskEvent(id, 'you', L('已收到第一句话，记为目标', 'First instruction received, recorded as the goal'), goal, { next: 'none', owner: 'none' });
+  taskEvent(id, 'you', tr('tasks.firstInstructionReceivedRecorded'), goal, { next: 'none', owner: 'none' });
   writeRole(id);
   changed('tasks');
   void import('./core/contracts.ts').then((c) => c.nameBlank(id)).catch((e) => {
-    // Naming failed: the task works anyway, under the generic kind; the title can be set on its page.
-    nameTask(id, null, 'generic');
-    taskEvent(id, 'state', L('未能自动拟定标题', 'Could not name the task automatically'), String((e as Error).message).slice(0, 300));
+    // Naming failed (without Claude Code it always does): the task works anyway, under the generic kind and its own first line.
+    nameTask(id, clip(goal.split('\n')[0]!, 60), 'generic');
+    taskEvent(id, 'state', tr('tasks.couldNotNameThe'), String((e as Error).message).slice(0, 300));
   });
   return true;
 }
@@ -410,10 +461,10 @@ export function nameTask(id: string, title: string | null, template: string): bo
   const tags = tagsOf(r).length ? tagsOf(r) : normTags(config.tagsByTemplate[kind] ?? []);
   const t = title?.trim().replace(/\s+/g, ' ').slice(0, TITLE_MAX);
   // The placeholder in either language (the page's language may have changed since the task was opened).
-  const keep = !t || !BLANK_TITLES.includes(r.title);
+  const keep = !t || !isBlankTitle(r.title);
   db.prepare('UPDATE tasks SET template = ?, tags = ?, title = ? WHERE id = ?').run(kind, JSON.stringify(tags), keep ? r.title : t, id);
   writeRole(id);
-  if (!keep) taskEvent(id, 'state', L(`LazyWhale 拟定了标题：${t}`, `LazyWhale named it: ${t}`), L(`类型：${getTemplate(kind).label}`, `Kind: ${getTemplate(kind).label}`));
+  if (!keep) taskEvent(id, 'state', tr('tasks.lazywhaleNamedIt', { title: t }), tr('tasks.kind', { label: getTemplate(kind).label }));
   changed('tasks');
   // A new tag may be at its limit; the task keeps running (it already holds its slot) but the counts change.
   void startReady();
@@ -441,33 +492,33 @@ function writeRole(id: string) {
  */
 export async function sleepTask(id: string): Promise<{ slept: number }> {
   const r = getRow(id);
-  if (!r) throw new Error(L('没有找到这个任务', 'No such task'));
-  if (r.resident) throw new Error(L(`${id} 是常驻任务，请先关闭「常驻」再休眠`, `${id} is kept awake; switch that off before putting it to sleep`));
-  if (!['running', 'waiting'].includes(r.state)) throw new Error(L(`${id} 当前不在运行（${r.state}）`, `${id} is not awake (${r.state})`));
+  if (!r) throw new Error(tr('common.noSuchTask'));
+  if (r.resident) throw new Error(tr('tasks.isKeptAwakeSwitch', { id }));
+  if (!['running', 'waiting'].includes(r.state)) throw new Error(tr('tasks.isNotAwake', { id, state: stateWord(r.state) }));
   const ss = sessionsForTask(id);
-  if (ss.some((s) => s.state === 'working')) throw new Error(r.executor !== 'claude' ? L('它正在工作，请等这一轮结束，或先在「对话」中点「停止」', 'It is mid-turn; wait for the turn to end, or press Stop in its Conversation tab first')
-    : L(`${id} 正在工作，请等这一轮结束，或先在终端中按 Esc 停止`, `${id}'s session is mid-turn; wait for the turn to end, or press Esc in its terminal first`));
+  if (ss.some((s) => s.state === 'working')) throw new Error(r.executor !== 'claude' ? tr('tasks.itIsMidTurn')
+    : tr('tasks.sSessionIsMid', { id }));
   const slept = await sleepSessions(ss.map((s) => s.id));
-  taskEvent(id, 'state', L('你让它进入休眠', 'You put it to sleep'), slept ? null : L('它的会话已经没有运行中的窗口。', 'Its sessions had no live window any more.'));
+  taskEvent(id, 'state', tr('tasks.youPutItTo'), slept ? null : tr('tasks.itsSessionsHadNo'));
   changed('tasks');
   return { slept };
 }
 
 export async function wakeTask(id: string, waitMs = 240_000): Promise<{ tmux: string }> {
   const r = getRow(id);
-  if (!r) throw new Error(L('没有找到这个任务', 'No such task'));
-  if (!LIVE_STATES.includes(r.state) && r.state !== 'blocked') throw new Error(L(`${id} 已结束（${r.state}），没有可以接入的会话`, `${id} has ended (${r.state}); there is no session to attach to`));
+  if (!r) throw new Error(tr('common.noSuchTask'));
+  if (!LIVE_STATES.includes(r.state) && r.state !== 'blocked') throw new Error(tr('tasks.hasEndedThereIs', { id, state: stateWord(r.state) }));
   const until = Date.now() + waitMs;
   let s = sessionsForTask(id).filter((x) => x.role === 'worker').at(-1);
   // Just opened with "+": the worktree is still being made.
   while (!s && (startingIds.has(id) || getRow(id)?.state === 'running') && Date.now() < until) {
-    await new Promise((res) => setTimeout(res, 1000));
+    await pause(1000);
     s = sessionsForTask(id).filter((x) => x.role === 'worker').at(-1);
   }
-  if (!s) throw new Error(L(`${id} 还没有会话`, `${id} has no session yet`));
+  if (!s) throw new Error(tr('tasks.hasNoSessionYet', { id }));
   if (isAsleep(s.id) || isResuming(s.id) || isResumable(s.id)) await resumeSession(s.id);
   const target = sessionsForTask(id).find((x) => x.id === s!.id)?.target;
-  if (!target) throw new Error(L(`${id} 的会话不在 LazyWhale 的 tmux 中`, `${id}'s session is not in LazyWhale's tmux`));
+  if (!target) throw new Error(tr('tasks.sSessionIsNot', { id }));
   await ready(s.id, target, Math.max(5_000, until - Date.now()));
   return { tmux: target.split(':')[0]! };
 }
@@ -492,6 +543,8 @@ export const slotsHeld = running;
 let starting = false;
 /** Tasks between "running" and their first session (worktree being made); not orphans yet. */
 const startingIds = new Set<string>();
+/** Its folder and session are still being made. */
+export const isStarting = (id: string) => startingIds.has(id);
 
 const tagsOf = (r: { tags: string | null }): string[] => { try { return JSON.parse(r.tags ?? '[]') as string[]; } catch { return []; } };
 /** A task's own #tags. `system:` (once `moss:`) is reserved for LazyWhale's labels (computed on the page, never stored), so such a tag is dropped. */
@@ -520,15 +573,21 @@ function queuedBy(r: Row): { tag: string; limit: number } | null {
   return fullTag(r) ?? (running() >= config.limits.runningSessions ? { tag: '', limit: config.limits.runningSessions } : null);
 }
 
+/** The user took part in a task that a message started: every tool is there from now on. */
+export function lifted(id: string) {
+  if (liftLimit(id)) taskEvent(id, 'state', tr('tasks.youTookPartIn'), null);
+}
+
 /** The user's 立即开始: start a queued or suggested task now, past the session and tag limits. */
 export async function startNow(id: string) {
   const r = getRow(id);
-  if (!r) throw new Error(L('没有找到这个任务', 'No such task'));
-  if (!['ready', 'proposed'].includes(r.state)) throw new Error(L(`${id} 不在排队中（${r.state}）`, `${id} is not queued (${r.state})`));
+  if (!r) throw new Error(tr('common.noSuchTask'));
+  if (!['ready', 'proposed'].includes(r.state)) throw new Error(tr('tasks.isNotQueued', { id, state: stateWord(r.state) }));
   const paused = pausedWhy(null, id);
   if (paused) throw new Error(paused);
+  lifted(id);
   const why = queuedBy(r);
-  taskEvent(id, 'state', why ? L(`你让它立即开始（不受${why.tag ? ` ${why.tag} 的 ${why.limit} 个上限` : `全部 ${why.limit} 个会话的上限`}限制）`, `You had it start now (past ${why.tag ? `the limit of ${why.limit} for ${why.tag}` : `the limit of ${why.limit} sessions in total`})`) : L('你让它立即开始', 'You had it start now'), null);
+  taskEvent(id, 'state', why ? tr('tasks.youHadItStart', { limit: why.tag || !why.tag || why.tag || !why.tag ? why.limit : '', tag: why.tag ? why.tag : '', hasTag: !!why.tag }) : tr('tasks.youHadItStartNow'), null);
   await startTask(id);
   changed('tasks');
 }
@@ -555,9 +614,9 @@ export async function startReady() {
       if (!r) break;
       editUpNext(r.id, 'remove');
       await startTask(r.id).catch((e) => {
-        setState(r.id, 'blocked', { summary: L(`启动失败：${(e as Error).message}`, `Start failed: ${(e as Error).message}`) });
-        kv.set(`blockers.${r.id}`, [L(`启动失败：${(e as Error).message}`, `Start failed: ${(e as Error).message}`)]);
-        taskEvent(r.id, 'state', L('启动失败', 'Start failed'), String((e as Error).message));
+        setState(r.id, 'blocked', { summary: tr('tasks.startFailed', { message: (e as Error).message }) });
+        kv.set(`blockers.${r.id}`, [tr('tasks.startFailed', { message: (e as Error).message })]);
+        taskEvent(r.id, 'state', tr('tasks.startFailed2'), String((e as Error).message));
       });
     }
   } finally { starting = false; }
@@ -589,25 +648,49 @@ async function upNextPass() {
     // Who lined it up: LazyWhale does too (a nudge: its next step is Claude's and it went quiet), and saying "you" for
     // that told both the timeline and the session something that did not happen.
     const byWhale = kv.get<string | null>(`upnext.by.${id}`) === 'lazywhale';
-    taskEvent(id, 'state', byWhale ? L('轮到它了（由 LazyWhale 安排：下一步该由 Claude 处理，但它停住了），正在唤醒', "Its turn (LazyWhale lined it up: its next step is Claude's and it went quiet): woken to carry on") : L('轮到它了（你指定的下一个），正在唤醒', 'Its turn (you lined it up next): woken to carry on'), null);
+    taskEvent(id, 'state', byWhale ? tr('tasks.itsTurnLazywhaleLined') : tr('tasks.itsTurnYouLined'), null);
     await sendMessage(s.id, `LazyWhale: ${byWhale ? `${id} went quiet while its next step was yours, so LazyWhale put it first in line` : `${ME} put ${id} first in line`}. Carry on with it now, from where it stands (check what you did last and anything that changed meanwhile), and take it as far as you can. If it is waiting on someone else, or on ${ME}'s answer to something you asked, say so in one line with report_progress and stop.`, { notify: false })
-      .catch((e) => taskEvent(id, 'note', L('未能唤醒它的会话', 'Could not wake its session'), String((e as Error).message)));
+      .catch((e) => taskEvent(id, 'note', tr('tasks.couldNotWakeIts'), String((e as Error).message)));
   }
 }
 
 /** The user lines a task up, moves it first, or takes it out. */
 export function lineUp(id: string, op: 'add' | 'remove' | 'top', by: 'you' | 'lazywhale' = 'you'): { ok: boolean; error?: string } {
   const r = getRow(id);
-  if (!r) return { ok: false, error: L('没有找到这个任务', 'No such task') };
-  if (op !== 'remove' && !['proposed', 'ready', 'sleeping', 'running', 'waiting'].includes(r.state)) return { ok: false, error: L(`${id} 已结束（${r.state}）`, `${id} has ended (${r.state})`) };
+  if (!r) return { ok: false, error: tr('common.noSuchTask') };
+  if (op !== 'remove' && !['proposed', 'ready', 'sleeping', 'running', 'waiting'].includes(r.state)) return { ok: false, error: tr('tasks.hasEnded', { id, state: stateWord(r.state) }) };
   editUpNext(id, op);
   kv.set(`upnext.by.${id}`, op === 'remove' ? null : by);
-  if (op !== 'remove') { taskEvent(id, by === 'you' ? 'you' : 'note', by === 'you' ? L('你将它排到下一个', 'You lined it up next') : L('LazyWhale 将它排到下一个（下一步该由 Claude 处理，但它停住了）', "LazyWhale lined it up next (its next step is Claude's and it went quiet)"), null); setTimeout(() => void startUpNext().catch(() => undefined), 0); }
+  if (op !== 'remove') { taskEvent(id, by === 'you' ? 'you' : 'note', by === 'you' ? tr('tasks.youLinedItUp') : tr('tasks.lazywhaleLinedItUp'), null); setTimeout(() => void startUpNext().catch(() => undefined), 0); }
   return { ok: true };
 }
 
-/** The worktree: a git worktree of the workspace repo on branch lazywhale/<id>, cut from the configured base. */
-async function makeWorkdir(id: string): Promise<string> {
+/** The task's folder, its worktree and its branch, as rows the cleanup takes away again. */
+function holdWorkdir(id: string, repo: string, dir: string, branch: string | null) {
+  hold(id, 'worktree', dir, repo);
+  if (branch) hold(id, 'branch', `${repo}|${branch}`);
+  hold(id, 'dir', dir, 'leftovers after the worktree is removed');
+}
+/**
+ * A branch name for the task: lazywhale/<id>, or with -2, -3 … when that one exists with commits the base does not have (an old
+ * task's, never pushed) or is checked out somewhere. `old`: it exists, and nothing on it would be lost.
+ */
+async function freeBranch(repo: string, id: string): Promise<{ branch: string; old: boolean }> {
+  const first = `${config.workspace.branchPrefix}/${id}`;
+  for (let i = 1; i < 100; i++) {
+    const branch = i === 1 ? first : `${first}-${i}`;
+    const at = await run('git', ['-C', repo, 'for-each-ref', '--format=%(refname)|%(worktreepath)', `refs/heads/${branch}`], { timeoutMs: 30_000 });
+    if (at.code !== 0) throw new Error(`git for-each-ref failed: ${at.stderr.trim().slice(0, 300)}`);
+    const line = at.stdout.split('\n').find((l) => l.startsWith(`refs/heads/${branch}|`));
+    if (!line) return { branch, old: false };
+    if (line.slice(`refs/heads/${branch}|`.length)) continue;
+    if ((await run('git', ['-C', repo, 'merge-base', '--is-ancestor', `refs/heads/${branch}`, config.workspace.base], { timeoutMs: 60_000 })).code === 0) return { branch, old: true };
+  }
+  throw new Error(`no free branch name for ${first}`);
+}
+
+/** The worktree: a git worktree of the workspace repo on branch lazywhale/<id> (freeBranch), cut from the configured base. */
+export async function makeWorkdir(id: string): Promise<string> {
   const repo = config.workspace.repo;
   const dir = join(config.workspace.taskRoot, id);
   mkdirSync(config.workspace.taskRoot, { recursive: true });
@@ -618,23 +701,28 @@ async function makeWorkdir(id: string): Promise<string> {
       const fix = await run('git', ['-C', dir, 'reset', '--hard', '--quiet'], { timeoutMs: 600_000 });
       if (fix.code !== 0) throw new Error(`finishing the checkout in ${dir} failed: ${fix.stderr.trim().slice(0, 300)}`);
     }
+    // A start cut off before its rows were written, or rows lost with the database: the cleanup would leave the folder for good.
+    const top = await run('git', ['-C', dir, 'rev-parse', '--show-toplevel'], { timeoutMs: 30_000 });
+    if (top.code === 0 && top.stdout.trim() === realpathSync(dir)) {
+      const b = (await run('git', ['-C', dir, 'branch', '--show-current'], { timeoutMs: 30_000 })).stdout.trim(), mine = `${config.workspace.branchPrefix}/${id}`;
+      holdWorkdir(id, repo, dir, b === mine || (b.startsWith(`${mine}-`) && /^\d+$/.test(b.slice(mine.length + 1))) ? b : null);
+    }
     return dir;
   }
   const [remote, ...rest] = config.workspace.base.split('/');
   if (rest.length) await run('git', ['-C', repo, 'fetch', remote!, rest.join('/'), '--quiet'], { timeoutMs: 90_000 });
-  const branch = `${config.workspace.branchPrefix}/${id}`;
-  // A workspace repo can be large: with several tasks starting at once this has taken over 2 minutes (11-09).
-  const g = await run('git', ['-C', repo, 'worktree', 'add', '--quiet', '-B', branch, dir, config.workspace.base], { timeoutMs: 600_000 });
+  const { branch, old } = await freeBranch(repo, id);
+  // Written first: a stop in the middle leaves rows for a folder that may be there, never a folder without rows.
+  holdWorkdir(id, repo, dir, branch);
+  // workspace repo is large: with several tasks starting at once this has taken over 2 minutes (11-09).
+  const g = await run('git', ['-C', repo, 'worktree', 'add', '--quiet', old ? '-B' : '-b', branch, dir, config.workspace.base], { timeoutMs: 600_000 });
   if (g.code !== 0) throw new Error(`git worktree add failed: ${g.stderr.trim().slice(0, 300)}`);
-  hold(id, 'worktree', dir, repo);
-  hold(id, 'branch', `${repo}|${branch}`);
-  hold(id, 'dir', dir, 'leftovers after the worktree is removed');
   return dir;
 }
 
 export async function startTask(id: string, extraMessage?: string) {
   const r = getRow(id);
-  if (!r) throw new Error(L('没有找到这个任务', 'No such task'));
+  if (!r) throw new Error(tr('common.noSuchTask'));
   if (!['ready', 'proposed'].includes(r.state)) return;
   // No workspace repo, no task: fail before anything changes, with what to fix.
   await requireWorkspace();
@@ -644,29 +732,44 @@ export async function startTask(id: string, extraMessage?: string) {
   setState(id, 'running');
   startingIds.add(id);
   try { await startTaskSession(id, r, extraMessage); } catch (e) {
+    if (e instanceof EndedMeanwhile) return;
     // Nothing started: the task goes back to where it was, so it is not shown as running without a session.
     if (getRow(id)?.state === 'running') setState(id, r.state);
     throw e;
   } finally { startingIds.delete(id); }
 }
 
-async function startTaskSession(id: string, r: Row, extraMessage?: string) {
+/** The task was dropped or closed while its folder was being made: no session starts, and its cleanup takes the folder. */
+class EndedMeanwhile extends Error {}
+const stillWanted = (id: string, before: TaskState) => {
+  const cur = getRow(id);
+  if (!cur || (['dropped', 'done', 'archived'].includes(cur.state) && cur.state !== before)) throw new EndedMeanwhile(tr('tasks.endedWhileItStarted', { id }));
+};
+
+/** `hand`: another agent had the task; `text` is the message that goes on with it. */
+async function startTaskSession(id: string, r: Row, extraMessage?: string, hand?: { session: string; prev: string; before: Omit<Before, 'kickoff' | 'cwd'>; text: string }) {
   const workdir = await makeWorkdir(id);
   db.prepare('UPDATE tasks SET workdir = ? WHERE id = ?').run(workdir, id);
+  stillWanted(id, r.state);
   const tpl = getTemplate(r.template);
   // What the user said before that bears on this goal, by name (memory.ts): the session reads those notes first.
   const remembered = isBlank(r) ? '' : await import('./memory.ts').then((m) => m.forKickoff(id, { title: r.title, goal: r.goal, template: r.template })).catch(() => '');
-  const prompt = (tpl.kickoff({ id, title: r.title, goal: r.goal, sourceUrl: r.source_url }) + relatedKickoff(id) + remembered + (extraMessage ? `\n\n${extraMessage}` : '')).trim();
+  const prompt = (tpl.kickoff({ id, title: r.title, goal: goalText(r.goal, fromMessage(id), r.own_words), sourceUrl: r.source_url, fromMessage: fromMessage(id) }) + relatedKickoff(id) + remembered + (extraMessage ? `\n\n${extraMessage}` : '')).trim();
+  // A task opened with "+" that nothing was said to yet has nothing to hand over.
+  const first = !hand ? prompt : hand.before.messages.length || r.template !== 'blank' ? withBrief(briefOf(id, { ...hand.before, kickoff: prompt, cwd: workdir }), hand.text) : hand.text;
   // A ticket template runs its session as a workspace agent, when this worktree has the agent's file.
   const agent = r.executor === CLAUDE && tpl.agent && agentAvailable(workdir, tpl.agent) ? tpl.agent : undefined;
-  // Again: making the folder can take a minute.
+  // Again: making the folder can take a minute, and so can looking for what bears on it.
+  stillWanted(id, r.state);
   const paused = pausedWhy(null, id);
   if (paused) throw new Error(paused);
-  const s = await startSession({ task: id, cwd: workdir, prompt, role: sessionRole({ id, title: r.title, goal: r.goal, workdir, blank: isBlank(r) }), agent, title: `${id} · ${tpl.label}`, name: `${id} ${r.title}`.slice(0, 60), executor: r.executor });
+  const s = await startSession({ task: id, cwd: workdir, ...(hand ? { id: hand.session, prev: hand.prev } : {}), ...(hand && r.executor !== CLAUDE ? {} : { prompt: first }), role: sessionRole({ id, title: r.title, goal: r.goal, workdir, blank: isBlank(r) }), agent, title: `${id} · ${tpl.label}`, name: `${id} ${r.title}`.slice(0, 60), executor: r.executor });
   hold(id, 'claude', s.id, 'task session');
   if (s.target) hold(id, 'tmux-window', s.target);
-  const as = agent ? L(`，agent ${agent}`, `, agent ${agent}`) : tpl.agent && r.executor === CLAUDE ? L(`，没有 agent ${tpl.agent}（这个 worktree 里还没有）`, `, without agent ${tpl.agent} (not in this worktree yet)`) : '';
-  taskEvent(id, 'state', L('已开始', 'Started'), L(`会话 ${s.id.slice(0, 8)}，位于 ${workdir}${as}`, `session ${s.id.slice(0, 8)} in ${workdir}${as}`));
+  // To the others it goes the way every message does, so its cards and what it remembers come along.
+  if (hand) return first;
+  const as = agent ? tr('tasks.agent', { agent }) : tpl.agent && r.executor === CLAUDE ? tr('tasks.withoutAgentNotIn', { agent: tpl.agent }) : '';
+  taskEvent(id, 'state', tr('common.started'), tr('tasks.sessionIn', { id: s.id.slice(0, 8), workdir, as }));
 }
 
 /**
@@ -686,10 +789,9 @@ export async function renewResidentSession(id: string, limitMb: number): Promise
   await retireSession(s.id);
   // The brief above is the task's first message, sent again so the new session knows its job. Its opening steps were
   // done long ago: run again they would reset what the task has built up (a shift's alert board, a schedule's state).
-  const extra = L(`注意：这不是新任务。这是同一个任务换的新 session（上一个 session 的记录到了 ${Math.round(mb)} MB）。上面的说明只是让你知道任务是什么：不要重新执行其中的开场或初始化步骤（不要重新 start、不要清空或归档已有的状态）。先看当前状态，从现在的进度接着做；只把定时检查这类"在进程里才存在"的东西重新建立起来。到目前为止：${r.summary ?? '（没有小结）'}`,
-    `Note: this is not a new task. It is a fresh session for the same task (the previous session's transcript reached ${Math.round(mb)} MB). The brief above only tells you what the task is: do not carry out its opening or set-up steps again (no new start, nothing cleared or archived). Look at the state as it is and carry on from there; set up again only what lives inside the process, such as a recurring check. So far: ${r.summary ?? '(no summary)'}`);
+  const extra = tr('tasks.noteThisIsNot', { mb: Math.round(mb), summary: r.summary, hasSummary: r.summary != null });
   await startTaskSession(id, r, extra);
-  taskEvent(id, 'state', L('已更换新会话', 'Fresh session'), L(`上一个会话 ${s.id.slice(0, 8)} 的记录为 ${Math.round(mb)} MB，已结束`, `The previous session ${s.id.slice(0, 8)} had a ${Math.round(mb)} MB transcript and was ended`));
+  taskEvent(id, 'state', tr('tasks.freshSession'), tr('tasks.thePreviousSessionHad', { id: s.id.slice(0, 8), mb: Math.round(mb) }));
   return true;
 }
 
@@ -714,35 +816,93 @@ export async function renewSession(id: string, extra: string, why: string): Prom
     throw e;
   } finally { startingIds.delete(id); }
   if (getRow(id)?.state !== 'running') setState(id, 'running');
-  taskEvent(id, 'state', L('同一个任务，已开始新的对话', 'Same task, a new conversation'), L(`上一个会话 ${s.id.slice(0, 8)} 已结束：${why}`, `The previous session ${s.id.slice(0, 8)} was ended: ${why}`));
+  taskEvent(id, 'state', tr('tasks.sameTaskANew'), tr('tasks.thePreviousSessionWas', { id: s.id.slice(0, 8), why }));
   return true;
+}
+
+// ---------- another agent goes on (core/inUse.ts) ----------
+
+const handing = new Map<string, Promise<void>>();
+/** The tasks whose old session is ended and whose new one is not there yet, in the database (mendHandOvers). */
+const HALF = 'inUse.half';
+/** The change of agent a task is in the middle of, if any. */
+export const handingOver = (task: string) => handing.get(task);
+/** The session runs on another agent than the one chosen for its task. */
+export function changesAgent(s: { task: string | null; executor: string }): boolean {
+  const r = s.task ? getRow(s.task) : undefined;
+  return !!r && r.executor !== s.executor;
+}
+
+/**
+ * The chosen agent takes the task over: the old session is ended for good, a new one starts in the same folder with what was
+ * said so far, and `text` is the first message it gets. Cards, timeline and queued messages stay with the task.
+ * Throws, with the old session as it was, when the new agent cannot start.
+ */
+export function handOver(session: string, text: string, notify: boolean): Promise<void> {
+  const id = (db.prepare('SELECT task FROM sessions WHERE id = ?').get(session) as { task: string }).task;
+  const p = handOverNow(id, session, text, notify).finally(() => handing.delete(id));
+  handing.set(id, p);
+  return p;
+}
+async function handOverNow(id: string, old: string, text: string, notify: boolean): Promise<void> {
+  const r = getRow(id)!;
+  const was = db.prepare('SELECT executor, api, prev FROM sessions WHERE id = ?').get(old) as { executor: string; api: string | null; prev: string | null };
+  // Looked at before anything ends: an agent that is signed out or off must not cost the task its session.
+  const problem = (await listExecutors()).find((e) => e.id === r.executor);
+  if (!problem || problem.problem) throw new Error(tr('tasks.cannotGoOnWith', { agent: nameOf({ executor: r.executor, api: taskApi()?.id }), problem: problem?.problem ?? tr('inUse.noSuchChoice') }));
+  const { noteSent, readMessages, retireSession, sendForeign } = await import('./sessions.ts');
+  const messages = readMessages(old, 5000);
+  const notes = eventsFor(id, 60).filter((e) => e.kind === 'progress').slice(-8).map((e) => `${e.title}${e.text ? `: ${e.text.replace(/\s+/g, ' ').slice(0, 300)}` : ''}`);
+  const next = randomUUID();
+  const half = (on: boolean) => { const { [id]: _, ...rest } = kv.get<Record<string, string>>(HALF) ?? {}; kv.set(HALF, on ? { ...rest, [id]: old } : rest); };
+  half(true);
+  await retireSession(old);
+  startingIds.add(id);
+  try {
+    if (r.executor === CLAUDE) noteSent(next, text, notify);
+    const first = await startTaskSession(id, r, undefined, { session: next, prev: old, text, before: { from: nameOf(was), messages, summary: r.summary, notes } });
+    db.prepare('UPDATE sessions SET next = ? WHERE id = ?').run(next, old);
+    db.prepare("UPDATE actions SET session = ? WHERE session = ? AND state IN ('pending', 'approved')").run(next, old);
+    for (const m of takeQueued(old)) queueMessage(next, m);
+    taskEvent(id, 'state', tr('tasks.goesOnWith', { agent: nameOf({ executor: r.executor, api: taskApi()?.id }) }), tr('tasks.sameFolderAndConversation', { from: nameOf(was) }));
+    changed('sessions'); changed('tasks');
+    if (r.executor !== CLAUDE) await sendForeign(next, first!, notify);
+  } catch (e) {
+    // Nothing started: the old conversation is the task's session again.
+    if (!sessionsForTask(id).some((x) => x.id === next)) { db.prepare("UPDATE sessions SET role = 'worker' WHERE id = ?").run(old); changed('sessions'); }
+    throw e;
+  } finally { startingIds.delete(id); half(false); }
+}
+
+/** LazyWhale ended in the middle of a change of agent: a task left with no session has its old one again. */
+export function mendHandOvers() {
+  for (const [id, old] of Object.entries(kv.get<Record<string, string>>(HALF) ?? {}))
+    if (!sessionsForTask(id).some((s) => s.role === 'worker')) db.prepare("UPDATE sessions SET role = 'worker' WHERE id = ? AND next IS NULL").run(old);
+  kv.set(HALF, {});
 }
 
 // ---------- talking to a task ----------
 
 /** Sends your message to the task's session (starting or waking it as needed). */
 /** Adds a line to a task's goal (a suggested task that got more context before it started). */
-/** Moves every suggested review task into the queue (auto-review just turned on). */
-export function queueSuggestedReviews(): string[] {
-  const ids = (db.prepare("SELECT id FROM tasks WHERE state = 'proposed' AND template = 'pr-review' ORDER BY n").all() as { id: string }[]).map((r) => r.id);
-  for (const id of ids) { db.prepare("UPDATE tasks SET state = 'ready', updated_at = ? WHERE id = ?").run(now(), id); taskEvent(id, 'state', L('自动评审已开启，已加入队列', 'Auto review was turned on, queued'), null); }
-  if (ids.length) { changed('tasks'); void startReady(); }
-  return ids;
-}
-
 export function setTags(id: string, tags: string[]) {
   const r = getRow(id);
   if (!r) return false;
   const next = normTags(tags);
   db.prepare('UPDATE tasks SET tags = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(next), now(), id);
-  taskEvent(id, 'state', L(`标签已改为：${next.join('、') || '（无）'}`, `Tags set to: ${next.join(', ') || '(none)'}`), null);
+  taskEvent(id, 'state', tr('tasks.tagsSetToOther', { next: next.join(tr('common.and')), hasNext: !!(next.join(', ')), hasNext2: !!(next.join('、')) }), null);
   changed('tasks');
   void startReady();
   return true;
 }
 
-export function addToGoal(id: string, line: string) {
+/** Made from someone else's message: marked when it was made, or, for a task from before that mark, by the message it came from. */
+const fromMessage = (id: string) => !!db.prepare("SELECT 1 FROM tasks WHERE id = ? AND (from_message = 1 OR EXISTS (SELECT 1 FROM signals WHERE task = tasks.id AND verdict = 'task'))").get(id);
+
+/** `own`: the user's own words, which a session may follow even where the rest of the goal is someone else's message. */
+export function addToGoal(id: string, line: string, own = false) {
   db.prepare("UPDATE tasks SET goal = goal || ? || ?, updated_at = ? WHERE id = ?").run('\n', line, now(), id);
+  if (own) db.prepare("UPDATE tasks SET own_words = COALESCE(own_words, '') || ? || ? WHERE id = ?").run('\n', line.trim(), id);
   changed('tasks');
 }
 
@@ -750,15 +910,18 @@ export function addToGoal(id: string, line: string) {
 /** fromWhale: LazyWhale passes on a signal (no reply card). viaChat: the user's words relayed by the task's LazyWhale chat (the
  * reply comes back to that chat, not as a card). */
 export async function sendToTask(id: string, text: string, opts: { fromWhale?: boolean; viaChat?: boolean } = {}) {
+  // Being cleaned up at this moment: the words wait, and then bring it back as they do any ended task.
+  await ending.get(id);
   const r = getRow(id);
-  if (!r) throw new Error(L('没有找到这个任务', 'No such task'));
+  if (!r) throw new Error(tr('common.noSuchTask'));
   // A task opened with "+" is still being set up: its session is not there yet to take the message.
   // You speaking to the task ends a follow-up's turn: what the session makes next is for you (follow.ts).
-  if (!opts.fromWhale) void import('./follow.ts').then((f) => f.clearWoke(id));
-  if (startingIds.has(id) && !sessionsForTask(id).length) throw new Error(L(`${id} 正在启动（创建 worktree），请稍等几秒再发送`, `${id} is still starting (making its worktree); try again in a few seconds`));
+  if (!opts.fromWhale) { lifted(id); void import('./follow.ts').then((f) => f.clearWoke(id)); }
+  await handingOver(id)?.catch(() => undefined);
+  if (startingIds.has(id) && !sessionsForTask(id).length) throw new Error(tr('tasks.isStillStartingMaking', { id }));
   // Your words to a task that was cleaned up bring it back (reopenArchived); what LazyWhale passes on does not.
   if (r.state === 'archived') {
-    if (opts.fromWhale) throw new Error(L(`${id} 已清理`, `${id} is already cleaned up`));
+    if (opts.fromWhale) throw new Error(tr('tasks.isAlreadyCleanedUp', { id }));
     const back = await reopenArchived(id, text);
     if (!back.ok) throw new Error(back.error);
     return;
@@ -769,15 +932,15 @@ export async function sendToTask(id: string, text: string, opts: { fromWhale?: b
     const full = fullTag(r), paused = pausedWhy(null, id);
     if (!full && !paused) { await startTask(id, `${ME} adds: ${text}`); return; }
     // Its tag is at the limit: keep the words with the task; it starts with them when a slot frees.
-    addToGoal(id, `\n${ME} adds: ${text}`);
+    addToGoal(id, `\n${ME} adds: ${text}`, true);
     if (r.state === 'proposed') db.prepare("UPDATE tasks SET state = 'ready' WHERE id = ? AND state = 'proposed'").run(id);
-    taskEvent(id, 'you', !full ? L('排队中（没有可供任务使用的 Claude 额度）。你的话已记下，额度恢复后一起开始', 'Queued (no Claude quota left for tasks); your message is saved and goes in when there is quota again') : L(`排队中（已有 ${full.limit} 个 ${full.tag} 任务在运行）。你的话已记下，轮到它时一起开始`, `Queued (${full.tag} already has ${full.limit} running); your message is saved and goes in when its turn comes`), text);
+    taskEvent(id, 'you', !full ? tr('tasks.queuedNoClaudeQuota') : tr('tasks.queuedAlreadyHasRunning', { tag: full.tag, limit: full.limit }), text);
     changed('tasks');
     return;
   }
   reopen(id, opts.fromWhale ? 'lazywhale' : 'you');
   const s = sessionsForTask(id).filter((x) => x.role === 'worker').pop();
-  if (!s) throw new Error(L('这个任务没有会话', 'This task has no session'));
+  if (!s) throw new Error(tr('tasks.thisTaskHasNo'));
   // His own words count as activity for follow-up (follow.ts); LazyWhale's messages do not.
   if (!opts.fromWhale) { markYouReplied(id); touched(id); }
   // Your own words go in at once. What LazyWhale passes on (a signal) waits for a slot when its session sleeps.
@@ -796,9 +959,9 @@ export async function sendToTask(id: string, text: string, opts: { fromWhale?: b
  */
 export function reopen(id: string, by: 'you' | 'lazywhale'): boolean {
   const r = getRow(id);
-  if (!r || !['done', 'dropped', 'blocked'].includes(r.state)) return false;
+  if (!r || ending.has(id) || !['done', 'dropped', 'blocked'].includes(r.state)) return false;
   setState(id, 'running', { teardown_at: null, closed_at: null, follow: 1, follow_n: 0 });
-  taskEvent(id, 'state', by === 'lazywhale' ? L('收到新消息，任务已重新开启', 'A new message came in, task reopened') : L('收到你的消息，任务已重新开启', 'You wrote again, task reopened'), null);
+  taskEvent(id, 'state', by === 'lazywhale' ? tr('tasks.aNewMessageCame') : tr('tasks.youWroteAgainTask'), null);
   return true;
 }
 
@@ -811,10 +974,13 @@ export function reopen(id: string, by: 'you' | 'lazywhale'): boolean {
  */
 export async function reopenArchived(id: string, text?: string): Promise<{ ok: boolean; error?: string; resumed?: boolean }> {
   const r = getRow(id);
-  if (!r) return { ok: false, error: L('没有找到这个任务', 'No such task') };
-  if (r.state !== 'archived') return { ok: false, error: L(`${id} 尚未清理（${r.state}），直接对它说话即可`, `${id} was not cleaned up (${r.state}); just talk to it`) };
-  if (r.observing) return { ok: false, error: L(`${id} 从未有过会话`, `${id} never had a session`) };
-  if (startingIds.has(id)) return { ok: false, error: L(`${id} 正在重新开启`, `${id} is being reopened`) };
+  if (!r) return { ok: false, error: tr('common.noSuchTask') };
+  if (r.state !== 'archived') return { ok: false, error: tr('tasks.wasNotCleanedUp', { id, state: stateWord(r.state) }) };
+  if (r.observing) return { ok: false, error: tr('tasks.neverHadASession', { id }) };
+  if (startingIds.has(id)) return { ok: false, error: tr('tasks.isBeingReopened', { id }) };
+  // It comes back on what does the work now, not on what did it then.
+  await settle();
+  if (!r.resident || await claudeNeeds()) { r.executor = executorNow(); db.prepare('UPDATE tasks SET executor = ? WHERE id = ?').run(r.executor, id); }
   const paused = pausedWhy(null, id);
   if (paused) return { ok: false, error: paused };
   startingIds.add(id);
@@ -827,8 +993,10 @@ export async function reopenArchived(id: string, text?: string): Promise<{ ok: b
     const says = text?.trim() ? `\n\n${ME} says: ${text.trim()}` : `\n\nSay in one line where the task stood, then wait for ${ME}'s instruction.`;
     const note = `${ME} reopened this task. It had ended and LazyWhale had cleaned it up: this folder is a fresh worktree of the workspace at ${config.workspace.base}, nothing of the old folder is left, and what the task pushed is on the remotes.${had.length ? `\nThe checkouts it had inside the folder (attach again only the ones you need, on their branches):\n${had.join('\n')}` : ''}\nDo not redo work that is finished, and do not carry out the task's opening steps again. So far: ${r.summary ?? '(no summary)'}${says}`;
     const s = sessionsForTask(id).filter((x) => x.role === 'worker').at(-1);
-    const resumed = !!s && (r.executor === CLAUDE ? restoreTranscript(transcriptOf(s.id)) : hasMessages(s.id));
-    if (resumed) {
+    const kept = !!s && (s.executor === CLAUDE ? restoreTranscript(transcriptOf(s.id)) : hasMessages(s.id));
+    const resumed = kept;
+    if (kept && changesAgent(s)) { keepTranscripts(id); await handOver(s.id, `LazyWhale: ${note}`, false); }
+    else if (resumed) {
       // The transcript was set to be deleted after cleanup: it is in use again. The role is a system prompt, passed again on resume.
       keepTranscripts(id);
       writeFileSync(join(config.dataDir, 'sessions', `${s!.id}.role`), sessionRole({ id, title: r.title, goal: r.goal, workdir, blank: isBlank(r) }));
@@ -837,8 +1005,8 @@ export async function reopenArchived(id: string, text?: string): Promise<{ ok: b
       if (back.target) await ready(s!.id, back.target, 90_000).catch(() => undefined);
       await sendMessage(s!.id, `LazyWhale: ${note}`, { notify: false });
     } else await startTaskSession(id, r, `Note: ${note}`);
-    taskEvent(id, 'state', L('你重新开启了这个任务', 'You reopened this task'), resumed ? L(`新的 worktree 位于 ${workdir}，接着原来的会话`, `A fresh worktree in ${workdir}, the same session as before`) : L(`新的 worktree 位于 ${workdir}，使用新会话（原来的对话记录已过保留期）`, `A fresh worktree in ${workdir} and a new session (the old conversation is past its keep time)`));
-    if (text?.trim()) { taskEvent(id, 'you', L('你重新开启时说', 'You said when reopening'), text.trim()); markYouReplied(id); }
+    taskEvent(id, 'state', tr('tasks.youReopenedThisTask'), resumed ? tr('tasks.aFreshWorktreeIn', { workdir }) : tr('tasks.aFreshWorktreeInAnd', { workdir }));
+    if (text?.trim()) { taskEvent(id, 'you', tr('tasks.youSaidWhenReopening'), text.trim()); markYouReplied(id); }
     return { ok: true, resumed };
   } catch (e) {
     // Nothing usable came up: it is cleaned-up again, not shown as running without a session.
@@ -857,9 +1025,9 @@ export function endByWhale(id: string, why: string, detail?: string): boolean {
   if (!r || !LIVE_STATES.includes(r.state) || r.resident) return false;
   const at = r.pinned ? null : new Date(Date.now() + config.limits.graceMin * 60_000).toISOString();
   setState(id, 'done', { summary: r.summary?.trim() ? `${r.summary.trim()}\n\n(${why})` : why, closed_at: now(), teardown_at: at });
-  taskEvent(id, 'state', L('LazyWhale 结束了这个任务', 'LazyWhale closed this task'), [why, detail].filter(Boolean).join('\n\n'), { next: 'none', owner: 'none' });
-  const body = [why, L('如有需要，可以在任务页点「重新开启」。', 'If you need it again, press Reopen on its page.'), r.summary?.trim()].filter(Boolean).join('\n\n');
-  addResult({ task: id, kind: 'done', title: L(`${id} 已由 LazyWhale 结束：${r.title}`, `${id} was closed by LazyWhale: ${r.title}`), body, links: linksOf({ task: id, text: body }) });
+  taskEvent(id, 'state', tr('tasks.lazywhaleClosedThisTask'), [why, detail].filter(Boolean).join('\n\n'), { next: 'none', owner: 'none' });
+  const body = [why, tr('tasks.ifYouNeedIt'), r.summary?.trim()].filter(Boolean).join('\n\n');
+  addResult({ task: id, kind: 'done', title: tr('tasks.wasClosedByLazywhale', { id, title: r.title }), body, links: linksOf({ task: id, text: body }) });
   changed('tasks');
   return true;
 }
@@ -872,7 +1040,7 @@ export function endByWhale(id: string, why: string, detail?: string): boolean {
  * ones the session named first. `by`: closed by you from the page, where there is nothing new to read.
  */
 function concluded(id: string, title: string, summary: string, left: string, named?: { label?: string; url: string }[]) {
-  const body = left ? L(`${summary}\n\n剩余事项：${left}`, `${summary}\n\nLeft: ${left}`) : summary;
+  const body = left ? tr('tasks.left', { summary, left }) : summary;
   addResult({ task: id, kind: 'done', title: `${id} ${title}`, body, links: linksOf({ task: id, text: body, named }) });
 }
 
@@ -880,17 +1048,17 @@ export function reportDone(id: string, summary: string, left?: string | null, ne
   const r = getRow(id);
   if (!r || !LIVE_STATES.includes(r.state)) return false;
   // A resident task keeps going: its report_done is just a milestone.
-  if (r.resident) { taskEvent(id, 'progress', L('（常驻任务，不结束）', '(kept awake, it does not end)'), summary); return 'open'; }
+  if (r.resident) { taskEvent(id, 'progress', tr('tasks.keptAwakeItDoes'), summary); return 'open'; }
   // Its own part is done but the work behind it is not (the ticket still needs a step): keep the task, worktree and
   // session. The session goes to sleep when idle and is resumed when you or a signal talk to it; 完成 closes it.
   // (A review or a reply is kept too when what is left is the user's own step: it waits on him, as a card.)
   if (left?.trim() && getSettings().keepUnfinished && (keepOf(r) || next.onUser === true)) {
     db.prepare('UPDATE tasks SET summary = ?, updated_at = ? WHERE id = ?').run(summary, now(), id);
-    taskEvent(id, 'progress', L('这部分已完成，但任务尚未全部结束，先保留（空闲时会休眠，不清理）', 'This part is done but the task is not over; kept for now (it sleeps when idle, no cleanup)'), L(`${summary}\n\n剩余事项：${left.trim()}`, `${summary}\n\nLeft: ${left.trim()}`), { next: left.trim(), owner: 'you' });
+    taskEvent(id, 'progress', tr('tasks.thisPartIsDone'), tr('tasks.left', { summary, left: left.trim() }), { next: left.trim(), owner: 'you' });
     // What is left is what the task waits for; LazyWhale looks at it again at the time the session named, or by default (follow.ts).
     setWaiting(id, next.waitingOn?.trim() || left.trim(), next.onUser);
     if (next.hours) setFollow(id, next.hours, next.waitingOn, 'session', next.onUser);
-    concluded(id, L('这部分已完成', 'finished its part'), summary, left.trim(), next.links);
+    concluded(id, tr('tasks.finishedItsPart'), summary, left.trim(), next.links);
     changed('tasks');
     return 'open';
   }
@@ -901,10 +1069,10 @@ export function reportDone(id: string, summary: string, left?: string | null, ne
   setState(id, 'done', { summary, closed_at: now(), teardown_at: at });
   // Something is left, but it is someone else's and this task is not one that is kept (follow.ts keepOf): it ends here.
   const rest = left?.trim() && getSettings().keepUnfinished ? left.trim() : '';
-  const body = rest ? L(`${summary}\n\n剩余事项（由他人处理，不跟进）：${rest}`, `${summary}\n\nLeft (someone else's, not followed up): ${rest}`) : summary;
-  const title = rest ? L('完成：这个任务自己的部分已完成，剩余事项不再跟进', 'Done: its own part is finished; what is left is not followed up') : L('完成', 'Done');
-  taskEvent(id, 'state', r.pinned ? L(`${title}（已置顶：worktree 和会话保留，不清理）`, `${title} (pinned: worktree and session kept, no cleanup)`) : title, body, { next: 'none', owner: 'none' });
-  if (!next.byYou) concluded(id, L('已完成', 'is done'), summary, rest, next.links);
+  const body = rest ? tr('tasks.leftSomeoneElsesNot', { summary, rest }) : summary;
+  const title = rest ? tr('tasks.doneItsOwnPart') : tr('common.done2');
+  taskEvent(id, 'state', r.pinned ? tr('tasks.pinnedWorktreeAndSession', { title }) : title, body, { next: 'none', owner: 'none' });
+  if (!next.byYou) concluded(id, tr('tasks.isDone'), summary, rest, next.links);
   return 'done';
 }
 
@@ -913,7 +1081,7 @@ export function dropTask(id: string, reason?: string) {
   if (!r || r.state === 'archived') return false;
   // What its session concluded stays, with your reason after it (your one sentence used to replace it).
   setState(id, 'dropped', { summary: reason && r.summary?.trim() ? `${r.summary.trim()}\n\n(${reason})` : reason ?? r.summary, closed_at: now(), teardown_at: now() });
-  taskEvent(id, 'state', L('你取消了这个任务', 'You dropped this task'), reason ?? null, { next: 'none', owner: 'none' });
+  taskEvent(id, 'state', tr('tasks.youDroppedThisTask'), reason ?? null, { next: 'none', owner: 'none' });
   return true;
 }
 
@@ -924,7 +1092,7 @@ export function setPinned(id: string, on: boolean): boolean {
   const teardownAt = on ? (r.state === 'done' ? null : r.teardown_at)
     : r.state === 'done' && !r.teardown_at ? new Date(Date.now() + config.limits.graceMin * 60_000).toISOString() : r.teardown_at;
   db.prepare('UPDATE tasks SET pinned = ?, teardown_at = ? WHERE id = ?').run(on ? 1 : 0, teardownAt, id);
-  taskEvent(id, 'state', on ? L('你置顶了这个任务：结束后不清理', 'You pinned this task: no cleanup when it ends') : r.state === 'done' ? L(`已取消置顶，${config.limits.graceMin} 分钟后清理`, `Unpinned, cleanup in ${config.limits.graceMin} minutes`) : L('取消置顶', 'Unpinned'), null);
+  taskEvent(id, 'state', on ? tr('tasks.youPinnedThisTask') : r.state === 'done' ? tr('tasks.unpinnedCleanupInMinutes', { graceMin: config.limits.graceMin }) : tr('tasks.unpinned'), null);
   return true;
 }
 
@@ -937,17 +1105,17 @@ export function setPinned(id: string, on: boolean): boolean {
  */
 export function setResident(id: string, on: boolean): { ok: boolean; error?: string } {
   const r = getRow(id);
-  if (!r) return { ok: false, error: L(`没有找到 ${id}`, `No task ${id}`) };
+  if (!r) return { ok: false, error: tr('tasks.noTask', { id }) };
   if (!!r.resident === on) return { ok: true };
-  if (on && ['dropped', 'archived'].includes(r.state)) return { ok: false, error: L(`${id} 已结束`, `${id} has already ended`) };
+  if (on && ['dropped', 'archived'].includes(r.state)) return { ok: false, error: tr('common.hasAlreadyEnded', { id }) };
   // Keeping a done task awake puts it back to work: it is open again (and under In progress).
   if (on && r.state === 'done') reopen(id, 'you');
   db.prepare('UPDATE tasks SET resident = ? WHERE id = ?').run(on ? 1 : 0, id);
   taskEvent(id, 'state', on
-    ? L('你将这个任务设为常驻：会话不再休眠，不会因 report_done 而结束，LazyWhale 也不再主动跟进', 'You set this task to keep awake: its session no longer sleeps, report_done does not end it, LazyWhale does not follow it up')
-    : L('已取消常驻：会话闲置 5 分钟后会休眠', 'Keep awake is off: its session sleeps after 5 idle minutes again'), null);
+    ? tr('tasks.youSetThisTask')
+    : tr('tasks.keepAwakeIsOff'), null);
   const asleep = on ? sessionsForTask(id).filter((s) => isAsleep(s.id)).at(-1) : undefined;
-  if (asleep) void wakeSession(asleep.id).catch((e) => taskEvent(id, 'note', L('未能唤醒它的会话', 'Could not wake its session'), String((e as Error).message)));
+  if (asleep) void wakeSession(asleep.id).catch((e) => taskEvent(id, 'note', tr('tasks.couldNotWakeIts'), String((e as Error).message)));
   return { ok: true };
 }
 
@@ -957,7 +1125,7 @@ export function setPriority(id: string, priority: Priority, onlyRaise = false): 
   const r = getRow(id);
   if (!r || !(priority in RANK) || r.priority === priority || (onlyRaise && RANK[priority] >= RANK[r.priority])) return false;
   db.prepare('UPDATE tasks SET priority = ? WHERE id = ?').run(priority, id);
-  taskEvent(id, 'state', priority === 'now' ? L('标为紧急', 'Marked urgent') : priority === 'week' ? L('已标为不紧急', 'Marked not urgent') : L('优先级已恢复正常', 'Priority back to normal'), null);
+  taskEvent(id, 'state', priority === 'now' ? tr('common.markedUrgent') : priority === 'week' ? tr('tasks.markedNotUrgent') : tr('tasks.priorityBackToNormal'), null);
   return true;
 }
 
@@ -975,38 +1143,54 @@ export const titleSource = (id: string) => { const r = getRow(id); return r ? { 
 export function closeNow(id: string) { const r = getRow(id); if (r && (r.state === 'done' || r.state === 'dropped')) db.prepare('UPDATE tasks SET teardown_at = ? WHERE id = ?').run(now(), id); }
 
 const tearing = new Set<string>();
+/** Tasks whose things are being deleted now: nothing calls that off any more, so what comes for them waits for its end. */
+const ending = new Map<string, Promise<void>>();
+const due = (r: Row | undefined) => !!r && (r.state === 'dropped' || (r.state === 'done' && !r.pinned)) && !!r.teardown_at && r.teardown_at <= now();
 
 /** Releases everything a task holds. Without `force`, work that isn't pushed stops it (state blocked). */
 export async function teardown(id: string, opts: { force?: boolean } = {}) {
   const r = getRow(id);
-  if (!r || tearing.has(id) || r.state === 'archived') return;
+  // Its folder is being made: cleaned up once that is over (startTaskSession), or what comes after would be left behind.
+  if (!r || tearing.has(id) || r.state === 'archived' || startingIds.has(id)) return;
   tearing.add(id);
   try {
     if (!opts.force) {
-      const blockers = await teardownBlockers(r.workdir);
+      const unsaved = await teardownBlockers(r.workdir), open = await inUse(r.workdir, id), blockers = [...unsaved, ...open];
+      // The check takes a while: a task put back to work, or kept, meanwhile is left alone.
+      const cur = getRow(id);
+      if (!cur || cur.state !== r.state || cur.teardown_at !== r.teardown_at || cur.pinned !== r.pinned) return;
       if (blockers.length) {
         const lines = blockers.map((b) => `${b.path.replace(config.home, '~')}: ${b.reason}`);
         kv.set(`blockers.${id}`, lines);
+        kv.set(`inUse.${id}`, !unsaved.length);
         setState(id, 'blocked', { teardown_at: null });
-        taskEvent(id, 'state', L('清理已暂停：有未保存的工作', 'Cleanup stopped: there is unsaved work'), lines.join('\n'));
+        taskEvent(id, 'state', unsaved.length ? tr('tasks.cleanupStoppedThereIs') : tr('tasks.cleanupWaitsForYourPrograms'), lines.join('\n'));
         return;
       }
     }
-    taskEvent(id, 'state', opts.force ? L('开始清理（你选择了放弃未保存的工作）', 'Cleaning up (you chose to discard the unsaved work)') : L('开始清理', 'Cleanup started'), null);
+    let over = () => {};
+    ending.set(id, new Promise<void>((done) => { over = () => { ending.delete(id); done(); }; }));
+    try { await destroy(r, !!opts.force); } finally { over(); }
+  } finally { tearing.delete(id); }
+}
+
+async function destroy(r: Row, force: boolean): Promise<void> {
+  const id = r.id;
+    taskEvent(id, 'state', force ? tr('tasks.cleaningUpYouChose') : tr('tasks.cleanupStarted'), null);
     clearTask(id);
     dismissAsksFor(id);
     expireFor(id);
     endPlans(id);
     // Things the session started outside the ledger: processes running in its folder, worktrees it attached inside it.
     if (r.workdir && existsSync(r.workdir)) {
-      for (const p of await processesIn(r.workdir)) hold(id, 'process', p.pid, p.command);
+      for (const p of (await runningIn(r.workdir, id)).mine) hold(id, 'process', p.pid, p.command);
       const had: string[] = [];
       for (const w of await nestedWorktrees(r.workdir)) {
         const branch = (await run('git', ['-C', w.path, 'rev-parse', '--abbrev-ref', 'HEAD'], { timeoutMs: 30_000 })).stdout.trim();
         had.push(`- ${w.path.replace(r.workdir + '/', '')}: ${basename(w.repo)}${branch && branch !== 'HEAD' ? `, branch ${branch}` : ''}`);
         await run('git', ['-C', w.repo, 'worktree', 'remove', '--force', w.path], { timeoutMs: 120_000 });
         await run('git', ['-C', w.repo, 'worktree', 'prune']);
-        taskEvent(id, 'resource', L(`已移除挂载的 worktree ${w.path.replace(config.home, '~')}`, `Removed the attached worktree ${w.path.replace(config.home, '~')}`), null);
+        taskEvent(id, 'resource', tr('tasks.removedTheAttachedWorktree', { path: w.path.replace(config.home, '~') }), null);
       }
       // What a reopened task is told it had (reopenArchived).
       if (had.length) kv.set(`restore.${id}`, had);
@@ -1027,19 +1211,18 @@ export async function teardown(id: string, opts: { force?: boolean } = {}) {
     kv.set(`blockers.${id}`, []);
     const failed = resourcesFor(id).filter((x) => x.state === 'failed');
     setState(id, 'archived', { teardown_at: null });
-    taskEvent(id, 'state', failed.length ? L(`清理完成，${failed.length} 项未能清理`, `Cleaned up, ${failed.length} item(s) could not be removed`) : L('清理完成', 'Cleaned up'), failed.map((f) => `${f.kind} ${f.handle}: ${f.error}`).join('\n') || null);
-  } finally { tearing.delete(id); }
+    taskEvent(id, 'state', failed.length ? tr('tasks.cleanedUpItemS', { n: failed.length }) : tr('tasks.cleanedUp'), failed.map((f) => `${f.kind} ${f.handle}: ${f.error}`).join('\n') || null);
 }
 
 /** Teardowns whose grace period is over (every minute). */
 export async function teardownDue() {
-  for (const r of db.prepare("SELECT * FROM tasks WHERE state IN ('done','dropped') AND teardown_at IS NOT NULL AND teardown_at <= ? AND (pinned = 0 OR state = 'dropped')").all(now()) as Row[]) await teardown(r.id);
+  for (const r of db.prepare("SELECT * FROM tasks WHERE state IN ('done','dropped') AND teardown_at IS NOT NULL AND teardown_at <= ? AND (pinned = 0 OR state = 'dropped')").all(now()) as Row[]) if (due(getRow(r.id))) await teardown(r.id); // asked again: the ones before it took a while
   // A cleanup that stopped on unsaved work is looked at again: once the work is pushed (or was never the task's own),
   // nothing holds it, and its card goes without a click. Not a task you chose to keep (its list of blockers is empty),
   // and not one that never started (it has no end time).
   for (const r of db.prepare("SELECT * FROM tasks WHERE state = 'blocked' AND closed_at IS NOT NULL AND pinned = 0").all() as Row[]) {
     if (!(kv.get<string[]>(`blockers.${r.id}`) ?? []).length) continue;
-    if (!(await teardownBlockers(r.workdir)).length) await teardown(r.id);
+    if (!(await teardownBlockers(r.workdir)).length && !(await inUse(r.workdir, r.id)).length && getRow(r.id)?.state === 'blocked' && !getRow(r.id)?.pinned) await teardown(r.id);
   }
   void startReady();
 }
@@ -1062,9 +1245,9 @@ export async function resolveTaskItem(itemId: string, optionId?: string, text?: 
     const id = itemId.slice('task:'.length);
     if (optionId === 'go') {
       // What you typed when starting it is the most important part of the goal: it goes in first thing.
-      if (text?.trim()) { addToGoal(id, `\n${ME}'s instruction when starting (this overrides the above where they differ): ${text.trim()}`); taskEvent(id, 'you', L('你开始时说', 'You said when starting'), text.trim()); }
+      if (text?.trim()) { addToGoal(id, `\n${ME}'s instruction when starting (this overrides the above where they differ): ${text.trim()}`, true); taskEvent(id, 'you', tr('tasks.youSaidWhenStarting'), text.trim()); }
       db.prepare("UPDATE tasks SET state = 'ready' WHERE id = ? AND state = 'proposed'").run(id); changed('tasks'); await startReady();
-    } else if (optionId === 'drop') dropTask(id, text?.trim() ? L(`不做了：${text.trim()}`, `Skipped: ${text.trim()}`) : L('建议的任务，你选择了不做', 'Suggested task, you skipped it'));
+    } else if (optionId === 'drop') dropTask(id, text?.trim() ? tr('tasks.skipped', { text: text.trim() }) : tr('tasks.suggestedTaskYouSkipped'));
     return true;
   }
   return false;
@@ -1076,7 +1259,8 @@ export function liveSets() {
   const ids = new Set(rows.map((r) => r.id));
   const sessions = db.prepare('SELECT id, task, target FROM sessions').all() as { id: string; task: string | null; target: string | null }[];
   return {
-    workdirs: new Set(rows.map((r) => r.workdir).filter(Boolean) as string[]),
+    // A task that is just starting has its folder before the row says so.
+    workdirs: new Set([...rows.map((r) => r.workdir).filter(Boolean) as string[], ...rows.map((r) => join(config.workspace.taskRoot, r.id))]),
     sessions: new Set(sessions.filter((s) => s.task && ids.has(s.task)).map((s) => s.id)),
     targets: new Set(sessions.filter((s) => s.target && s.task && ids.has(s.task)).map((s) => s.target!)),
   };

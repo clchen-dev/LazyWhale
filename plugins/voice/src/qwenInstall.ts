@@ -1,15 +1,15 @@
-import { spawn, type ChildProcess } from 'node:child_process';
 import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { Disposable, Program } from '@lazywhale/plugin-sdk';
 import type { QwenInstall } from '@lazywhale/voice-contract';
-import { cfg, ctx, dataDir, L } from './host.ts';
+import { cfg, ctx, dataDir, tr } from './host.ts';
 import { qwenMissing } from './qwen.ts';
 
 /*
  * LazyWhale gets the Qwen3-ASR recognizer by itself: the first recording with it picked, or picking it in Settings, runs
  * scripts/voice-qwen.sh in the background, and whisper does the recordings until it is there. One run at a time; after a
  * failure it waits RETRY_MS before it tries again by itself (Settings has a button for now). A stopped download goes on
- * from where it was. LazyWhale stopping does not stop it: the run after a restart waits for that one (the script's lock).
+ * from where it was, also after LazyWhale itself stopped.
  */
 
 const RETRY_MS = 30 * 60_000;
@@ -20,8 +20,8 @@ export const installer = { script: () => join(ctx.config.get<string>('root'), 's
 
 let now: QwenInstall = { state: 'idle', percent: 0, error: null };
 let failedAt = 0;
-let child: ChildProcess | null = null;
-let timer: ReturnType<typeof setInterval> | undefined;
+let child: Program | null = null;
+let timer: Disposable | undefined;
 export const qwenInstall = (): QwenInstall => now;
 
 /** MLX runs on Apple silicon only; elsewhere whisper is the recognizer. */
@@ -43,28 +43,22 @@ export function installQwen(again = false): void {
   if (child || !canInstallQwen() || !qwenMissing().length) return;
   if (!again && now.state === 'failed' && Date.now() - failedAt < RETRY_MS) return;
   now = { state: 'running', percent: 0, error: null };
-  // Its own process group, so stopping it stops the download it started too.
-  const c = spawn('/bin/bash', [installer.script()], { env: { ...process.env, LAZYWHALE_DATA: dataDir() }, detached: true, stdio: ['ignore', 'ignore', 'pipe'] });
+  const c = ctx.programs.start('install', '/bin/bash', [installer.script()], { env: { LAZYWHALE_DATA: dataDir() } });
   child = c;
-  let stderr = '';
-  c.stderr!.on('data', (d) => { stderr = (stderr + String(d)).slice(-2000); });
   const done = (error: string | null) => {
     if (child !== c) return;
     child = null;
-    clearInterval(timer);
+    timer?.dispose();
     if (error) failedAt = Date.now();
     now = error ? { state: 'failed', percent: now.percent, error } : { state: 'idle', percent: 0, error: null };
     ctx.log.info(error ? `could not install Qwen3-ASR: ${error}` : 'Qwen3-ASR is installed');
     ctx.changed();
   };
-  c.on('error', (e) => done(e.message));
-  c.on('close', (code) => done(code === 0 && !qwenMissing().length ? null : stderr.trim().split('\n').pop()?.slice(0, 200) || L(`安装中断（${code}）`, `the install stopped (${code})`)));
-  timer = setInterval(() => {
-    void bytesIn(`${cfg().qwenModel}.part`).then((n) => {
-      if (child === c) now = { ...now, percent: Math.max(now.percent, Math.min(99, Math.floor((n / MODEL_BYTES) * 100))) };
-    });
-  }, 2000);
-  timer.unref();
+  void c.ended.then((e) => done(e.code === 0 && !qwenMissing().length ? null : (e.error ?? e.said.split('\n').pop()!).slice(0, 200) || tr('theInstallStopped', { code: e.code })));
+  timer = ctx.timers.every(2000, async () => {
+    const n = await bytesIn(`${cfg().qwenModel}.part`);
+    if (child === c) now = { ...now, percent: Math.max(now.percent, Math.min(99, Math.floor((n / MODEL_BYTES) * 100))) };
+  });
   ctx.log.info('installing Qwen3-ASR');
 }
 
@@ -72,7 +66,7 @@ export function installQwen(again = false): void {
 export function stopInstall() {
   const c = child;
   child = null;
-  clearInterval(timer);
+  timer?.dispose();
   now = { state: 'idle', percent: 0, error: null };
-  if (c?.pid) try { process.kill(-c.pid, 'SIGTERM'); } catch { /* it has ended */ }
+  void c?.stop();
 }

@@ -5,21 +5,15 @@
   "type": "module",
   "main": "src/index.ts",
   "engines": {
-    "lazywhale": "^0.1.5"
+    "lazywhale": "^0.1.7"
   },
   "dependencies": {
     "@lazywhale/plugin-sdk": "*"
   },
   "lazywhale": {
     "id": "lazywhale.history",
-    "displayName": {
-      "en": "Conversations",
-      "zh": "对话历史"
-    },
-    "description": {
-      "en": "Every conversation is kept on this computer, also after its task is cleaned up. Read them here, or export them as a zip that you and other AIs can read.",
-      "zh": "每个对话都保存在这台电脑上，任务清理后依然保留。可以在这里查看，也可以导出为 zip，供人阅读或交给其他 AI。"
-    },
+    "displayName": "%manifest.displayName%",
+    "description": "%manifest.description%",
     "enabledByDefault": true,
     "activationEvents": [
       "onStartup"

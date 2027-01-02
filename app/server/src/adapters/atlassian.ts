@@ -1,4 +1,4 @@
-import { L } from '../i18n.ts';
+import { tr } from '../i18n.ts';
 import { clip, str, type ActionAdapter } from '../core/classify.ts';
 
 /** Jira and Confluence, through Claude Code's Atlassian connector. Reads pass; every write is held. */
@@ -10,12 +10,12 @@ export const atlassian: ActionAdapter = {
     if (/^(get|search|lookup|fetch|atlassianUserInfo)/.test(name)) return 'allow';
     const key = str(input.issueIdOrKey ?? input.issueKey ?? input.pageId ?? input.key) || null;
     const jira = { adapter: 'jira' };
-    if (name === 'addCommentToJiraIssue') return { ...jira, cls: 'ticket.comment', target: key, summary: L(`Jira 评论 ${key}`, `Jira comment on ${key}`), payload: str(input.commentBody ?? input.body) };
-    if (name === 'transitionJiraIssue') return { ...jira, cls: 'ticket.transition', target: key, summary: L(`Jira 状态变更 ${key}`, `Jira transition of ${key}`), payload: str(input.transition ?? input) };
-    if (name === 'editJiraIssue') return { ...jira, cls: 'ticket.edit', target: key, summary: L(`修改 Jira ${key}`, `Edit Jira ${key}`), payload: str(input.fields ?? input) };
-    if (name === 'createJiraIssue') return { ...jira, cls: 'ticket.create', target: str(input.projectKey) || null, summary: L(`创建 Jira：${clip(str(input.summary), 80)}`, `Create Jira: ${clip(str(input.summary), 80)}`), payload: `${str(input.summary)}\n\n${str(input.description)}` };
-    if (name === 'createIssueLink') return { ...jira, cls: 'ticket.link', target: key, summary: L(`Jira 关联 ${str(input.inwardIssue)} ↔ ${str(input.outwardIssue)}`, `Jira link ${str(input.inwardIssue)} ↔ ${str(input.outwardIssue)}`), payload: str(input) };
-    if (name === 'addWorklogToJiraIssue') return { ...jira, cls: 'ticket.worklog', target: key, summary: L(`Jira 登记工时 ${key}`, `Jira worklog on ${key}`), payload: str(input) };
+    if (name === 'addCommentToJiraIssue') return { ...jira, cls: 'ticket.comment', target: key, summary: tr('common.jiraCommentOn', { key }), payload: str(input.commentBody ?? input.body) };
+    if (name === 'transitionJiraIssue') return { ...jira, cls: 'ticket.transition', target: key, summary: tr('common.jiraTransitionOf', { key }), payload: str(input.transition ?? input) };
+    if (name === 'editJiraIssue') return { ...jira, cls: 'ticket.edit', target: key, summary: tr('common.editJira', { key }), payload: str(input.fields ?? input) };
+    if (name === 'createJiraIssue') return { ...jira, cls: 'ticket.create', target: str(input.projectKey) || null, summary: tr('common.createJira', { summary: clip(str(input.summary), 80) }), payload: `${str(input.summary)}\n\n${str(input.description)}` };
+    if (name === 'createIssueLink') return { ...jira, cls: 'ticket.link', target: key, summary: tr('common.jiraLink', { inwardIssue: str(input.inwardIssue), outwardIssue: str(input.outwardIssue) }), payload: str(input) };
+    if (name === 'addWorklogToJiraIssue') return { ...jira, cls: 'ticket.worklog', target: key, summary: tr('common.jiraWorklogOn', { key }), payload: str(input) };
     if (/Confluence/.test(name)) return { adapter: 'confluence', cls: 'doc.write', target: key, summary: `Confluence ${name.replace(/^(create|update)Confluence/, '')} ${key ?? ''}`, payload: str(input.body ?? input.commentBody ?? input) };
     if (/^(create|update|add|edit|delete|transition)/.test(name)) return { adapter: null, cls: 'unknown.write', target: key, summary: `Atlassian ${name}`, payload: str(input) };
     // Anything else falls through: the core holds it when its name sounds like a write (fail closed).

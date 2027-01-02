@@ -94,12 +94,12 @@ export async function look(ctx: PluginContext, id: Id, before: State | null, sig
     for (const t of await ctx.apps.get<{ uid: number; text: string; html: boolean }[]>(id, `/text?uids=${read.slice(i, i + TEXTS_AT_ONCE).join(',')}`, undefined, signal)) texts.set(t.uid, newPart(t.html ? plainOf(t.text) : t.text).slice(0, 1500));
   }
   const messages = fresh.map(({ mail, kind, thread }): Message => {
-    const who = mail.name.trim() || mail.from, subject = mail.subject.trim() || ctx.l('（无主题）', '(no subject)');
+    const who = mail.name.trim() || mail.from, subject = mail.subject.trim() || ctx.tr('noSubject');
     return {
       id: `${id}:${bare(mail.id)}`.slice(0, 500), kind,
-      title: kind === 'mail' ? ctx.l(`${who} 给你发了邮件：${subject}`, `${who} emailed you: ${subject}`)
-        : kind === 'cc' ? ctx.l(`${who} 的邮件抄送了你：${subject}`, `${who} copied you on: ${subject}`)
-          : ctx.l(`${who} 在你参与的邮件中回复：${subject}`, `${who} replied in an email thread you are in: ${subject}`),
+      title: kind === 'mail' ? ctx.tr('emailedYou', { who, subject })
+        : kind === 'cc' ? ctx.tr('copiedYouOn', { who, subject })
+          : ctx.tr('repliedInAnEmail', { who, subject }),
       text: texts.get(mail.uid) ?? '', url: urlOf(id, address, mail), author: who, at: new Date(mail.at).toISOString(), sourceKey: `${id}:${thread}`,
     };
   });

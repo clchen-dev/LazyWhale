@@ -5,24 +5,32 @@
  */
 
 /** The API's version. A plugin's `engines.lazywhale` names the range it was written for. */
-export const API_VERSION = '0.1.5';
+export const API_VERSION = '0.1.14';
 
-export interface Text { en: string; zh: string }
+/** What looks like a ticket and is not: standards, ciphers, model and hardware names. */
+const NO_TICKET = /^(?:UTF|ISO|SHA|SHA2|SHA3|AES|RSA|ECDSA|RFC|HTTP|HTTPS|TLS|SSL|TCP|UDP|CVE|CWE|PEP|JEP|JSR|IEEE|ECMA|ANSI|ASCII|WINDOWS|LATIN|GPT|CLAUDE|GLM|LLAMA|QWEN|COVID|USB|HDMI)-/;
+/** The ticket keys in a text ("INC-2025"), each once; not "UTF-8", "SHA-256" or "CVE-2026-1234". */
+export const ticketKeys = (text: string): string[] => [...new Set([...text.matchAll(/(?<![\w-])([A-Z][A-Z0-9]+-\d+)\b/g)].map((m) => m[1]!).filter((k) => !NO_TICKET.test(k)))];
+
+/** A text in the languages it is there in; English is shown for the others. In a manifest, "%key%" stands for the text of that key in the plugin's languages/*.json. */
+export type { Text, Value as TextValue, Values as TextValues } from '@lazywhale/language';
+import type { Text, Values as TextValues } from '@lazywhale/language';
 export type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 export interface Disposable { dispose(): void }
 
 /** What a plugin asks for in its manifest. The server refuses a call whose permission is not declared. */
 export const PERMISSIONS = {
-  'tasks.read': { en: 'Read the state and report of any task', zh: '读取任意任务的状态和总结' },
-  'tasks.create': { en: 'Create tasks, and end the ones it created', zh: '新建任务，并结束它自己创建的任务' },
-  'tasks.note': { en: "Write notes on any task's timeline", zh: '在任意任务的时间线上添加备注' },
-  'executors.provide': { en: 'Run the sessions of tasks with another coding agent; every step it asks about goes to the approval gate', zh: '用其他编程 Agent 运行任务；它的每一步操作都经过审批' },
-  'connectors.provide': { en: 'Bring new messages from an app into your inbox', zh: '将应用中的新消息带进收件箱' },
-  'apps.read': { en: 'Read the app it connects, with the login LazyWhale has; it never sees the login', zh: '使用懒鲸的登录读取已连接的应用；插件看不到登录信息' },
-  'models.use': { en: 'Ask the model short questions, on your Claude account', zh: '使用你的 Claude 账号向模型提出简短的问题' },
-  'work.read': { en: 'Read the words in your Jira tickets, Confluence pages and Slack messages', zh: '读取你的 Jira 工单、Confluence 页面和 Slack 消息中的文字' },
-  'conversations.read': { en: 'Read all your kept conversations, with their images and files', zh: '读取保存的所有对话，包括其中的图片和文件' },
-} as const satisfies Record<string, Text>;
+  'tasks.read': 'Read the state and report of any task',
+  'tasks.create': 'Create tasks, and end the ones it created',
+  'tasks.note': "Write notes on any task's timeline",
+  'executors.provide': 'Run the sessions of tasks with another coding agent; every step it asks about goes to the approval gate',
+  'connectors.provide': 'Bring new messages from an app into your inbox',
+  'apps.read': 'Read the app it connects, with the login LazyWhale has; it never sees the login',
+  'models.use': 'Ask the model short questions, on your Claude account',
+  'work.read': 'Read the words in your Jira tickets, Confluence pages and Slack messages',
+  'remote.open': 'Let your own devices open LazyWhale over your private network',
+  'conversations.read': 'Read all your kept conversations, with their images and files',
+} as const satisfies Record<string, string>;
 export type Permission = keyof typeof PERMISSIONS;
 
 export interface ToolDef {
@@ -49,9 +57,74 @@ export interface FileOut { file: string; type: string; /** The browser may keep 
 export interface FileIn { file: string; type: string; bytes: number; query: { [k: string]: string } }
 export interface ScheduleDef { id: string; everyMs: number; firstMs?: number }
 /** A coding agent that can run a task's session, besides the built-in Claude. `title` is its product name. */
-export interface ExecutorDef { id: string; title: string }
-/** An app whose new messages the plugin reads. `title` is the app's name. */
-export interface ConnectorDef { id: string; title: string }
+/** `box`: it has no sandbox of its own and speaks ACP over stdin and stdout. LazyWhale runs it in its sandbox, puts it on the session's socket, and gives it a model API of the user's (SessionSpec.box).
+ * `{ hosts }` instead of true: it has a sign-in of its own, kept in its home, and reaches these hosts (and what is under them), on port 443, and nothing else. It has no shell: commands run through LazyWhale's tool `run`, in a sandbox without network. */
+export interface ExecutorDef { id: string; title: string; box?: boolean | { hosts: string[] }; /** The https address of its maker's service; Settings → Connectors shows whether it answers. Left out when it only runs the user's model APIs. */ service?: string; /** How LazyWhale gets it in one click, for a user who does not have it. */ install?: AgentInstall }
+/** The version this plugin was tried with, as its maker gives it out. `command`: one line that installs it by hand in a terminal. */
+export interface AgentInstall { version: string; command: string; arm64: AgentPackage; x64: AgentPackage }
+/** A .tgz or .zip. `integrity`: "sha512-" or "sha256-" and the sum in base64. `file`: the program in it; one that ends in .br is unpacked too. */
+export interface AgentPackage { url: string; bytes: number; integrity: string; file: string }
+/** Where a connector stands on the page; the page shows them in the order below. */
+export type ConnectorCategory = 'chat' | 'mail' | 'work' | 'code' | 'design' | 'other';
+export const CONNECTOR_CATEGORIES: readonly ConnectorCategory[] = ['code', 'chat', 'work', 'mail', 'design', 'other'];
+/**
+ * How the user signs in. claude: through Claude's own connection to the app. token: an API token. oauth: a sign-in page.
+ * code: an address and a code, typed on the page. cli: the app's own program on this Mac, already signed in.
+ */
+export type SignIn = 'claude' | 'token' | 'oauth' | 'code' | 'cli';
+export const SIGN_INS: readonly SignIn[] = ['claude', 'token', 'oauth', 'code', 'cli'];
+/**
+ * How often something is looked at, in minutes. Every field may be left out: LazyWhale has a default for each. The user's
+ * own choice (Settings → Message watcher) wins, but is never below `atLeast`.
+ */
+export interface WatchDef {
+  /** In work hours: the wait after a look that brought something new, and the longest wait while nothing comes. */
+  every?: [number, number];
+  /** The same outside work hours. */
+  offHours?: [number, number];
+  /** The shortest wait the app puts up with. */
+  atLeast?: number;
+  /** The same when it is read through Claude: each look is a run of the model. */
+  atLeastThroughClaude?: number;
+  /** How many times longer the wait gets while nobody has LazyWhale open; 1 without it, for what should notify at once. */
+  unseenSlower?: number;
+  /** How long one look may take, in seconds. */
+  deadline?: number;
+}
+/** One thing a connector brings (Atlassian: Jira and Confluence). `id` is the name given to ctx.connectors.provide. */
+export interface PartDef {
+  id: string;
+  title: string | Text;
+  /** What is read there, one line each. `{n}` is the number of entries in `needs`. */
+  reads?: Text[];
+  /** It can be watched for new messages. Left out: it only connects, and there is nothing to watch. */
+  watch?: WatchDef;
+  /** Its messages are shown as this other part's. */
+  shownAs?: string;
+  /** A list in LazyWhale's configuration (one of `config`): without entries there is nothing to read, and the part is not shown. */
+  needs?: string;
+}
+/** What the user types to connect, for the sign-in `code`. `url`: where the code is made. */
+export interface ConnectForm { example: string; code: Text; url: string; steps: Text[] }
+/**
+ * Something about the user the app cannot be read without (Slack: their member ID). Until it is there the Connectors page
+ * asks for it, with these steps, and the app is not looked at. `key` is one of `config`, where the plugin reads it.
+ * `pattern`: what in the typed text is the value, so that a pasted link can do; what does not match is refused.
+ */
+export interface SetupDef { key: string; title: Text; steps?: Text[]; example: string; pattern: string }
+/**
+ * An app the plugin connects: one sign-in, and what it brings. Another plugin may add parts to it by naming the same `id`
+ * and its own `parts`, without a title. `{ id, title }` alone is an app with one part of the same name, which is watched.
+ */
+export interface ConnectorDef {
+  id: string;
+  title?: string | Text;
+  category?: ConnectorCategory;
+  signIn?: SignIn[];
+  form?: ConnectForm;
+  setup?: SetupDef[];
+  parts?: PartDef[];
+}
 
 /**
  * A setting of the plugin's own. LazyWhale draws it on the plugin's settings page, checks and keeps the value, and the
@@ -62,6 +135,9 @@ export type SettingDef = { key: string; title: Text; description?: Text } & (
   | { type: 'number'; default: number; min?: number; max?: number }
   | { type: 'text'; default: string; placeholder?: Text }
   | { type: 'choice'; default: string; options: { value: string; label: Text }[] });
+
+/** A page LazyWhale has and a plugin turns on. */
+export type PageName = 'phone' | 'feedback' | 'guide';
 
 /** package.json's `lazywhale` field. LazyWhale reads it without running any of the plugin's code. */
 export interface Manifest {
@@ -78,7 +154,7 @@ export interface Manifest {
   /** LazyWhale's settings and the parts of its configuration it reads (ctx.settings, ctx.config). Its own settings go in contributes.settings. */
   settings?: string[];
   config?: string[];
-  contributes?: { settings?: SettingDef[]; commands?: (string | CommandDef)[]; tools?: ToolDef[]; schedules?: ScheduleDef[]; /** Kinds of waiting-list card. */ cards?: string[]; /** Needs the permission executors.provide. */ executors?: ExecutorDef[]; /** Needs the permission connectors.provide. */ connectors?: ConnectorDef[] };
+  contributes?: { settings?: SettingDef[]; commands?: (string | CommandDef)[]; tools?: ToolDef[]; schedules?: ScheduleDef[]; /** Kinds of waiting-list card. */ cards?: string[]; /** Needs the permission executors.provide. */ executors?: ExecutorDef[]; /** Needs the permission connectors.provide. */ connectors?: ConnectorDef[]; /** Pages of LazyWhale's own that it turns on: `phone`, the page a phone gets; `feedback`, Requests & feedback with its button at the top right; `guide`, the setup guide. */ pages?: PageName[] };
 }
 
 // ----- connectors: the plugin knows how to read an app; LazyWhale decides when, keeps the place it got to, and does the rest -----
@@ -135,6 +211,7 @@ export interface LookResult {
   /** Names learned on the way, so that the page can show them instead of ids. */
   names?: { people?: { [id: string]: { name: string; bot: boolean } }; channels?: { id: string; name?: string; dmWith?: string | null }[] };
 }
+/** One part of a connector, as the plugin does it. Both throw SignInNeeded or RateLimited when that is why. */
 export interface Connector {
   /** Asks the app who the user is there. Throws with the reason when that does not work. Not needed for an app read through Claude: LazyWhale checks that connection itself. */
   test?(signal: AbortSignal): Promise<{ account: string }>;
@@ -151,7 +228,7 @@ export interface SessionRef {
   cwd: string;
   /** Where the agent's control socket goes (short enough for a Unix socket). The gate keeps the tasks away from it. */
   socket: string;
-  /** This executor's own folder, for its settings and login. Shared by its sessions, and guarded like `socket`. */
+  /** This executor's own folder, for its settings and login, guarded like `socket`. Shared by its sessions; with `box: true` each has its own. */
   home: string;
 }
 export interface SessionSpec extends SessionRef {
@@ -159,11 +236,29 @@ export interface SessionSpec extends SessionRef {
   instructions: string;
   /** LazyWhale's own tools: the one MCP server the session gets. */
   mcp: { name: string; command: string; args: string[]; env: Record<string, string> };
+  box?: BoxSpec;
+}
+/** For an executor with `box`. Every address is on this Mac, and wants `headers`; no key of the user's is here. */
+export interface BoxSpec {
+  headers: Record<string, string>;
+  /** With `box: true`: the API its model calls go through. `url` is what comes before /chat/completions, /responses or /messages. */
+  model?: { url: string; format: 'chat' | 'responses' | 'messages'; name: string; context: number; output: number };
+  /** LazyWhale's tools over HTTP, instead of `mcp`. Each call is checked by the gate there. One of them runs a command outside the sandbox. */
+  tools: { url: string };
+  /** With `box: { hosts }`: the only way out, as a proxy address (HTTPS_PROXY). It holds this run's pass. */
+  proxy?: string;
 }
 /** What LazyWhale runs for a session, in the task's tmux window. `command` is an absolute path. */
-export interface LaunchSpec { command: string; args: string[]; env?: Record<string, string> }
+/** With `box`: the agent's own program, which speaks ACP; LazyWhale puts the sandbox around it and sets HOME and TMPDIR. */
+export interface LaunchSpec {
+  command: string; args: string[]; env?: Record<string, string>;
+  /** With `box: { hosts }`: what the sandbox needs to know of the agent, all as absolute paths. `programs`: what it may start besides itself (a file, or a folder of them). `writes`: folders it writes besides the task's, its home and the temporary one. `locked`: what in its home it may not change. */
+  confine?: { programs: string[]; writes: string[]; locked: string[] };
+}
 /** Whether the agent can be used on this Mac now; `problem` tells the user what to do about it. */
-export interface ExecutorCheck { ok: boolean; version?: string; problem?: Text }
+export interface ExecutorCheck { ok: boolean; version?: string; /** The account it is signed in to, when it can also sign out (`signOut`). */ who?: string; /** Why, for the user: ctx.tr. */ problem?: string; /** What would help: getting it, getting the version this plugin knows, signing in. Without it only `problem` is shown. */ need?: 'install' | 'version' | 'signIn' }
+/** A sign-in to the agent's own account. idle: none goes on, or it is done (`check` says which). open: the user signs in on the page at `url`; `opened`: the agent opened it in the browser itself. */
+export interface ExecutorSignIn { state: 'idle' | 'starting' | 'open' | 'failed'; url: string | null; opened?: boolean; /** In words for the user. */ error: string | null }
 /** How much of the agent's account is used, as the agent itself says. What it does not tell is null. */
 export interface ExecutorUsage {
   plan: string | null;
@@ -173,11 +268,28 @@ export interface ExecutorUsage {
   tokens: { total: number | null; peakDay: number | null; streak: number | null; longestStreak: number | null; days: { date: string; tokens: number }[] | null } | null;
 }
 
+/** `schema`: the JSON Schema the answer must have; without it the answer is text. `images`: files to show with it. `effort`: how much thought it is worth. */
+export interface AgentQuestion { prompt: string; schema?: { [k: string]: Json }; images?: string[]; effort: 'low' | 'medium' | 'high'; timeoutMs: number }
+/** `text`: what the model said; with a schema, JSON. `why` of a failure, for LazyWhale: setup (it cannot be used until the user does something), limit (its account has nothing left for now). `problem`: in words for the user. */
+export type AgentAnswer =
+  | { ok: true; text: string; model: string | null; tokens: { input: number; cached: number; output: number } | null }
+  | { ok: false; why: 'setup' | 'limit' | 'other'; problem: string };
+
 export interface Executor {
   /** `home`: this executor's own folder (SessionRef.home). */
   check(home: string): Promise<ExecutorCheck>;
   /** Only for an agent that can tell it. Throws, in words for the user, when it cannot be read now. */
   usage?(home: string): Promise<ExecutorUsage>;
+  /** Only for an agent with an account of its own. start: begins one (or goes on with the one there is) and answers at once. state: how it stands. cancel: ends it. */
+  signIn?(home: string, act: 'start' | 'state' | 'cancel'): Promise<ExecutorSignIn>;
+  /** Forgets the login in `home`; the user's own one for the same agent stays. */
+  signOut?(home: string): Promise<void>;
+  /**
+   * One question, answered by the agent's model alone: LazyWhale's own short work (the chat, summaries, sorting messages)
+   * when this agent is the one in use. Its text may come from strangers, so the model must have no tool it could use.
+   * Without this method, LazyWhale asks another agent or API.
+   */
+  ask?(home: string, q: AgentQuestion, signal: AbortSignal): Promise<AgentAnswer>;
   launchSpec(s: SessionSpec): Promise<LaunchSpec>;
   /** The process was started: connect to it, and start the session's conversation or go on with the one it had. Throws when the agent is not confined as it should be. */
   open(s: SessionSpec): Promise<void>;
@@ -191,11 +303,14 @@ export interface Executor {
 
 /** A step the agent asks to take. What fits none of these is not asked about: it is refused. */
 export type GateCall =
-  | { kind: 'command'; command: string; cwd?: string }
+  /** `outside`: with `box`, one that LazyWhale runs outside the sandbox. */
+  | { kind: 'command'; command: string; cwd?: string; outside?: boolean }
   /** Typed into a program that runs already. */
   | { kind: 'input'; text: string }
   /** `text`: what the change writes (a new file's content, the lines an update adds). */
   | { kind: 'files'; changes: { path: string; op: 'add' | 'update' | 'delete'; text: string; moveTo?: string }[] }
+  /** Reads a file, or looks through a folder. */
+  | { kind: 'read'; path: string }
   | { kind: 'tool'; server: string; tool: string; input: { [k: string]: Json } };
 /** Allowed for this one step only. Anything but `allow: true` (an error, no answer) means the step must not run. */
 export interface GateAnswer { allow: boolean; reason?: string }
@@ -269,7 +384,7 @@ export interface NewTask {
 
 /** The caller of a tool: the task its session works on. */
 export interface Caller { task: string | null }
-export interface Env { lang: 'en' | 'zh'; /** What the sessions call the user. */ me: string; /** The user's job, in a few words. */ role: string }
+export interface Env { /** The user's language: en, zh, or another that has a file. */ lang: string; /** What the sessions call the user. */ me: string; /** The user's job, in a few words. */ role: string }
 
 /** One kept conversation: a task with all its parts (a /clear starts another), or a day of the main chat. */
 export interface ConversationInfo {
@@ -306,6 +421,65 @@ export interface ConversationMessage {
 }
 export interface ConversationPage { messages: ConversationMessage[]; /** How many passwords and tokens were hidden in these. */ hidden: number; next: string | null }
 
+/** How a program ended. `said`: the last it wrote. `stopped`: the plugin or LazyWhale ended it. `error`: it could not be started. */
+export interface ProgramEnd { code: number | null; signal: string | null; error: string | null; said: string; stopped: boolean }
+export interface Program {
+  /** null when it could not be started. */
+  readonly pid: number | null;
+  readonly stdin: import('node:stream').Writable;
+  /** What it writes, for the plugin with `stdout: 'read'`; else it is in the log. */
+  readonly stdout: import('node:stream').Readable;
+  /** Never rejects. */
+  readonly ended: Promise<ProgramEnd>;
+  /** Asks it and all it started to end, and ends them after `ms` (`stopMs`); 0 ends them at once. */
+  stop(ms?: number): Promise<ProgramEnd>;
+}
+export interface ProgramOptions {
+  cwd?: string;
+  /** Beside what the plugin's process has. */
+  env?: { [k: string]: string | undefined };
+  /** It gets `env` and nothing else, so keys among the user's own variables stay out of it. */
+  onlyEnv?: boolean;
+  /** `read`: the plugin reads what it writes (then it must read all of it). Else each line goes to the plugin's log, as what it writes to stderr always does. */
+  stdout?: 'read' | 'log';
+  /** How long it has to end by itself when asked: 3 s unless said otherwise. */
+  stopMs?: number;
+  /** It may run no longer than this. */
+  timeoutMs?: number;
+  /** It goes on when LazyWhale or the plugin starts again; `running` finds it then. Turning the plugin off ends it all the same. Its output has no reader then: it must bear that. */
+  keep?: boolean;
+  /** A word kept with it, such as the version it runs; `running` gives it back. */
+  tag?: string;
+}
+/**
+ * Programs that go on beside the plugin. LazyWhale ends them with the plugin, also after a crash, and writes down what they say.
+ * For one short command, node's own `execFile` with a timeout will do.
+ */
+export interface Programs {
+  /** `name`: what it is called in the log; letters, digits, - and _. */
+  start(name: string, command: string, args?: string[], o?: ProgramOptions): Program;
+  /** The one of that name that runs, also one from before a restart. */
+  running(name: string): { pid: number; tag: string | null } | null;
+  /** Ends each of that name, also one from before a restart. */
+  stop(name: string, ms?: number): Promise<void>;
+}
+
+/** Small values of the plugin, kept over updates and restarts: each is the file `<name>.json` in its `dataDir`. Much data, or data to search, belongs in a database of its own. */
+export interface Storage {
+  /** Null: not there, or it could not be read (then it is put aside and the log says so). */
+  get<T = Json>(name: string): T | null;
+  /** The whole value, at once: a crash or power cut leaves the old or the new one. `name` may have parts: `sessions/M-7`. */
+  set(name: string, value: unknown): void;
+  delete(name: string): void;
+}
+
+/** Timers that end with the plugin, before its `deactivate`. An error in one goes into the log. Steady work is better declared as a schedule in the manifest. */
+export interface Timers {
+  after(ms: number, f: () => unknown): Disposable;
+  /** Never two runs at once: a turn is left out while the last one still works. */
+  every(ms: number, f: () => unknown): Disposable;
+}
+
 export interface PluginContext {
   readonly id: string;
   /** This plugin's own folder. Its files outlive updates and restarts. */
@@ -313,8 +487,15 @@ export interface PluginContext {
   /** The language and the user's name now; they follow the settings. */
   readonly env: Env;
   /** The text in the page's language. */
-  l(zh: string, en: string): string;
-  readonly log: { info(m: string): void; warn(m: string): void; error(e: unknown): void };
+  tr(key: string, values?: TextValues): string;
+  /**
+   * What happened, for whoever looks into it: Settings → Plugins shows it on this plugin's page for 7 days. LazyWhale adds the
+   * plugin, the call and its task, and masks secrets. `data` holds what belongs to the line (an id, a status, the error caught).
+   */
+  readonly log: { info(text: unknown, data?: unknown): void; warn(text: unknown, data?: unknown): void; error(text: unknown, data?: unknown): void };
+  readonly programs: Programs;
+  readonly storage: Storage;
+  readonly timers: Timers;
   readonly commands: { handle<A = Json, R = unknown>(name: string, f: (args: A, call: { /** The page no longer waits for it, or it took too long. */ signal: AbortSignal }) => R | Promise<R>): Disposable };
   /** The value now, of one of the manifest's `settings`. They follow the user: see on('settings'). */
   readonly settings: { get<T = Json>(key: string): T };
@@ -341,8 +522,25 @@ export interface PluginContext {
     /** Writes the agent's own records of it into the folder `to`, in this plugin's `dataDir`. */
     original(id: string, to: string, o?: { mask?: boolean; signal?: AbortSignal }): Promise<void>;
   };
+  /**
+   * Needs the permission remote.open. Lets the user's own devices open LazyWhale through a proxy on this Mac that writes
+   * the sender's account on every request (Tailscale Serve). LazyWhale lets in that one account only.
+   */
+  readonly remote: {
+    /** The names the proxy answers to, and the account let in; null closes it. It is closed too when the plugin is turned off. */
+    set(r: { names: string[]; login: string; /** There is an https address as well: LazyWhale sends notifications to the phone only then. */ secure?: boolean } | null): Promise<void>;
+    /** When each device last opened something, by its address. */
+    seen(): Promise<Record<string, string>>;
+  };
+  /** The key of the desktop pet's window, which then needs no permission of its own. For lazywhale.pets only. */
+  readonly page: { key(): Promise<string> };
   /** The result is the text the session reads. */
   readonly tools: { handle<A = Json>(name: string, f: (args: A, caller: Caller) => string | Promise<string>): Disposable };
+  /**
+   * It runs, but something is missing that only the user can give (a sign-in, a download): one sentence in their language,
+   * which the page shows beside its name. Null: all is well. Forgotten when the plugin stops.
+   */
+  readonly health: { set(problem: string | null): void };
   /** Never two runs of one schedule at once. */
   readonly schedules: { handle(id: string, f: () => unknown): Disposable };
   /** The plugin's cards on the waiting list, all of them each time. LazyWhale keeps the last list it got. */
@@ -407,4 +605,18 @@ export class PluginError extends Error {
   code: number;
   data?: { [k: string]: Json };
   constructor(message: string, code = 400, data?: { [k: string]: Json }) { super(message); this.name = 'PluginError'; this.code = code; if (data) this.data = data; }
+}
+/** The app does not take the sign-in any more: LazyWhale stops looking and asks the user to sign in again. */
+export class SignInNeeded extends PluginError { constructor(message: string) { super(message, 401, { problem: 'sign-in' }); } }
+/** The app says to wait: LazyWhale looks again after that many seconds, and does not count it as a failure. */
+export class RateLimited extends PluginError { constructor(message: string, seconds: number) { super(message, 429, { problem: 'rate-limit', seconds }); } }
+export type AppProblem = { kind: 'sign-in' } | { kind: 'rate-limit'; ms: number };
+/** Which of the two an error is, also after it crossed from one process to the other; null: an ordinary failure. */
+export function appProblem(e: unknown): AppProblem | null {
+  const d = (e as { data?: { problem?: unknown; seconds?: unknown } } | null)?.data;
+  if (d?.problem === 'sign-in') return { kind: 'sign-in' };
+  if (d?.problem !== 'rate-limit') return null;
+  // An app that gives no time, or a strange one: a minute, and never more than a day.
+  const s = typeof d.seconds === 'number' && Number.isFinite(d.seconds) && d.seconds > 0 ? d.seconds : 60;
+  return { kind: 'rate-limit', ms: Math.min(86_400, Math.max(1, s)) * 1000 };
 }

@@ -1,10 +1,11 @@
+import type { LanguageFile } from '@lazywhale/language';
 import type { Caller, Env, Json, Manifest, StopReason } from '@lazywhale/plugin-sdk';
 
 /* What the server and the extension host say to each other, one JSON message at a time (child_process IPC). */
 
 /** The settings and configuration a plugin's manifest names, as they are now. */
 export interface Values { settings: Record<string, Json>; config: Record<string, Json> }
-export interface HostedPlugin { id: string; dir: string; main: string; dataDir: string; manifest: Manifest; values: Values }
+export interface HostedPlugin { id: string; dir: string; main: string; dataDir: string; manifest: Manifest; /** Its texts by language. */ languages: Record<string, LanguageFile>; values: Values }
 export type CallKind = 'command' | 'tool' | 'schedule' | 'executor' | 'connector';
 export interface WireError { message: string; code?: number; data?: { [k: string]: Json } }
 
@@ -27,7 +28,7 @@ export type FromHost =
   | { t: 'api'; id: number; plugin: string; method: string; args: unknown[] }
   /** It no longer waits for this `api` call. */
   | { t: 'api-cancel'; id: number }
-  | { t: 'log'; plugin: string | null; level: 'info' | 'warn' | 'error'; text: string }
+  | { t: 'log'; plugin: string; level: 'info' | 'warn' | 'error'; text: string; data?: { [k: string]: unknown }; /** The call it was written in, and the task that call was for. */ call?: string; task?: string | null }
   /** An exception nothing caught. The host goes on; the plugin is named when the stack shows it. */
   | { t: 'uncaught'; plugin: string | null; text: string }
   | { t: 'pong'; n: number };

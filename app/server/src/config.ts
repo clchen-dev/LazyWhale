@@ -1,7 +1,8 @@
 import './core/oldNames.ts'; // first: it fills in the settings given under their old names
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
+import { DEV_TAG } from '@ws/shared';
 
 const HOME = homedir();
 const ROOT = resolve(import.meta.dirname, '..', '..', '..');
@@ -28,6 +29,8 @@ export interface LocalConfig {
   };
   /** A git repo of yours that every task works in (a git worktree of it per task). Without it LazyWhale uses an empty one of its own. */
   workspace?: { repo?: string; base?: string; taskRoot?: string };
+  /** Where the web pages tasks make for you are kept (default ~/.local/share/lazywhale-pages). */
+  pagesDir?: string;
   claude?: { bin?: string; workModel?: string; dispatchModel?: string; chatModel?: string; /** chatModel by its old name. */ mossModel?: string; judgeModel?: string; skipPermissions?: boolean };
   limits?: {
     runningSessions?: number; graceMin?: number; transcriptDays?: number; tags?: Record<string, number>; llmSlots?: number;
@@ -35,14 +38,14 @@ export interface LocalConfig {
     retention?: { eventsDays?: number; signalsDays?: number; actionPayloadDays?: number; chatDays?: number; harnessDays?: number; residentTranscriptMb?: number };
   };
   tagsByTemplate?: Record<string, string[]>;
-  gate?: { /** Read by nothing since the auto rules (autoRules.ts); kept so an old file is not an error. */ mode?: 'shadow' | 'live'; /** Auto rules switched by the file: `{ "own.push": true }`. A switch flipped on the page wins. */ rules?: Record<string, boolean>; classifier?: 'legacy' | 'adapters'; ownRemotes?: string[]; promoteL2?: number; promoteL3?: number; undoMin?: number; followPorts?: boolean; /** A call made again after its approval ran out still uses that approval, unless you gave up on it (default on). */ stuckResend?: boolean; /** Plans (plans.ts): a session may hand in a set of writes to be decided on one card (default on). Off: every write is its own card, as before. */ plans?: boolean; /** The action catalog (catalog.ts): off, or shadow (actions are labelled with their catalog entry; nothing else changes). */ catalog?: 'off' | 'shadow'; /** The ref of the workspace repo the catalog is read at; default workspace.base. */ catalogRef?: string; ownBranches?: string[]; /** Publishing a Claude artifact page: auto (no card, the default) or card. */ artifacts?: 'auto' | 'card'; explicitWrites?: boolean; /** Hosts no session may connect to (a production jump server, by name or alias): ssh, scp, rsync and the like to one are refused. */ prodHosts?: string[]; forceHeld?: string[]; /** Refuse a review whose body has no good harness stamp (core/harnessStamp.ts). */ requireHarnessStamp?: boolean };
+  gate?: { /** Read by nothing since the auto rules (autoRules.ts); kept so an old file is not an error. */ mode?: 'shadow' | 'live'; /** Auto rules switched by the file: `{ "own.push": true }`. A switch flipped on the page wins. */ rules?: Record<string, boolean>; classifier?: 'legacy' | 'adapters'; ownRemotes?: string[]; promoteL2?: number; promoteL3?: number; undoMin?: number; followPorts?: boolean; /** A call made again after its approval ran out still uses that approval, unless you gave up on it (default on). */ stuckResend?: boolean; /** Plans (plans.ts): a session may hand in a set of writes to be decided on one card (default on). Off: every write is its own card, as before. */ plans?: boolean; /** The action catalog (catalog.ts): off, or shadow (actions are labelled with their catalog entry; nothing else changes). */ catalog?: 'off' | 'shadow'; /** The ref of the workspace repo the catalog is read at; default workspace.base. */ catalogRef?: string; ownBranches?: string[]; /** Publishing a Claude artifact page: auto (no card, the default) or card. */ artifacts?: 'auto' | 'card'; explicitWrites?: boolean; /** Hosts no session may connect to (a production jump server, by name or alias): ssh, scp, rsync and the like to one are refused. */ prodHosts?: string[]; /** Your own machines by their ssh name: a command on one, or a copy to it, needs no card. */ ownHosts?: string[]; /** Programs several tasks share and lock in turn: run with `--force` they are held. */ forceHeld?: string[]; /** Refuse a review whose body has no good harness stamp (core/harnessStamp.ts). */ requireHarnessStamp?: boolean };
   service?: { label?: string };
   update?: { enabled?: boolean; branch?: string; main?: string; everyMin?: number };
-  feedback?: { project?: string; assignee?: string; label?: string };
+  feedback?: { repo?: string };
   inbox?: { enabled?: boolean; tickSec?: number; quietSec?: number; maxWaitSec?: number; cards?: 'off' | 'suggest' | 'auto' };
   follow?: { enabled?: boolean; hours?: [number, number]; delaysH?: number[]; idleEndDays?: number; staleDays?: number; maxTries?: number; backlogPerDay?: number; endTemplates?: string[]; buildIdleH?: number };
   memory?: { enabled?: boolean; dir?: string; at?: string; max?: number; staleDays?: number; suggest?: boolean; indexKb?: number; noteKb?: number };
-  signals?: { github?: boolean; jira?: boolean; slack?: boolean; confluence?: boolean; gmail?: boolean; mygmail?: boolean; qqmail?: boolean; /** Before cadence: one interval each (still read when cadence has no entry for that source). */ slackEveryMin?: number; githubEverySec?: number; jiraEverySec?: number; gmailModel?: string; gmailTools?: string[]; gmailIgnoreFrom?: string[]; connectorCheckHours?: number; slackChannels?: { id: string; name?: string; category?: string }[]; cadence?: Partial<Record<'slack' | 'github' | 'jira' | 'confluence' | 'gmail' | 'mygmail' | 'qqmail' | 'channels', { workMin?: number; workMax?: number; offMin?: number; offMax?: number; factor?: number; deadlineSec?: number }>>; workHours?: { from?: number; to?: number; days?: number[] }; slackThreadsEveryMin?: number; slackThreadsMax?: number; threadSummary?: boolean; notifyAt?: number; slackModel?: string; slackVia?: 'auto' | 'claude' | 'api'; jiraVia?: 'auto' | 'api' | 'claude'; jiraTools?: string[]; jiraModel?: string; jiraClaudeEveryMin?: number; slackKeychain?: string; slackTokenFile?: string; context?: boolean; notify?: boolean; jiraSite?: string; slackDomain?: string; jiraKeychain?: string; jiraTokenFile?: string; jiraIgnore?: string[] };
+  signals?: { github?: boolean; jira?: boolean; slack?: boolean; confluence?: boolean; gmail?: boolean; mygmail?: boolean; qqmail?: boolean; /** Before cadence: one interval each (still read when cadence has no entry for that source). */ slackEveryMin?: number; githubEverySec?: number; jiraEverySec?: number; gmailModel?: string; gmailTools?: string[]; gmailIgnoreFrom?: string[]; connectorCheckHours?: number; slackChannels?: { id: string; name?: string; category?: string }[]; cadence?: Record<string, { workMin?: number; workMax?: number; offMin?: number; offMax?: number; factor?: number; deadlineSec?: number }>; workHours?: { from?: number; to?: number; days?: number[] }; slackThreadsEveryMin?: number; slackThreadsMax?: number; threadSummary?: boolean; notifyAt?: number; slackModel?: string; slackVia?: 'auto' | 'claude' | 'api'; jiraVia?: 'auto' | 'api' | 'claude'; jiraTools?: string[]; jiraModel?: string; jiraClaudeEveryMin?: number; slackKeychain?: string; slackTokenFile?: string; context?: boolean; notify?: boolean; jiraSite?: string; slackDomain?: string; jiraKeychain?: string; jiraTokenFile?: string; jiraIgnore?: string[] };
   voice?: { enabled?: boolean; whisper?: string; ffmpeg?: string; model?: string; vadModel?: string; lang?: string; polish?: boolean; polishModel?: string; vocabulary?: string[]; keep?: number; qwenPython?: string; qwenModel?: string };
   ui?: { lang?: string; themesDir?: string; petsDir?: string; sessionLook?: boolean };
   status?: { areas?: { id: string; label: string; projects: string[] }[]; repoAliases?: Record<string, string>; jiraPriority?: boolean };
@@ -71,7 +74,7 @@ const CONFIG_HOME = expand(process.env.LAZYWHALE_HOME ?? '~/.config/lazywhale');
 const LEGACY_FILE = ['lazywhale.config.json', 'moss.config.json'].map((f) => join(ROOT, f)).find((f, i) => i === 1 || existsSync(f))!;
 const LOCAL_FILE = process.env.LAZYWHALE_CONFIG ?? (existsSync(join(CONFIG_HOME, 'lazywhale.json')) ? join(CONFIG_HOME, 'lazywhale.json') : LEGACY_FILE);
 /** The sections that belong to a plugin and may live in plugins/<id>.json. */
-export const PLUGIN_SECTIONS = ['signals', 'voice', 'inbox', 'follow', 'memory', 'status', 'ui', 'feedback', 'update', 'dispatch', 'pets', 'desktop'] as const;
+export const PLUGIN_SECTIONS = ['signals', 'voice', 'inbox', 'follow', 'memory', 'status', 'ui', 'feedback', 'update', 'dispatch', 'pets', 'desktop', 'work'] as const;
 const readJson = (f: string): Record<string, unknown> => {
   try { return JSON.parse(readFileSync(f, 'utf8')) as Record<string, unknown>; } catch (e) { if (existsSync(f)) throw new Error(`${f}: ${(e as Error).message}`); return {}; }
 };
@@ -110,14 +113,24 @@ export function dropInheritedProfile(env: NodeJS.ProcessEnv) {
 }
 dropInheritedProfile(process.env);
 
+/** The repo task folders are worktrees of: the user's, or an empty one of LazyWhale's own. */
+const WORKSPACE = expand(local.workspace?.repo ?? (process.env.LAZYWHALE_DATA || DEV ? join(DATA_DIR, 'workspace') : '~/.local/share/lazywhale-workspace'));
+
 /** The company's name as its Jira and Slack addresses usually have it: from the work e-mail's domain; '' for a personal mailbox. */
 const COMPANY = (() => {
   const domain = /@([\w.-]+)$/.exec(local.me?.email ?? '')?.[1]?.toLowerCase() ?? '';
   return /^(gmail|googlemail|outlook|hotmail|live|msn|icloud|me|mac|yahoo|qq|163|126|foxmail|proton|protonmail|pm|example)\./.test(domain) ? '' : domain.split('.')[0]!;
 })();
-
-/** The repo task folders are worktrees of: the user's, or an empty one of LazyWhale's own. */
-const WORKSPACE = expand(local.workspace?.repo ?? (process.env.LAZYWHALE_DATA || DEV ? join(DATA_DIR, 'workspace') : '~/.local/share/lazywhale-workspace'));
+let claudeSet = process.env.LAZYWHALE_CLAUDE ?? local.claude?.bin ?? null, claudeFound: string | null = null;
+const CLAUDE_HOME = join(HOME, '.local/bin/claude');
+function claudeBin(): string {
+  // One that is set but not there gives way to one that is, except in a test, which names its own.
+  if (claudeSet && (process.env.LAZYWHALE_CLAUDE || existsSync(expand(claudeSet)))) return expand(claudeSet);
+  // Looked for until there is one: it may be installed while LazyWhale runs.
+  if (claudeFound && existsSync(claudeFound)) return claudeFound;
+  claudeFound = [CLAUDE_HOME, '/opt/homebrew/bin/claude', '/usr/local/bin/claude', join(HOME, '.claude/local/claude'), join(HOME, '.npm-global/bin/claude')].find((f) => existsSync(f)) ?? null;
+  return claudeFound ?? CLAUDE_HOME;
+}
 
 export const config = {
   root: ROOT,
@@ -140,6 +153,8 @@ export const config = {
   /** Host names a request may carry (lower case, no port). Anything else is refused: see the onRequest guard in index.ts. */
   allowedHosts: ['127.0.0.1', 'localhost', '::1', ...(local.allowedHosts ?? []).map((h) => h.toLowerCase())],
   dataDir: DATA_DIR,
+  /** The web pages tasks make for the user (pages.ts), one folder each: <task>-<name>. They outlive the task. */
+  pagesDir: expand(local.pagesDir ?? (process.env.LAZYWHALE_DATA || DEV ? join(DATA_DIR, 'pages') : '~/.local/share/lazywhale-pages')),
   /** Where Claude Code keeps session transcripts, in a CLAUDE_CONFIG_DIR of the user's own too (LAZYWHALE_CLAUDE_PROJECTS moves it for a test): only files there are read or deleted as transcripts. */
   claudeProjects: expand(process.env.LAZYWHALE_CLAUDE_PROJECTS ?? join(process.env.CLAUDE_CONFIG_DIR || '~/.claude', 'projects')),
   webDist: join(APP, 'web', 'dist'),
@@ -165,19 +180,21 @@ export const config = {
     taskRoot: expand(local.workspace?.taskRoot ?? '~/lazywhale-tasks') + (DEV ? '-dev' : ''),
     branchPrefix: DEV ? 'lazywhale-dev' : 'lazywhale',
   },
-  claude: expand(process.env.LAZYWHALE_CLAUDE ?? local.claude?.bin ?? '~/.local/bin/claude'),
+  /** Claude Code: the one that is set, else where its installer puts it, else wherever else it was installed (Homebrew, npm). */
+  get claude() { return claudeBin(); },
+  set claude(file: string) { claudeSet = file; },
   workModel: local.claude?.workModel ?? 'opus',
   dispatchModel: local.claude?.dispatchModel ?? 'sonnet',
   /** LazyWhale itself: every message you send it, on the LazyWhale page or a task page, and its summary of a session's reply. */
   chatModel: local.claude?.chatModel ?? local.claude?.mossModel ?? 'opus',
   /** The two calls the user's approval rests on: the brief on an action card and the review of a permission request. */
   judgeModel: local.claude?.judgeModel ?? 'opus',
-  /** Task sessions run with --dangerously-skip-permissions: the action gate, not permission prompts, decides what leaves the machine. */
-  skipPermissions: local.claude?.skipPermissions ?? true,
+  /** Whether Claude Code's sessions work without asking (--dangerously-skip-permissions). Counts until a level is chosen on the page (settings.ts permissionLevel). */
+  skipPermissions: local.claude?.skipPermissions,
   /** The tags a new task gets from its template. */
   tagsByTemplate: {
     'pr-review': ['review'], 'ai-qa': ['review'], 'op-doc': ['doc'], 'own-fix': ['code'], 'ai-developer': ['code'], 'port-land': ['code'],
-    code: ['code'], report: ['report'], triage: ['triage'], quick: ['quick'], reply: ['reply'], feedback: ['feedback'], ...(local.tagsByTemplate ?? {}),
+    code: ['code'], report: ['report'], triage: ['triage'], quick: ['quick'], reply: ['reply'], feedback: [DEV_TAG], ...(local.tagsByTemplate ?? {}),
   } as Record<string, string[]>,
   limits: {
     /** Sessions working at once; more tasks wait as "ready". */
@@ -232,10 +249,12 @@ export const config = {
      * before the action adapters; the adapters answer beside it and the two are compared on /machine) or "adapters".
      */
     classifier: (process.env.LAZYWHALE_GATE_CLASSIFIER ?? local.gate?.classifier ?? 'legacy') as 'legacy' | 'adapters',
-    /** Programs several tasks share and lock in turn: run with `--force` they are held (core/gateHarden.ts). Names only, for example ["devstack"]. */
-    forceHeld: (local.gate?.forceHeld ?? []).map(String).filter(Boolean),
     /** Production hosts (jump servers) no session may connect to (core/prodGuard.ts). */
     prodHosts: (local.gate?.prodHosts ?? []).map(String).filter(Boolean),
+    /** Your own machines by their name in ~/.ssh/config: a command on one, or a copy to it, needs no card, as with a private address (core/gateHarden.ts). */
+    ownHosts: (Array.isArray(local.gate?.ownHosts) ? local.gate!.ownHosts! : []).map((h) => String(h).toLowerCase()).filter((h) => /^[\w.-]+$/.test(h)),
+    /** Programs several tasks share and lock in turn: run with `--force` they are held (core/gateHarden.ts). Names only, for example ["devstack"]; an older file's `localStack.cli` counts too. */
+    forceHeld: [...(local.gate?.forceHeld ?? []), basename((local.localStack as { cli?: string } | undefined)?.cli ?? '')].map(String).filter(Boolean),
     /**
      * Refuse a `gh pr review` (and a pr-review task's `gh pr comment`) whose body has no good harness stamp
      * (core/harnessStamp.ts). Off until the workspace's review skill stamps.
@@ -325,8 +344,8 @@ export const config = {
     /** A note over this many KB gets a shorter version drafted for you to confirm; its full text is kept beside it. 0 = never. */
     noteKb: ((n) => (n > 0 ? Math.max(4, n) : 0))(Number(local.memory?.noteKb ?? 8) || 0),
   },
-  /** Requests & feedback about LazyWhale itself (the button in the top strip): where the ticket goes and who gets it. */
-  feedback: { project: local.feedback?.project ?? '', assignee: local.feedback?.assignee ?? '', label: local.feedback?.label ?? 'lazywhale' },
+  /** Requests and feedback about LazyWhale itself (feedback.ts): the GitHub project an issue goes to. A fork names its own. */
+  feedback: { repo: local.feedback?.repo ?? 'clchen-dev/LazyWhale' },
   /**
    * Self-update (app/server/src/update.ts): how often LazyWhale looks for new commits on its own repo's branch. `branch` empty
    * (the default): the branch its checkout is on, so a checkout on a branch of your own follows that branch, not main.
@@ -340,7 +359,7 @@ export const config = {
     confluence: local.signals?.confluence ?? true,
     /** Gmail, read through Claude Code's claude.ai Gmail connector (plugins/gmail). Read only. */
     gmail: local.signals?.gmail ?? true,
-    /** Personal Gmail and QQ Mail (plugins/mail), read once the user has connected them on the Connections page. */
+    /** Personal Gmail and QQ Mail (plugins/mail), read once the user has connected them on the Connectors page. */
     mygmail: local.signals?.mygmail ?? true,
     qqmail: local.signals?.qqmail ?? true,
     /**
@@ -350,21 +369,11 @@ export const config = {
      * longer, up to `workMax` / `offMax` (an hour at most by default). Slack first: someone may be waiting on you right
      * now. An older config's single interval (slackEveryMin, githubEverySec, jiraEverySec) still counts when cadence has
      * no entry for that source: it sets the work-hours minimum, and outside work hours LazyWhale looks no more often than that.
+     * Here is only what the user set, by the part's name; the rest comes from the app's plugin (core/connectorList.ts, cadenceOf).
      */
-    cadence: Object.fromEntries((['slack', 'github', 'jira', 'confluence', 'gmail', 'mygmail', 'qqmail', 'channels'] as const).map((k) => {
-      // [workMin, workMax, offMin, offMax, deadlineSec]. Slack is the most urgent; a Slack look through the connector
-      // takes about a minute itself, so 2 minutes is its floor. Gmail: each look is a claude -p run (about 200 MB).
-      // Channels: a few HTTP calls, every minute at any hour and never slower (an alert does not wait).
-      const d = { channels: [1, 1, 1, 1, 90], slack: [2, 10, 5, 30, 300], github: [5, 30, 15, 60, 120], jira: [10, 30, 30, 60, 300], confluence: [30, 60, 60, 60, 300], gmail: [5, 30, 15, 60, 300], mygmail: [5, 15, 10, 30, 120], qqmail: [5, 15, 10, 30, 120] }[k];
-      const c = local.signals?.cadence?.[k] ?? {};
-      const was = ({ slack: local.signals?.slackEveryMin, github: secToMin(local.signals?.githubEverySec), jira: secToMin(local.signals?.jiraEverySec) } as Record<string, number | undefined>)[k];
-      const workMin = Math.max(0.5, Number(c.workMin ?? (was && was > 0 ? was : d[0])));
-      const offMin = Math.max(0.5, Number(c.offMin ?? (was && was > 0 ? Math.max(was, d[2]) : d[2])));
-      return [k, {
-        workMin, workMax: Math.max(workMin, Number(c.workMax ?? d[1])), offMin, offMax: Math.max(offMin, Number(c.offMax ?? d[3])),
-        factor: Math.max(1, Number(c.factor ?? 1.5)), deadlineSec: Math.max(30, Number(c.deadlineSec ?? d[4])),
-      }];
-    })) as Record<'slack' | 'github' | 'jira' | 'confluence' | 'gmail' | 'mygmail' | 'qqmail' | 'channels', Cadence>,
+    cadence: (local.signals?.cadence ?? {}) as Record<string, Partial<Cadence>>,
+    /** That older single interval, in minutes. */
+    oneInterval: Object.fromEntries(Object.entries({ slack: local.signals?.slackEveryMin, github: secToMin(local.signals?.githubEverySec), jira: secToMin(local.signals?.jiraEverySec) }).filter(([, v]) => v && v > 0)) as Record<string, number>,
     /**
      * Slack channels read in full (plugins/slack/src/channels.ts): every message and thread reply becomes a
      * message with this category, whoever it is for. Needs the Slack user token with channels:history and
@@ -429,7 +438,7 @@ export const config = {
     // The secrets folder first; the older place (the data folder) still works when the token is there.
     jiraTokenFile: expand(local.signals?.jiraTokenFile ?? (existsSync(join(SECRETS_DIR, 'jira-token')) || !existsSync(join(DATA_DIR, 'jira-token')) ? join(SECRETS_DIR, 'jira-token') : join(DATA_DIR, 'jira-token'))),
     // Jira comments that are CI status, not people: release notices and landed-PR notices. Land failures still show.
-    jiraIgnore: (local.signals?.jiraIgnore ?? ['^\\S+ is released by (dapp|ci|jenkins|deploy\\w*)\\b', '^Landed pull request #\\d+ in \\S+\\. Landed Commit:']).map((x) => new RegExp(x, 'i')),
+    jiraIgnore: (local.signals?.jiraIgnore ?? ['^\\S+ is released by (deploy|ci|jenkins|deploy\\w*)\\b', '^Landed pull request #\\d+ in \\S+\\. Landed Commit:']).map((x) => new RegExp(x, 'i')),
   },
   /** Voice input (plugins/voice/src/voice.ts): whisper.cpp on this Mac turns speech into text, one short Claude call cleans it up. */
   voice: {
@@ -470,8 +479,8 @@ export const config = {
   sessionLook: local.ui?.sessionLook !== false,
   /** UI styles: the built-in ones in the repo's themes/, your own in `ui.themesDir` (app/server/src/themes.ts, docs/THEMES.md). */
   ui: {
-    /** The language before one is picked in Settings. */
-    lang: (local.ui?.lang === 'zh' ? 'zh' : 'en') as 'zh' | 'en',
+    /** The language before one is picked in Settings; 'system' is this computer's (core/systemLanguage.ts). */
+    lang: local.ui?.lang ?? 'system',
     builtinDir: join(APP, 'themes'),
     themesDir: expand(local.ui?.themesDir ?? join(DATA_DIR, 'themes')),
     /** Pets (plugins/pets/src/pets.ts): the built-in ones in the repo, yours in this folder. */
@@ -479,7 +488,7 @@ export const config = {
     petsDir: expand(local.ui?.petsDir ?? join(DATA_DIR, 'pets')),
   },
   serviceLabel: local.service?.label ?? 'local.lazywhale',
-  /** LAZYWHALE_TMUX: a throwaway tmux server for a test (app/server/test/resident.mts); never set it for the real server. */
+  /** LAZYWHALE_TMUX: a throwaway tmux server for a test (app/server/test/sessions/resident.mts); never set it for the real server. */
   tmuxSocket: process.env.LAZYWHALE_TMUX ?? (OBSERVE ? 'lazywhale-observe' : DEV ? 'lazywhale-dev' : 'lazywhale'),
   /** Watch only (LAZYWHALE_OBSERVE=1, core/observe.ts): LazyWhale reads and changes nothing. */
   observe: OBSERVE,

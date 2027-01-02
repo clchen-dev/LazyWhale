@@ -12,12 +12,12 @@ export function Limit({ name, l, now }: { name: string; l: AccountLimit | null; 
   const left = l?.resetsAt && !over ? Date.parse(l.resetsAt) - now : null;
   const min = left === null ? 0 : Math.max(1, Math.round(left / 60_000)), d = Math.floor(min / 1440), h = Math.floor((min % 1440) / 60);
   const at = left === null ? '' : new Date(l!.resetsAt!).toLocaleString(undefined, { ...(left < WINDOW && left > 864e5 ? { weekday: 'short' } : {}), hour: '2-digit', minute: '2-digit' });
-  const inWords = d ? tr(`${d} 天 ${h} 小时后`, `in ${d} d ${h} h`) : h ? tr(`${h} 小时 ${min % 60} 分钟后`, `in ${h} h ${min % 60} min`) : tr(`${min} 分钟后`, `in ${min} min`);
+  const inWords = d ? tr('usageLimit.inDH', { days: d, hours: h }) : h ? tr('usageLimit.inHMin', { hours: h, minutes: min % 60 }) : tr('usageLimit.inMin', { min });
   return (
     <div className="usage-row">
-      <div className="usage-row-h"><span>{name}</span><b className={!l ? 'none' : pct >= 85 ? 'bad' : ''}>{l ? tr(`已用 ${Math.round(pct)}%`, `${Math.round(pct)}% used`) : tr('暂无数据', 'No reading yet')}</b></div>
+      <div className="usage-row-h"><span>{name}</span><b className={!l ? 'none' : pct >= 85 ? 'bad' : ''}>{l ? tr('usageLimit.used', { pct: Math.round(pct) }) : tr('common.noReadingYet')}</b></div>
       <div className="usage-bar"><i className={pct >= 85 ? 'bad' : ''} style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} /></div>
-      <div className="usage-row-f dim">{left !== null ? tr(`${at} 重置（${inWords}）`, `Starts over ${at} (${inWords})`) : over ? tr('已重置', 'Has started over') : ' '}</div>
+      <div className="usage-row-f dim">{left !== null ? tr('usageLimit.startsOver', { at, inWords }) : over ? tr('usageLimit.hasStartedOver') : ' '}</div>
     </div>
   );
 }

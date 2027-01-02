@@ -1,0 +1,13 @@
+{
+  "$language": {
+    "name": "English",
+    "english": "English",
+    "locale": "en-US"
+  },
+  "manifest.atlassian.parts.jira.reads.1": "Tickets assigned to you and what changes on them",
+  "manifest.atlassian.parts.jira.reads.2": "Comments that mention you",
+  "manifest.description": "Reads tickets assigned to you, comments on them, and comments that mention you.",
+  "manifest.displayName": "Jira",
+  "otherYesOther": "{hasAuthor, select, yes {{author}} other {Someone}} {hasMention, select, yes {mentioned you on} other {commented on your ticket}} {key}: {summary}",
+  "wasAssignedToYou": "{key} was assigned to you: {summary}"
+}

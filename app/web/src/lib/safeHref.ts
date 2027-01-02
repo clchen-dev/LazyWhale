@@ -1,5 +1,5 @@
 // Links whose address comes from outside text: a message's permalink, a session's evidence, a model's summary, a
-// PR or ticket URL read from GitHub or Jira. React already refuses javascript:, but an
+// PR or ticket URL read from GitHub or Jira (docs/SECURITY-UPGRADE.md S17). React already refuses javascript:, but an
 // app scheme (smb:, vscode:, file:) would still open Finder or an app after a browser prompt. Only web and mail
 // addresses are links; an address of LazyWhale's own page (a relative path) stays one.
 

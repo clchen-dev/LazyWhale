@@ -1,4 +1,4 @@
-// A small MCP server for app/server/test/addedtools.mts. DEF: a JSON file with its tools ({name, description?, inputSchema?,
+// A small MCP server for app/server/test/sessions/addedtools.mts. DEF: a JSON file with its tools ({name, description?, inputSchema?,
 // annotations?}), read at each list. CALLS: a file each call is added to. As a program it speaks on stdio.
 import { appendFileSync, readFileSync } from 'node:fs';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';

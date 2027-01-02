@@ -1,0 +1,9 @@
+{
+  "$language": {
+    "name": "English",
+    "english": "English",
+    "locale": "en-US"
+  },
+  "manifest.description": "A page made for phones: chat, what needs you, and your tasks. A phone gets it by itself; computers and iPads keep the full page.",
+  "manifest.displayName": "Adaptive mobile view"
+}

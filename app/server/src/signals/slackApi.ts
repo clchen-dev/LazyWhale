@@ -1,3 +1,4 @@
+import { RateLimited, SignInNeeded } from '@lazywhale/plugin-sdk';
 import { existsSync, readFileSync } from 'node:fs';
 import { config } from '../config.ts';
 import { run } from '../sh.ts';
@@ -26,7 +27,7 @@ async function auth(): Promise<string> {
       const r = await run('security', ['find-generic-password', '-s', config.signals.slackKeychain, '-a', config.me.email, '-w'], { timeoutMs: 10_000 });
       if (r.code === 0 && r.stdout.trim()) token = r.stdout.trim();
     }
-    if (!token) throw new Error(`No Slack user token: put it in ${config.signals.slackTokenFile} (mode 600)${hasKeychain ? ` or in the Keychain (${config.signals.slackKeychain})` : ''}`);
+    if (!token) throw new SignInNeeded(`No Slack user token: put it in ${config.signals.slackTokenFile} (mode 600)${hasKeychain ? ` or in the Keychain (${config.signals.slackKeychain})` : ''}`);
   }
   return token;
 }
@@ -44,16 +45,20 @@ export async function hasSlackToken(at = Date.now()): Promise<boolean> {
 /** Whether a Slack look uses the Web API: always with slackVia 'api', and with 'auto' when the Keychain has the token. */
 export const slackViaApi = async () => config.signals.slackVia === 'api' || (config.signals.slackVia === 'auto' && await hasSlackToken());
 
+/** What Slack answers when the token itself is no longer good (https://docs.slack.dev/reference/methods/auth.test#errors). */
+const SIGNED_OUT = new Set(['invalid_auth', 'not_authed', 'token_revoked', 'token_expired', 'account_inactive']);
+
 /** `signal`: the watch hub's look; a look stopped at its deadline stops its HTTP calls too. */
 export async function slackApi<T>(method: string, params: Record<string, string | number>, signal?: AbortSignal): Promise<T> {
   const qs = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]));
   const res = await fetch(`https://slack.com/api/${method}?${qs}`, { headers: { Authorization: `Bearer ${await auth()}` }, signal });
-  if (res.status === 429) throw new Error(`Slack ${method}: rate limited (retry after ${res.headers.get('retry-after') ?? '?'} s)`);
+  if (res.status === 429) throw new RateLimited(`Slack ${method}: rate limited (retry after ${res.headers.get('retry-after') ?? '?'} s)`, Number(res.headers.get('retry-after')));
   const body = (await res.json()) as T & { ok: boolean; error?: string };
   if (!body.ok) {
     // A replaced or revoked token is read again from the Keychain on the next poll.
-    if (body.error === 'invalid_auth' || body.error === 'token_revoked') token = null;
-    throw new Error(`Slack ${method}: ${body.error ?? 'not ok'}`);
+    const why = `Slack ${method}: ${body.error ?? 'not ok'}`;
+    if (SIGNED_OUT.has(body.error ?? '')) { token = null; throw new SignInNeeded(why); }
+    throw new Error(why);
   }
   return body;
 }

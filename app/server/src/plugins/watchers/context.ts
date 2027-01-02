@@ -1,3 +1,4 @@
+import { ticketKeys } from '@lazywhale/plugin-sdk';
 import { config } from '../../config.ts';
 import { db } from '../../db.ts';
 import { run } from '../../sh.ts';
@@ -15,7 +16,6 @@ import { adfText, api } from '../../signals/jira.ts';
 
 export interface Ctx { id: string; source: string; title: string; text: string; url: string | null; source_key: string | null; at: string }
 
-const TICKET = /\b([A-Z][A-Z0-9]+-\d+)\b/g;
 const cut = (s: string, n: number) => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 
 /** Earlier signals in the same Slack channel or on the same ticket / thread, oldest first, with where each went. */
@@ -92,7 +92,7 @@ Reply with ONLY a JSON array, no prose: [{"id":"the id above","lines":["display 
 export async function contextFor(items: Ctx[]): Promise<Map<string, string>> {
   const slack = config.signals.context ? slackAround(items.filter((s) => s.source === 'slack')).catch(() => new Map<string, string>()) : Promise.resolve(new Map<string, string>());
   const parts = await Promise.all(items.map(async (s) => {
-    const keys = [...new Set([...`${s.source_key ?? ''} ${s.title} ${s.text}`.matchAll(TICKET)].map((m) => m[1]))].filter((k) => !/^(UTF|ISO|SHA|AES|RFC|HTTP|TLS)-/.test(k)).slice(0, 2);
+    const keys = ticketKeys(`${s.source_key ?? ''} ${s.title} ${s.text}`).slice(0, 2);
     const [tickets, pull] = config.signals.context
       ? await Promise.all([Promise.all(keys.map(ticket)), s.url ? pr(s.url) : null])
       : [[], null];

@@ -5,7 +5,8 @@ import type { Json, Manifest, ModelAsk, TaskAbout, WorkText } from '@lazywhale/p
 import { settingValue, type Values } from '@lazywhale/plugin-host';
 import { config } from '../config.ts';
 import { getSettings } from '../settings.ts';
-import { run } from '../sh.ts';
+import { filledIn, isFillable } from './filledIn.ts';
+import { askAi } from './askAi.ts';
 import { confluenceTexts, jiraTexts } from '../signals/words.ts';
 import { getTask, titleSource } from '../tasks.ts';
 
@@ -13,9 +14,9 @@ import { getTask, titleSource } from '../tasks.ts';
 
 /** The configuration a plugin may name in its manifest. Nothing here is a secret, or says where one is. */
 const CONFIG: Record<string, () => unknown> = {
-  dataDir: () => config.dataDir, root: () => config.root, port: () => config.port, observe: () => config.observe, lang: () => config.ui.lang,
+  dataDir: () => config.dataDir, root: () => config.root, port: () => config.port, observe: () => config.observe, lang: () => getSettings().lang,
   dispatchModel: () => config.dispatchModel, 'workspace.repo': () => config.workspace.repo, 'status.areas': () => config.status.areas,
-  'me.email': () => config.me.email, 'me.jiraAccountId': () => config.me.jiraAccountId, 'me.slackUserId': () => config.me.slackUserId, 'me.name': () => config.me.name,
+  'me.email': () => filledIn('me.email'), 'me.jiraAccountId': () => config.me.jiraAccountId, 'me.slackUserId': () => filledIn('me.slackUserId'), 'me.name': () => config.me.name,
   'signals.slackDomain': () => config.signals.slackDomain, 'signals.slackChannels': () => config.signals.slackChannels,
   'signals.slackThreadsMax': () => config.signals.slackThreadsMax, 'signals.slackThreadsEveryMin': () => config.signals.slackThreadsEveryMin,
   'signals.jiraSite': () => config.signals.jiraSite, 'signals.jiraClaudeEveryMin': () => config.signals.jiraClaudeEveryMin,
@@ -25,7 +26,7 @@ const CONFIG: Record<string, () => unknown> = {
   voice: () => config.voice, 'ui.petsBuiltinDir': () => config.ui.petsBuiltinDir, 'ui.petsDir': () => config.ui.petsDir,
 };
 /** Not a plugin's to read: which Claude accounts there are, and what the other plugins are set to. */
-const PRIVATE = ['accounts', 'plugins', 'pluginSettings'];
+const PRIVATE = ['accounts', 'plugins', 'pluginSettings', 'filled'];
 
 /** What a manifest names that there is not; null when all of it is there. */
 export function unknownValue(m: Manifest): string | null {
@@ -33,7 +34,9 @@ export function unknownValue(m: Manifest): string | null {
   const bad = (m.settings ?? []).find((k) => !Object.hasOwn(s, k) || PRIVATE.includes(k));
   if (bad) return `unknown setting ${bad}`;
   const c = (m.config ?? []).find((k) => !Object.hasOwn(CONFIG, k));
-  return c ? `unknown config ${c}` : null;
+  if (c) return `unknown config ${c}`;
+  const ask = (m.contributes?.connectors ?? []).flatMap((x) => x.setup ?? []).find((x) => !isFillable(x.key));
+  return ask ? `${ask.key} cannot be filled in on the page` : null;
 }
 
 /** The plugin's own settings and what each is set to. One kept from an older version that the plugin no longer takes gives way to the default. */
@@ -56,7 +59,7 @@ export function aboutTask(id: unknown): TaskAbout | null {
 }
 
 const MAX_ASK_MS = 600_000;
-/** One short question without tools, on the user's own Claude login; it takes its turn like LazyWhale's own (core/llmSlots.ts). */
+/** One short question without tools, to what is in use (askAi.ts); `model` is one of Claude Code's and only counts there; it takes its turn like LazyWhale's own (core/llmSlots.ts). */
 export async function askModel(who: string, q0: unknown, signal?: AbortSignal): Promise<Json> {
   const q = (q0 ?? {}) as ModelAsk;
   if (typeof q.prompt !== 'string' || !q.prompt.trim()) throw new Error('prompt is needed');
@@ -66,14 +69,9 @@ export async function askModel(who: string, q0: unknown, signal?: AbortSignal): 
   // An empty folder, so that no project's instructions are read.
   const cwd = join(config.dataDir, 'plugins', '.ask');
   mkdirSync(cwd, { recursive: true, mode: 0o700 });
-  // A prompt that starts with a dash would be read as a flag.
-  const prompt = q.prompt.startsWith('-') ? `\n${q.prompt}` : q.prompt;
-  const r = await run(config.claude, ['-p', '--model', model, '--output-format', 'json', '--tools', '', '--strict-mcp-config',
-    '--no-session-persistence', '--json-schema', JSON.stringify(q.schema), prompt], { cwd, timeoutMs: Math.min(MAX_ASK_MS, Math.max(1000, Number(q.timeoutMs) || 120_000)), input: '', signal, who, llm: q.urgent ? 'user' : 'background' });
-  let out: { structured_output?: Json; result?: unknown; is_error?: boolean };
-  try { out = JSON.parse(r.stdout) as typeof out; } catch { throw new Error((r.stderr || r.stdout || `claude exited ${r.code}`).slice(0, 300)); }
-  if (out.is_error || !out.structured_output || typeof out.structured_output !== 'object') throw new Error(String(out.result || r.stderr || 'no answer').slice(0, 300));
-  return out.structured_output;
+  const a = await askAi<Json>({ prompt: q.prompt, schema: q.schema, worth: 'quick', model, cwd, timeoutMs: Math.min(MAX_ASK_MS, Math.max(1000, Number(q.timeoutMs) || 120_000)), signal, who, llm: q.urgent ? 'user' : 'background' });
+  if (!a || typeof a !== 'object') throw new Error('no answer');
+  return a;
 }
 
 /*

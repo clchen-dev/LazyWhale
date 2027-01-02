@@ -8,9 +8,12 @@ import {
 import { db } from '../../db.ts';
 import { broadcast } from '../../bus.ts';
 import { config, ME, ROLE } from '../../config.ts';
-import { L } from '../../i18n.ts';
+import { tr } from '../../i18n.ts';
 import { getSettings } from '../../settings.ts';
-import { run } from '../../sh.ts';
+import { answersWith, askAi } from '../../core/askAi.ts';
+import { logger } from '../../core/log.ts';
+
+const log = logger('daily-status');
 
 /*
  * Daily status (the Work stats tab on the LazyWhale page), one local day (midnight to midnight) at a time, written from LazyWhale's
@@ -231,11 +234,12 @@ export function normalize(raw: RawDay, records: string, mode: Mode): { headline:
     const seen = new Set<string>();
     const add = (l: DailyLink) => { const k = `${l.kind}:${l.label}`; if (!seen.has(l.url) && !seen.has(k)) { seen.add(l.url); seen.add(k); links.push(l); } };
     for (const u of (Array.isArray(r.urls) ? r.urls : []).map((x) => trimUrl(String(x)))) if (known.has(u)) add(linkOf(u));
-    for (const k of `${title} ${text}`.match(KEY) ?? []) {
-      if (keysInRecords.has(k) && !whaleId(k)) add({ kind: 'ticket', label: k, url: `https://${config.signals.jiraSite}/browse/${k}` });
+    const keys = (`${title} ${text}`.match(KEY) ?? []).filter((k) => keysInRecords.has(k) && !whaleId(k));
+    if (config.signals.jiraSite) for (const k of keys) {
+      add({ kind: 'ticket', label: k, url: `https://${config.signals.jiraSite}/browse/${k}` });
     }
-    const ticket = links.find((l) => l.kind === 'ticket')?.label ?? sourceTicket(task);
-    if (ticket && !links.some((l) => l.kind === 'ticket' && l.label === ticket)) links.unshift({ kind: 'ticket', label: ticket, url: `https://${config.signals.jiraSite}/browse/${ticket}` });
+    const ticket = links.find((l) => l.kind === 'ticket')?.label ?? keys[0] ?? sourceTicket(task);
+    if (ticket && config.signals.jiraSite && !links.some((l) => l.kind === 'ticket' && l.label === ticket)) links.unshift({ kind: 'ticket', label: ticket, url: `https://${config.signals.jiraSite}/browse/${ticket}` });
     links.sort((a, b) => LINK_ORDER.indexOf(a.kind) - LINK_ORDER.indexOf(b.kind));
     const item: DailyItem = { section: mode as DailySection, task, title, text, links: links.slice(0, MAX_LINKS), ticket: ticket ?? null, area: areaOf(ticket) };
     if (mode === 'open') item.owner = task && yours.has(task) ? 'you' : DAILY_OWNERS.includes(r.owner as DailyOwner) ? r.owner as DailyOwner : 'claude';
@@ -247,7 +251,7 @@ export function normalize(raw: RawDay, records: string, mode: Mode): { headline:
 // ---------- areas and priority ----------
 
 /** The areas in priority order, then Other. */
-export const areas = (): DailyArea[] => [...config.status.areas.map((a) => ({ id: a.id, label: a.label })), { id: 'other', label: L('其他', 'Other') }];
+export const areas = (): DailyArea[] => [...config.status.areas.map((a) => ({ id: a.id, label: a.label })), { id: 'other', label: tr('verb.other') }];
 const projectOf = (ticket: string | null | undefined) => ticket?.split('-')[0] ?? '';
 /** The area of a ticket's Jira project, or 'other'. */
 export const areaOf = (ticket: string | null | undefined) => config.status.areas.find((a) => a.projects.includes(projectOf(ticket)))?.id ?? 'other';
@@ -285,7 +289,7 @@ export async function prioritize(items: DailyItem[]): Promise<DailyItem[]> {
     const found = await Promise.race([lookup(keys), new Promise<never>((_, no) => setTimeout(() => no(new Error('timeout')), 30_000))]);
     for (const it of items) it.priority = (it.ticket && found.get(it.ticket)?.name) || null;
   } catch (e) {
-    console.error('daily status: Jira priorities', (e as Error).message);
+    log.error('daily status: Jira priorities', e);
   }
   return ordered(items);
 }
@@ -304,33 +308,27 @@ const item = (owner: boolean) => ({
 });
 const schemaOf = (mode: Mode) => ({ type: 'object', additionalProperties: false, required: ['headline', 'items'], properties: { headline: { type: 'string' }, items: { type: 'array', items: item(mode === 'open') } } });
 
-const claudeWriter: Writer = async (prompt, mode, llm) => {
-  const r = await run(config.claude, ['-p', '--model', config.dispatchModel, '--output-format', 'json', '--tools', '', '--strict-mcp-config',
-    '--no-session-persistence', '--json-schema', JSON.stringify(schemaOf(mode)), prompt], { cwd: config.dataDir, timeoutMs: 5 * 60_000, input: '', llm });
-  const out = JSON.parse(r.stdout) as { structured_output?: RawDay; is_error?: boolean; result?: string };
-  if (out.is_error || !out.structured_output || !Array.isArray(out.structured_output.items)) throw new Error(String(out.result ?? r.stderr).slice(0, 200));
-  return out.structured_output;
-};
+const aiWriter: Writer = (prompt, mode, llm) => askAi<RawDay>({ prompt, schema: schemaOf(mode), worth: 'quick', timeoutMs: 5 * 60_000, llm });
 
 function prompt(date: string, mode: Mode, records: string): string {
   const label = new Date(startOf(date)).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
-  const lang = L('用简体中文写，技术名词、任务号、ticket 和 PR 号保留英文。', 'Write in English.');
+  const lang = tr('dailyStatus.writeInEnglish');
   const rules = `Each item: task = the LazyWhale task id it belongs to ("M-12"), or "" when none; title = what it is about, at most 10 words, no task id; text = one or two short plain sentences (keep ticket keys and PR numbers); urls = the URLs from the records that belong to this item, copied exactly. One item per task; most important first.
 
-Rules: it is ${ME}'s own status, so write in the first person as ${ME} ("I approved…", "waiting on me"; 我 in Chinese) and never name ${ME}; "you" in the records means ${ME}. Name others and Claude sessions as usual. Only facts in the records, no guesses and no praise. Leave out routine noise (resources, sleep and wake, LazyWhale's own bookkeeping). Never make up a URL.`;
+Rules: it is ${ME}'s own status, so write in the first person as ${ME} ("I approved…", "waiting on me"; 我 in Chinese) and never name ${ME}; "you" in the records means ${ME}. Name others and the sessions as usual. Only facts in the records, no guesses and no praise. Leave out routine noise (resources, sleep and wake, LazyWhale's own bookkeeping). Never make up a URL.`;
   const what = mode === 'done'
-    ? `Write what ${ME} got done on ${label} (this Mac's local time; the day is over), from the records of LazyWhale, the cockpit that runs ${ME}'s (${ROLE}) Claude Code tasks. ${lang}
+    ? `Write what ${ME} got done on ${label} (this Mac's local time; the day is over), from the records of LazyWhale, the cockpit that runs ${ME}'s (${ROLE}) AI task sessions. ${lang}
 
 Return:
 - headline: one plain sentence, the day in short (the one or two things that mattered most).
 - items: what got done that day, one per task: finished or delivered work, PRs reviewed or approved, comments and messages sent, pushes, tickets moved, reports and docs published, decisions made, a step completed. Nothing that is still to do.
 
 ${rules} If nothing got done, return an empty items list and say so in the headline.`
-    : `Write where ${ME}'s work stands right now (${label}, this Mac's local time), from the records of LazyWhale, the cockpit that runs ${ME}'s (${ROLE}) Claude Code tasks. ${lang}
+    : `Write where ${ME}'s work stands right now (${label}, this Mac's local time), from the records of LazyWhale, the cockpit that runs ${ME}'s (${ROLE}) AI task sessions. ${lang}
 
 Return:
 - headline: one plain sentence: what needs me most right now, and how much is moving.
-- items: one per open task that matters, with owner = whose move it is now: "you" (${ME} must decide, answer, review or act; a card or question is waiting), "claude" (a Claude session is working on it), "others" (it waits on someone else: a reviewer, a reply, a land, a follow-up date). The text says where it stands and the next step.
+- items: one per open task that matters, with owner = whose move it is now: "you" (${ME} must decide, answer, review or act; a card or question is waiting), "claude" (an AI session is working on it), "others" (it waits on someone else: a reviewer, a reply, a land, a follow-up date). The text says where it stands and the next step.
 
 ${rules} If nothing is open, return an empty items list and say so in the headline.`;
   return `${what}
@@ -346,7 +344,7 @@ const failedAt = new Map<string, number>();
  * Writes one day and stores it: a finished day (`at` after its end) is what got done; today is what is open. Returns
  * it, or null when one is already being written.
  */
-export async function writeDay(date: string, by: DailyStatusDay['by'], writer: Writer = claudeWriter, at = Date.now()): Promise<DailyStatusDay | null> {
+export async function writeDay(date: string, by: DailyStatusDay['by'], writer: Writer = aiWriter, at = Date.now()): Promise<DailyStatusDay | null> {
   if (writing) return null;
   if (!DATE.test(date)) throw new Error(`not a date: ${date}`);
   const from = startOf(date);
@@ -358,18 +356,18 @@ export async function writeDay(date: string, by: DailyStatusDay['by'], writer: W
   broadcast({ type: 'daily-status' });
   try {
     const f = facts(from, to, mode);
-    let headline = complete ? L('这一天没有记录。', 'Nothing was recorded on this day.') : L('目前没有进行中的事项。', 'Nothing is open right now.');
+    let headline = complete ? tr('dailyStatus.nothingWasRecordedOn') : tr('dailyStatus.nothingIsOpenRight');
     let items: DailyItem[] = [];
     if (f.count) ({ headline, items } = normalize(await writer(prompt(date, mode, f.text), mode, by === 'you' ? 'user' : 'background'), f.text, mode));
     items = await prioritize(items);
     const day: DailyStatusDay = {
       schema: DAILY_STATUS_SCHEMA, version: DAILY_STATUS_VERSION, date, tz: tz(), from: new Date(from).toISOString(), to: new Date(to).toISOString(),
-      complete, by, generatedAt: new Date(at).toISOString(), model: f.count ? config.dispatchModel : null, records: f.count, headline, items,
+      complete, by, generatedAt: new Date(at).toISOString(), model: f.count ? answersWith('quick') : null, records: f.count, headline, items,
     };
     saveDay(day);
     failedAt.delete(date);
     if (by === 'schedule' && complete && items.length && date === addDays(dayOf(at), -1)) {
-      void import('../../notify.ts').then((n) => n.desktopNotify({ title: 'LazyWhale', subtitle: L('昨天完成', 'Done yesterday'), body: headline, tag: 'lazywhale-daily-status', link: { page: 'inbox', tab: 'status' } })).catch(() => undefined);
+      void import('../../notify.ts').then((n) => n.desktopNotify({ title: 'LazyWhale', subtitle: tr('dailyStatus.doneYesterday'), body: headline, tag: 'lazywhale-daily-status', link: { page: 'inbox', tab: 'status' } })).catch(() => undefined);
     }
     return day;
   } catch (e) {
@@ -402,7 +400,7 @@ export function due(at = Date.now()): { date: string; by: DailyStatusDay['by'] }
 }
 
 /** The minute loop: a finished day that is due, else today when it is out of date. */
-export async function tick(writer: Writer = claudeWriter, at = Date.now()): Promise<DailyStatusDay | null> {
+export async function tick(writer: Writer = aiWriter, at = Date.now()): Promise<DailyStatusDay | null> {
   const d = due(at);
   if (d) return writeDay(d.date, d.by, writer, at);
   return todayDue(at) ? writeDay(dayOf(at), 'schedule', writer, at) : null;
@@ -450,16 +448,16 @@ export function todayStale(at = Date.now()): boolean {
 }
 
 /** Opening the Work stats tab: refreshes today when it is out of date (`force`: Refresh). Returns whether it started. */
-export function refreshToday(force = false, writer: Writer = claudeWriter, at = Date.now()): boolean {
+export function refreshToday(force = false, writer: Writer = aiWriter, at = Date.now()): boolean {
   if (writing || !(force ? !newerFile(dayOf(at)) : todayStale(at))) return false;
-  void writeDay(dayOf(at), force ? 'you' : 'schedule', writer, at).catch((e) => console.error('daily status: today', (e as Error).message));
+  void writeDay(dayOf(at), force ? 'you' : 'schedule', writer, at).catch((e) => log.error('daily status: today', e));
   return true;
 }
 
 /** On request (the calendar, Write again): any past day, or today. */
-export function writeOnRequest(date: string, writer: Writer = claudeWriter, at = Date.now()): Promise<DailyStatusDay | null> {
-  if (!DATE.test(date) || date > dayOf(at)) throw new Error(L('只能撰写今天或以前的状态', 'Only today or a day before it'));
-  if (newerFile(date)) throw new Error(L('这一天的文件由新版 LazyWhale 撰写，不会覆盖', 'That day was written by a newer LazyWhale; it is not overwritten'));
+export function writeOnRequest(date: string, writer: Writer = aiWriter, at = Date.now()): Promise<DailyStatusDay | null> {
+  if (!DATE.test(date) || date > dayOf(at)) throw new Error(tr('dailyStatus.onlyTodayOrA'));
+  if (newerFile(date)) throw new Error(tr('dailyStatus.thatDayWasWritten'));
   return writeDay(date, 'you', writer, at);
 }
 

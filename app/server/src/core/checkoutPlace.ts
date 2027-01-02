@@ -10,7 +10,7 @@ import { simpleCommands } from './shellParts.ts';
  *
  * So `git worktree add <path>` from a task's session is refused when <path> is outside the task folder, and when the
  * path cannot be read (a variable, a substitution). Where inside the folder is the workspace's business: its
- * `./worktree` script has one place per kind of checkout (its CLAUDE.md says which), and its own
+ * `./worktree` script has one place per kind of checkout (workspace repo CLAUDE.md "Worktree Sessions"), and its own
  * hook refuses the raw git command. The script's own git calls are not seen here: only the command a session types.
  */
 
@@ -87,7 +87,7 @@ function hasLayoutCommands(taskDir: string): boolean {
 export function checkoutPlaceReason(shell: string, cwd: string | undefined, taskDir: string | null): string | null {
   if (!taskDir || !/\bworktree\s+add\b/.test(shell)) return null;
   const home = real(taskDir);
-  // A task folder cut before the workspace's script had a place for every kind of checkout has
+  // A task folder cut before the workspace's script had a place for every kind of checkout (workspace repo #263) has
   // no `review`, `peek` or `--port`: its session is told the same places, made by hand.
   const inside = `Check code out only inside this task's folder (${taskDir}): a checkout elsewhere is not cleaned up with the task and work left in it is lost.`;
   const how = hasLayoutCommands(taskDir)

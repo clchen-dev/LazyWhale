@@ -59,8 +59,8 @@ there (`classifySignals(groups)`, `watchHealth()`, `desktopPetState()`), never a
    ```ts
    export const examplePlugin: Plugin = {
      id: 'example',
-     name: { en: 'Example', zh: '示例' },
-     description: { en: 'What it does, in one sentence.', zh: '一句话说明它做什么。' },
+     name: every('example.name'),       // texts are in languages/*.json
+     description: every('example.description'),
      section: 'example',            // its settings: lazywhale.json "example", or plugins/example.json
      paths: ['/api/example'],       // its routes' prefixes: they answer 503 while it is off
      start(ctx) {
@@ -84,9 +84,9 @@ there (`classifySignals(groups)`, `watchHealth()`, `desktopPetState()`), never a
 | `get`, `post` | HTTP routes under `/api/`. They are made before LazyWhale listens. While the plugin is off or failed they answer 503. A plugin that is off never starts, so it makes no routes: list their prefixes in `paths` (below) and those answer 503 with the reason too. |
 | `every(ms, f, first)`, `after(ms, f)` | Timers. They start once LazyWhale listens, never run twice at once, log errors with the plugin's id, and stop with the plugin. |
 | `dataDir` | `dataDir/plugins/<id>/`, made on first use. |
-| `log` | The server's log, with the plugin's id. |
+| `log` | LazyWhale's log (`core/log.ts`), with the plugin's id: `log.info`, `log.warn`, `log.error`, each with a text and, if it helps, an object or the error caught. |
 
-**Rules** (checked by `app/server/test/plugins.mts`):
+**Rules** (checked by `app/packages/plugin-host/test/plugins.mts`):
 
 - A plugin may use the core's modules (`db.ts`, `tasks.ts`, `config.ts`, the readers in `signals/`, …).
 - The core never imports a plugin. Only the entry point (`index.ts`) reads the list of built-ins.

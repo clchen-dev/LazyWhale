@@ -102,7 +102,11 @@ colors, without the rules of its `theme.css`) stays.
 ## When you change the page's CSS
 
 `app/themes/lazywhale/theme.json` must keep the exact values of `app/web/src/styles.css`, because it is the built-in look.
-`app/server/test/themes.mts` compares them and fails when they drift, when the two dark blocks of `styles.css` differ, or
+`app/server/test/system/themes.mts` compares them and fails when they drift, when the two dark blocks of `styles.css` differ, or
 when a token is defined but no rule reads it. A new token goes in both places, and in this file's table. A new rule
 takes its corners and shadows from the Shape tokens (`var(--r-box)`, `var(--shadow-pop)`), not a number, so a style
 can change them; only circles (`50%`) and hairline bars stay literal.
+
+## Sizes follow the window
+
+Write lengths in px, as they look on a 13-inch screen. LazyWhale turns them into rem (`app/shared/src/size.ts`), for the page's own CSS when it is built and for a style when it is served, and the root font size in `app/web/src/styles.css` follows the window: unchanged up to 1440px wide, then growing by a fifth of what the window does, as far as its height allows, at most 1.25 times. Hairlines (1px) and `@media` conditions stay in px. The terminal's text grows by the same scale.

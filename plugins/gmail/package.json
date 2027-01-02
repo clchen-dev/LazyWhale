@@ -5,21 +5,15 @@
   "type": "module",
   "main": "src/index.ts",
   "engines": {
-    "lazywhale": "^0.1.4"
+    "lazywhale": "^0.1.10"
   },
   "dependencies": {
     "@lazywhale/plugin-sdk": "*"
   },
   "lazywhale": {
     "id": "lazywhale.gmail",
-    "displayName": {
-      "en": "Gmail",
-      "zh": "Gmail"
-    },
-    "description": {
-      "en": "Reads mail that people sent to you, copied you on, or answered in your threads, through Claude's Gmail connection.",
-      "zh": "通过 Claude 的 Gmail 连接器，读取发给你和抄送你的邮件，以及你参与的邮件中的回复。"
-    },
+    "displayName": "%manifest.displayName%",
+    "description": "%manifest.description%",
     "readOnly": true,
     "permissions": [
       "connectors.provide",
@@ -29,7 +23,40 @@
       "connectors": [
         {
           "id": "gmail",
-          "title": "Gmail"
+          "title": "Gmail",
+          "category": "mail",
+          "signIn": [
+            "claude"
+          ],
+          "setup": [
+            {
+              "key": "me.email",
+              "title": "%manifest.gmail.setup.email.title%",
+              "example": "you@gmail.com",
+              "pattern": "[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+"
+            }
+          ],
+          "parts": [
+            {
+              "id": "gmail",
+              "title": "Gmail",
+              "reads": [
+                "%manifest.gmail.parts.gmail.reads.1%"
+              ],
+              "watch": {
+                "every": [
+                  5,
+                  30
+                ],
+                "offHours": [
+                  15,
+                  60
+                ],
+                "deadline": 300,
+                "unseenSlower": 3
+              }
+            }
+          ]
         }
       ]
     },

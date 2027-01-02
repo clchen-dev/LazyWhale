@@ -8,5 +8,5 @@ export const taskOfPath = (path: string): string | null => {
   if (!m) return null;
   try { return taskOfSeg(decodeURIComponent(m[1]!)); } catch { return null; }
 };
-/** The path a page has today, for an older one (/t/M-5, /machine); any other path as it is. Without the base (lib/base.ts). */
-export const todaysPath = (path: string): string => path.replace(/\/(?:t|task)\/(?:M-(?=\d+$))?([^/]+)$/, '/task/$1').replace(/^\/machine$/, '/settings/machine');
+/** The path a page has today, for an older one (/t/M-5, /machine, /connections); any other path as it is. Without the base (lib/base.ts). */
+export const todaysPath = (path: string): string => path.replace(/\/(?:t|task)\/(?:M-(?=\d+$))?([^/]+)$/, '/task/$1').replace(/^\/machine$/, '/settings/machine').replace(/^\/connections$/, '/settings/connectors');

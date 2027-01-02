@@ -4,6 +4,8 @@ import { PET_MOTIONS, PET_SAY_KEYS, PET_SCHEMA, PET_STATES, type PetInfo, type P
 import type { FileOut } from '@lazywhale/plugin-sdk';
 import { ctx } from './host.ts';
 
+const isLanguageCode = (s: string) => /^[a-z]{2,3}(-[a-z0-9]{2,8})?$/.test(s);
+
 /*
  * Pets (beta; Settings → Pets; docs/PETS.md): a small character on the LazyWhale page you talk to LazyWhale through.
  * A pet is a folder, like a UI style: pet.json and its frames. Nothing in the code names a pet, so adding one is adding
@@ -74,7 +76,7 @@ function read(dir: string, folder: string, source: PetInfo['source']): Raw {
   }
   // What it says: per language, per moment, short lines only.
   const say: PetInfo['say'] = {};
-  for (const lang of ['en', 'zh'] as const) {
+  for (const lang of Object.keys(j.say ?? {}).filter(isLanguageCode)) {
     const table = ((j.say ?? {}) as Record<string, Record<string, unknown>>)[lang];
     if (!table) continue;
     const out: Record<string, string[]> = {};
@@ -87,7 +89,7 @@ function read(dir: string, folder: string, source: PetInfo['source']): Raw {
   const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined);
   const perLang = (v: unknown, max: number) => {
     const o = (v ?? {}) as Record<string, unknown>;
-    return Object.fromEntries((['en', 'zh'] as const).map((l) => [l, text(o[l], max)]).filter(([, x]) => x)) as Partial<Record<'en' | 'zh', string>>;
+    return Object.fromEntries(Object.keys(o).filter(isLanguageCode).map((l) => [l, text(o[l], max)]).filter(([, x]) => x)) as Record<string, string>;
   };
   const anchor = Array.isArray(j.anchor) && j.anchor.length === 2 && j.anchor.every((n) => typeof n === 'number' && n >= 0 && n <= 1) ? j.anchor as [number, number] : [0.5, 0.95] as [number, number];
   if (!states.idle) return fail('a pet needs at least the "idle" state');

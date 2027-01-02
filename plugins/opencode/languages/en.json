@@ -1,0 +1,16 @@
+{
+  "$language": {
+    "name": "English",
+    "english": "English",
+    "locale": "en-US"
+  },
+  "and": ", ",
+  "manifest.description": "Lets a task run on a model API you added, with OpenCode doing the work. It runs in LazyWhale's sandbox without network; what goes out waits for you.",
+  "manifest.displayName": "OpenCode",
+  "notConnectedToThis": "Not connected to this OpenCode.",
+  "opencodeHasNotBeen": "OpenCode {version} has not been tested with LazyWhale; {TESTED} has.",
+  "opencodeHasNotBeenTested": "OpenCode {version} has not been tested with LazyWhale.",
+  "opencodeIsNotInstalled": "OpenCode is not installed on this Mac.",
+  "theOpencodeProcessStopped": "The OpenCode process stopped. A message starts it again.",
+  "thereIsNoModel": "There is no model API to run on."
+}

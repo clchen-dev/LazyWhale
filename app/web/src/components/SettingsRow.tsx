@@ -34,7 +34,7 @@ export function Value({ text, copy = false }: { text: string; copy?: boolean }) 
   return (
     <>
       <code className="set-val">{text}</code>
-      {copy && <button type="button" className="btn sm quiet" onClick={async () => toast((await copyText(text)) ? tr('已复制', 'Copied') : tr('复制失败', 'Copy failed'))}>{tr('复制', 'Copy')}</button>}
+      {copy && <button type="button" className="btn sm quiet" onClick={async () => toast((await copyText(text)) ? tr('common.copied') : tr('common.copyFailed'))}>{tr('common.copy')}</button>}
     </>
   );
 }
@@ -50,5 +50,5 @@ export function InConfig({ keyName }: { keyName: string }) {
   const section = keyName.split(/[./ ]/)[0]!;
   const file = about ? about.pluginFiles[section] ?? about.configFile : null;
   const key = about?.pluginFiles[section] ? keyName.replace(/(^|\/ )([a-z]+)\./g, '$1') : keyName;
-  return <>{tr('在 ', 'Change it in ')}<code>{file ? home(file) : 'lazywhale.json'}</code>{tr(` 的 ${key} 中修改，改完后重启 LazyWhale。`, ` under ${key}, then restart LazyWhale.`)}</>;
+  return <>{tr('settingsRow.changeItIn')}<code>{file ? home(file) : 'lazywhale.json'}</code>{tr('settingsRow.underThenRestartLazywhale', { key })}</>;
 }

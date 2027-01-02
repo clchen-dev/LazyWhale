@@ -3,7 +3,7 @@ import { auth, type OAuthClientProvider, type OAuthDiscoveryState } from '@model
 import type { OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { config } from '../config.ts';
 import { db, kv } from '../db.ts';
-import { L } from '../i18n.ts';
+import { tr } from '../i18n.ts';
 import { isLocalHost } from './gateHarden.ts';
 
 /*
@@ -78,7 +78,7 @@ export class ToolLogin implements OAuthClientProvider {
   saveDiscoveryState = (f: OAuthDiscoveryState) => { this.s.found = f; this.save(); };
   redirectToAuthorization = (u: URL) => {
     // It is opened in the user's browser: a web page, and nothing else.
-    if (u.protocol !== 'https:' && !(u.protocol === 'http:' && isLocalHost(u.hostname))) throw new Error(L(`它提供的登录地址无法打开（${u.protocol}）。`, `Its sign-in address cannot be opened (${u.protocol}).`));
+    if (u.protocol !== 'https:' && !(u.protocol === 'http:' && isLocalHost(u.hostname))) throw new Error(tr('toolLogin.itsSignInAddress', { protocol: u.protocol }));
     this.page = u;
   };
   invalidateCredentials = (what: 'all' | 'client' | 'tokens' | 'verifier' | 'discovery') => {
@@ -96,14 +96,14 @@ export class ToolLogin implements OAuthClientProvider {
   fetch: typeof fetch = async (input, init) => {
     const u = new URL(input instanceof Request ? input.url : String(input)), own = new URL(this.server);
     if (u.origin === own.origin) { const r = await this.plain(input, init); if (r.status === 401) this.asked = true; return r; }
-    if (!isLocalHost(own.hostname) && (u.protocol !== 'https:' || isLocalHost(u.hostname))) throw new Error(L(`它要求转到一个不可信的登录地址（${u.host}），已停止。`, `It names a sign-in address it should not (${u.host}); not followed.`));
+    if (!isLocalHost(own.hostname) && (u.protocol !== 'https:' || isLocalHost(u.hostname))) throw new Error(tr('toolLogin.itNamesASign', { host: u.host }));
     return fetch(input, { ...init, redirect: 'manual' });
   };
   /** The browser came back with a code. */
   async finish(code: string, iss: string | null): Promise<void> {
     const want = this.s.found?.authorizationServerMetadata?.issuer;
-    if (iss && want && iss !== want) throw new Error(L('登录结果来自另一个地址，未采用。', 'The sign-in came back from another address; not used.'));
-    if (await auth(this, { serverUrl: this.server, authorizationCode: code, fetchFn: this.fetch }) !== 'AUTHORIZED') throw new Error(L('登录未完成。', 'The sign-in did not complete.'));
+    if (iss && want && iss !== want) throw new Error(tr('toolLogin.theSignInCame'));
+    if (await auth(this, { serverUrl: this.server, authorizationCode: code, fetchFn: this.fetch }) !== 'AUTHORIZED') throw new Error(tr('toolLogin.theSignInDid'));
   }
   /** Renews in time and once for all calls: two renewals at the same moment would void each other. */
   async fresh(): Promise<void> {
@@ -126,20 +126,20 @@ export function sendOut(login: ToolLogin, done: Out['done']): { key: string; url
 }
 export function howItWent(key: string): Pick<Out, 'state' | 'error' | 'detail' | 'server'> {
   const o = out.get(key);
-  if (!o || (o.state === 'waiting' && Date.now() - o.at > WAIT_MS)) return { state: 'failed', error: L('登录超时，请重试。', 'The sign-in timed out; try again.'), detail: null, server: null };
+  if (!o || (o.state === 'waiting' && Date.now() - o.at > WAIT_MS)) return { state: 'failed', error: tr('toolLogin.theSignInTimed'), detail: null, server: null };
   return { state: o.state === 'working' ? 'waiting' : o.state, error: o.error, detail: o.detail, server: o.server };
 }
 /** The browser is back. Each sign-in is taken once. */
 export async function cameBack(q: { state?: string; code?: string; error?: string; error_description?: string; iss?: string }): Promise<{ ok: boolean; text: string }> {
   const o = q.state ? out.get(q.state) : undefined;
-  if (!o || o.state !== 'waiting' || Date.now() - o.at > WAIT_MS) return { ok: false, text: L('这次登录已过期或已使用过。请回到懒鲸重新登录。', 'This sign-in is over or was used before. Go back to LazyWhale and try again.') };
+  if (!o || o.state !== 'waiting' || Date.now() - o.at > WAIT_MS) return { ok: false, text: tr('toolLogin.thisSignInIs') };
   o.state = 'working';
   try {
-    if (!q.code) throw new Error(q.error === 'access_denied' ? L('你没有同意授权，所以没有连接。', 'You did not allow it, so it is not connected.') : L(`登录被拒绝：${String(q.error_description ?? q.error ?? '').slice(0, 300)}`, `It refused the sign-in: ${String(q.error_description ?? q.error ?? '').slice(0, 300)}`));
+    if (!q.code) throw new Error(q.error === 'access_denied' ? tr('toolLogin.youDidNotAllow') : tr('toolLogin.itRefusedTheSign', { error_description: String(q.error_description ?? q.error ?? '').slice(0, 300) }));
     await o.login.finish(q.code, q.iss ?? null);
     o.server = await o.done(o.login);
     o.state = 'ok';
-    return { ok: true, text: L('登录成功，可以关闭此页，回到懒鲸。', 'You are signed in. Close this page and go back to LazyWhale.') };
+    return { ok: true, text: tr('toolLogin.youAreSignedIn') };
   } catch (e) {
     const clean = (s: string) => o.login.secrets().reduce((t, v) => t.replaceAll(v, '•••'), s);
     o.state = 'failed'; o.error = clean((e as Error).message).slice(0, 600);

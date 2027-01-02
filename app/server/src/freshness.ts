@@ -1,4 +1,4 @@
-import { L } from './i18n.ts';
+import { tr } from './i18n.ts';
 import { PR_CLASSES, classOf } from './core/actions.ts';
 import type { Freshness } from '@ws/shared';
 import { config, ME } from './config.ts';
@@ -39,16 +39,27 @@ const ok = (note: string): Freshness => ({ status: 'ok', note, at: now() });
 const stale = (note: string): Freshness => ({ status: 'stale', note, at: now() });
 const unknown = (note: string): Freshness => ({ status: 'unknown', note, at: now() });
 
-/** owner/repo#n for a PR action: from the command, the open review list, or a PR link in the task. */
+/**
+ * owner/repo#n for a PR action: a link or owner/repo#n in its target, else the number (`3018`, `#7`, `PR 7`, `app#7`) with the
+ * repository from the command, the open review list or a PR link in the task. Digits that are part of a name (team42,
+ * a branch, a ticket) are no number.
+ */
 export function prOf(a: Pick<ActionRow, 'target' | 'command' | 'task'>): { repo: string; n: string } | null {
-  const n = /(\d{2,6})/.exec(a.target ?? '')?.[1] ?? /\bpr\s+(?:review|comment|merge|edit)\s+(\d+)/.exec(a.command ?? '')?.[1];
+  const target = a.target ?? '', cmd = a.command ?? '';
+  const whole = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(target) ?? /(?<![\w./-])([\w.-]+\/[\w.-]+)#(\d+)\b/.exec(target);
+  if (whole) return { repo: whole[1]!, n: whole[2]! };
+  const inCmd = /\bpr\s+(?:review|comment|merge|edit|ready|reopen|close)\s+(?:https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/)?(\d+)(?![\w.-])/.exec(cmd) ?? /\brepos\/([\w.-]+\/[\w.-]+)\/(?:pulls|issues)\/(\d+)\b/.exec(cmd);
+  const named = /(?<![\w./-])([\w.-]+)#(\d+)\b/.exec(target);
+  const n = named?.[2] ?? /^\s*#?(\d+)\s*$/.exec(target)?.[1] ?? /(?:^|[\s(])#(\d+)\b/.exec(target)?.[1] ?? /\b(?:PR|pull request)\s*#?(\d+)\b/i.exec(target)?.[1] ?? inCmd?.[2];
   if (!n) return null;
-  const repo = /(?:-R|--repo)[ =]([\w.-]+\/[\w.-]+)/.exec(a.command ?? '')?.[1]
-    ?? /([\w.-]+\/[\w.-]+)#\d+/.exec(a.target ?? '')?.[1]
-    ?? openReviews().find((p) => String(p.number) === n)?.url.split('/').slice(3, 5).join('/')
+  const fits = (repo: string) => !named || repo.split('/')[1]!.toLowerCase() === named[1]!.toLowerCase();
+  const only = (repos: string[]) => { const all = [...new Set(repos.filter(fits))]; return all.length === 1 ? all[0] : undefined; };
+  const repo = /(?:-R|--repo)[ =]["']?([\w.-]+\/[\w.-]+)/.exec(cmd)?.[1]
+    ?? (inCmd?.[2] === n ? inCmd[1] : undefined)
+    ?? only(openReviews().filter((p) => String(p.number) === n).map((p) => p.url.split('/').slice(3, 5).join('/')))
     ?? (() => {
       const t = a.task ? db.prepare('SELECT goal FROM tasks WHERE id = ?').get(a.task) as { goal: string } | undefined : undefined;
-      return new RegExp(`github\\.com/([\\w.-]+/[\\w.-]+)/pull/${n}\\b`).exec(t?.goal ?? '')?.[1];
+      return only([...(t?.goal ?? '').matchAll(new RegExp(`github\\.com/([\\w.-]+/[\\w.-]+)/pull/${n}\\b`, 'g'))].map((m) => m[1]!));
     })();
   return repo ? { repo, n } : null;
 }
@@ -60,67 +71,67 @@ export const net = {
 
 async function checkPr(a: ActionRow): Promise<Freshness> {
   const pr = prOf(a);
-  if (!pr) return unknown(L('无法识别是哪个 PR，不能自动核对', 'Cannot tell which PR this is, so no automatic check'));
+  if (!pr) return unknown(tr('freshness.cannotTellWhichPr'));
   const r = await net.prView(pr.n, pr.repo, 'state,reviews,comments,headRefOid');
-  if (r.code !== 0) return unknown(L(`查询 ${pr.repo.split('/')[1]}#${pr.n} 失败`, `Looking up ${pr.repo.split('/')[1]}#${pr.n} failed`));
+  if (r.code !== 0) return unknown(tr('freshness.lookingUpFailed', { repo: pr.repo.split('/')[1], number: pr.n }));
   const p = JSON.parse(r.stdout) as { state: string; headRefOid?: string; reviews: { author: { login: string }; state: string; submittedAt: string }[]; comments: { author: { login: string }; createdAt: string }[] };
   const name = `${pr.repo.split('/')[1]}#${pr.n}`;
-  if (p.state === 'MERGED') return stale(L(`${name} 已合并`, `${name} is already merged`));
-  if (p.state === 'CLOSED') return stale(L(`${name} 已关闭`, `${name} is already closed`));
+  if (p.state === 'MERGED') return stale(tr('freshness.isAlreadyMerged', { name }));
+  if (p.state === 'CLOSED') return stale(tr('freshness.isAlreadyClosed', { name }));
   const me = config.me.githubLogin;
   const mine = p.reviews.filter((x) => x.author.login === me && x.submittedAt > a.created_at);
-  if (a.class === 'code.approve' && mine.some((x) => x.state === 'APPROVED')) return stale(L(`这张卡片生成后，你已自行批准 ${name}`, `You approved ${name} yourself after this card`));
-  if (a.class !== 'code.approve' && (mine.length || p.comments.some((c) => c.author.login === me && c.createdAt > a.created_at))) return stale(L(`这张卡片生成后，你已在 ${name} 上评审或评论过`, `You reviewed or commented on ${name} after this card`));
+  if (a.class === 'code.approve' && mine.some((x) => x.state === 'APPROVED')) return stale(tr('freshness.youApprovedYourselfAfter', { name }));
+  if (a.class !== 'code.approve' && (mine.length || p.comments.some((c) => c.author.login === me && c.createdAt > a.created_at))) return stale(tr('freshness.youReviewedOrCommented', { name }));
   // New commits since a review card was drafted: it was written for older code (cards.ts asks the session to look).
   if ((a.class === 'code.approve' || a.class === 'code.review') && p.headRefOid && await (await import('./cards.ts')).headMoved(a, p.headRefOid, name))
-    return ok(L(`这张卡片生成后，${name} 有新提交，已让 Agent 根据新提交重新查看`, `${name} has new commits since this card; the session was asked to look at them`));
+    return ok(tr('freshness.hasNewCommitsSince', { name }));
   const approved = p.reviews.some((x) => x.author.login === me && x.state === 'APPROVED');
-  return ok(L(`${name} 仍然开放${a.class === 'code.approve' ? (approved ? '，你之前批准过，这是再次批准' : '，你尚未批准') : ''}`, `${name} is still open${a.class === 'code.approve' ? (approved ? '; you approved it before, this approves it again' : '; you have not approved it yet') : ''}`));
+  return ok(tr('freshness.isStillOpenYes', { name, hasApproved: (a.class === 'code.approve') ? !!approved : '', class: a.class === 'code.approve' }));
 }
 
 async function checkJira(a: ActionRow): Promise<Freshness> {
   const key = /[A-Z][A-Z0-9]+-\d+/.exec(a.target ?? '')?.[0];
-  if (!key) return unknown(L('无法识别是哪张 Jira 工单', 'Cannot tell which Jira ticket this is'));
+  if (!key) return unknown(tr('freshness.cannotTellWhichJira'));
   const { ticketFacts } = await import('./signals/jira.ts');
   const f = (await ticketFacts([key], { myComments: true }).catch(() => null))?.get(key);
-  if (!f) return unknown(L(`查询 ${key} 失败`, `Looking up ${key} failed`));
+  if (!f) return unknown(tr('freshness.lookingUpFailed2', { key }));
   const mine = f.myLastCommentAt && Date.parse(f.myLastCommentAt) > Date.parse(a.created_at);
-  return mine ? stale(L(`这张卡片生成后，你已在 ${key} 上留言`, `You commented on ${key} after this card`)) : ok(L(`你尚未在 ${key} 上回复`, `You have not replied on ${key} yet`));
+  return mine ? stale(tr('freshness.youCommentedOnAfter', { key })) : ok(tr('freshness.youHaveNotReplied', { key }));
 }
 
 function checkSlack(a: ActionRow): Freshness {
   const recorded = kv.get<MineMsg[]>(MINE);
-  if (!recorded) return unknown(L('Slack 记录尚未就绪（下次检查 Slack 后才能核对）', 'The Slack record is not ready yet (it can be checked after the next Slack poll)'));
+  if (!recorded) return unknown(tr('freshness.theSlackRecordIs'));
   const mine = recorded;
   const after = Date.parse(a.created_at) / 1000;
   const [ch, thread] = (a.target ?? '').split('/');
-  if (!ch) return unknown(L('无法识别发送到哪里', 'Cannot tell where this is sent'));
+  if (!ch) return unknown(tr('freshness.cannotTellWhereThis'));
   const hit = ch.startsWith('U')
     ? mine.find((m) => m.withId === ch && Number(m.ts) > after)
     : mine.find((m) => m.channel === ch && (!thread || m.threadTs === thread || m.ts === thread) && Number(m.ts) > after);
   const seen = kv.get<{ at: string }>(SLACK_AT)?.at;
-  if (hit) return stale(ch.startsWith('U') ? L('这张卡片生成后，你已自行私信对方', 'You sent them a DM yourself after this card') : L('这张卡片生成后，你已在那个讨论串中回复', 'You replied in that thread yourself after this card'));
-  return ok(L(`你尚未在${ch.startsWith('U') ? '私信' : '讨论串'}中回复（依据 ${seen ? seen.slice(11, 16) : '?'} UTC 的 Slack 记录）`, `You have not replied in the ${ch.startsWith('U') ? 'DM' : 'thread'} yet (by the Slack record of ${seen ? seen.slice(11, 16) : '?'} UTC)`));
+  if (hit) return stale(ch.startsWith('U') ? tr('freshness.youSentThemA') : tr('freshness.youRepliedInThat'));
+  return ok(tr('freshness.youHaveNotRepliedIn', { text: !!(ch.startsWith('U')), seen: seen ? seen.slice(11, 16) : '', hasSeen: !!seen }));
 }
 
 async function checkAction(a: ActionRow): Promise<Freshness> {
   if (a.task) {
     const t = db.prepare('SELECT state FROM tasks WHERE id = ?').get(a.task) as { state: string } | undefined;
-    if (t && ['done', 'dropped', 'archived'].includes(t.state)) return stale(L(`${a.task} 已结束`, `${a.task} has already ended`));
+    if (t && ['done', 'dropped', 'archived'].includes(t.state)) return stale(tr('freshness.hasAlreadyEnded', { task: a.task }));
   }
-  if (classOf(a.class) === 'code.open') return unknown(L('新 PR 还没有编号，不能自动核对', 'A new PR has no number yet, so no automatic check'));
+  if (classOf(a.class) === 'code.open') return unknown(tr('freshness.aNewPrHas'));
   if (PR_CLASSES.includes(classOf(a.class))) return checkPr(a);
   if (a.class === 'ticket.comment' && a.adapter === 'jira') return checkJira(a);
   if ((a.class === 'chat.post' || a.class === 'chat.dm') && a.adapter === 'slack') return checkSlack(a);
-  return unknown(L('这类操作不能自动核对', 'This kind of action cannot be checked automatically'));
+  return unknown(tr('freshness.thisKindOfAction'));
 }
 
 /** Takes a stale action off the page and tells its session not to redo it. */
 async function retire(a: ActionRow, f: Freshness) {
-  const r = db.prepare("UPDATE actions SET state = 'stale', decided_at = ?, reject_reason = ? WHERE id = ? AND state = 'pending'").run(now(), L(`已过时：${f.note}`, `Out of date: ${f.note}`), a.id);
+  const r = db.prepare("UPDATE actions SET state = 'stale', decided_at = ?, reject_reason = ? WHERE id = ? AND state = 'pending'").run(now(), tr('freshness.outOfDate', { note: f.note }), a.id);
   if (!r.changes) return;
   changed('actions');
-  if (a.task) void import('./tasks.ts').then((t) => t.taskEvent(a.task!, 'action', L(`${a.id} 已过时，自动收起：${f.note}`, `${a.id} is out of date, put away: ${f.note}`), null));
+  if (a.task) void import('./tasks.ts').then((t) => t.taskEvent(a.task!, 'action', tr('freshness.isOutOfDate', { id: a.id, note: f.note }), null));
   if (a.session) {
     const { sendOrQueue: sendMessage } = await import('./sessions.ts');
     await sendMessage(a.session, `LazyWhale: action ${a.id} (${a.summary}) is no longer needed: ${f.note}. It is off ${ME}'s page; do not make that call again. Carry on from where things stand now.`, { notify: false }).catch(() => undefined);
@@ -147,10 +158,10 @@ export async function settleDone(): Promise<string[]> {
     const name = `${pr.repo.split('/')[1]}#${pr.n}`;
     const mine = p.reviews.find((x) => x.author.login === config.me.githubLogin && x.state === 'APPROVED' && x.submittedAt > a.created_at);
     const result = a.class === 'ci.land'
-      ? (p.state === 'MERGED' ? L(`${name} 已于 ${p.mergedAt ?? '?'} 合并`, `${name} was merged at ${p.mergedAt ?? '?'}`) : null)
-      : (mine ? L(`你已于 ${mine.submittedAt} 批准 ${name}`, `${name} carries your approval of ${mine.submittedAt}`) : null);
+      ? (p.state === 'MERGED' ? tr('freshness.wasMergedAtOther', { name, mergedAt: p.mergedAt, hasMergedAt: p.mergedAt != null }) : null)
+      : (mine ? tr('freshness.carriesYourApprovalOf', { name, submittedAt: mine.submittedAt }) : null);
     if (!result) continue;
-    (await import('./gate.ts')).settle(a.id, result, L('LazyWhale 已核对到结果', 'LazyWhale saw the outcome'));
+    (await import('./gate.ts')).settle(a.id, result, tr('freshness.lazywhaleSawTheOutcome'));
     done.push(a.id);
   }
   return done;
@@ -168,7 +179,7 @@ export async function checkCards(ids?: string[]): Promise<Record<string, Freshne
     for (const a of db.prepare("SELECT * FROM actions WHERE state = 'pending' ORDER BY n").all() as ActionRow[]) {
       const id = `action:${a.id}`;
       if (!want(id)) continue;
-      const f = await checkAction(a).catch((e) => unknown(L(`核对出错：${String((e as Error).message).slice(0, 80)}`, `The check failed: ${String((e as Error).message).slice(0, 80)}`)));
+      const f = await checkAction(a).catch((e) => unknown(tr('freshness.theCheckFailed', { message: String((e as Error).message).slice(0, 80) })));
       out[id] = f;
       save(id, f);
       if (f.status === 'stale') await retire(a, f);
@@ -178,7 +189,7 @@ export async function checkCards(ids?: string[]): Promise<Record<string, Freshne
       const id = `ask:${q.id}`;
       if (!want(id)) continue;
       const ended = q.state && ['done', 'dropped', 'archived'].includes(q.state);
-      const f = ended ? stale(L(`${q.task} 已结束`, `${q.task} has already ended`)) : ok(q.task ? L(`${q.task} 仍在等你回答`, `${q.task} is still waiting for your answer`) : L('仍在等你回答', 'Still waiting for your answer'));
+      const f = ended ? stale(tr('freshness.hasAlreadyEnded', { task: q.task })) : ok(q.task ? tr('freshness.isStillWaitingFor', { task: q.task }) : tr('freshness.stillWaitingForYour'));
       out[id] = f;
       save(id, f);
       if (ended) closeAsk(q.id, 'withdrawn', f.note);

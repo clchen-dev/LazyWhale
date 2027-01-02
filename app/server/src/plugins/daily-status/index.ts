@@ -1,14 +1,15 @@
 import type { Plugin } from '../../core/plugins.ts';
 import { str } from '../../core/http.ts';
-import { L } from '../../i18n.ts';
+import { tr } from '../../i18n.ts';
+import { every } from '../../languages.ts';
 import * as d from './dailyStatus.ts';
 
 /** The Work stats tab's daily status: what got done each day, written by LazyWhale (dailyStatus.ts). */
 export const dailyStatusPlugin: Plugin = {
   id: 'daily-status',
   retiring: true,
-  name: { en: 'Daily status', zh: '每日状态' },
-  description: { en: 'Writes what got done each day for the Work stats tab: yesterday every morning, today as it changes.', zh: '为「工作数据」标签页记录每天的工作：每天早上撰写前一天的，当天的随时更新。' },
+  name: every('common.dailyStatus'),
+  description: every('index.writesWhatGotDone'),
   section: 'status',
   paths: ['/api/status/daily'],
   start(ctx) {
@@ -22,7 +23,7 @@ export const dailyStatusPlugin: Plugin = {
     // Opening the tab refreshes today when it is out of date; Refresh (force) does it at once.
     ctx.post('/api/status/daily/today', async (req) => ({ started: d.refreshToday((req.body as { force?: unknown } | null)?.force === true) }));
     ctx.post('/api/status/daily/write', async (req, reply) => {
-      if (d.isWriting()) return reply.code(409).send({ error: L('正在撰写另一份', 'Already writing one') });
+      if (d.isWriting()) return reply.code(409).send({ error: tr('index.alreadyWritingOne') });
       const date = str((req.body as { date?: unknown } | null)?.date) || d.dayOf(Date.now());
       void d.writeOnRequest(date).catch((err) => ctx.log.error(err));
       return { ok: true, date };

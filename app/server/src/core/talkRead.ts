@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { basename, dirname, extname, join, sep } from 'node:path';
 import type { ConversationBlock, ConversationFile, ConversationInfo, ConversationMessage, ConversationPage } from '@lazywhale/plugin-sdk';
 import { db } from '../db.ts';
-import { L } from '../i18n.ts';
+import { tr } from '../i18n.ts';
 import { maskSecrets } from '../secrets.ts';
 import { asTyped, linesFrom, stepOf, type Block, type Entry } from '../sessions.ts';
 import { chatOfDay } from '../taskChat.ts';
@@ -14,7 +14,7 @@ import { pastTalks } from './history.ts';
 
 /*
  * `ctx.conversations`: what a plugin with the permission conversations.read gets of the kept conversations
- *. Read only. It gives a conversation from its start, whole: the steps with what they were
+ * (docs/CONVERSATION-EXPORT.md). Read only. It gives a conversation from its start, whole: the steps with what they were
  * given and what came back, the images and the files. The page's own view (core/history.ts) reads from the end and shows
  * less.
  *
@@ -34,7 +34,7 @@ const IMAGE = /^image\/(png|jpeg|gif|webp)$/;
 
 interface Part { n: number; source: string; intro: string; summary: string }
 const partsOf = (id: string) => db.prepare("SELECT n, source, intro, summary FROM kept_conversations WHERE bytes > 0 AND COALESCE(task, 'k' || n) = ? ORDER BY first_at, n").all(id) as Part[];
-const mark = () => L('[已遮盖]', '[hidden]');
+const mark = () => tr('talkRead.hidden');
 /** Counts what it hides; `hide` false: counts nothing and changes nothing. */
 const hider = (hide: boolean) => {
   const h = { n: 0, text: (t: string) => { if (!hide) return t; const r = maskSecrets(t, mark()); h.n += r.n; return r.text; } };
@@ -44,7 +44,7 @@ const hider = (hide: boolean) => {
 const deep = (v: unknown, text: (t: string) => string): unknown => (typeof v === 'string' ? text(v)
   : Array.isArray(v) ? v.map((x) => deep(x, text))
   : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'data' && (v as { type?: unknown }).type === 'base64' ? x : deep(x, text)])) : v);
-const cut = (t: string, most = LONGEST) => (t.length <= most ? t : `${t.slice(0, most)}\n${L(`…（内容过长，后面 ${t.length - most} 个字符未包含）`, `… (too long: ${t.length - most} more characters left out)`)}`);
+const cut = (t: string, most = LONGEST) => (t.length <= most ? t : `${t.slice(0, most)}\n${tr('talkRead.tooLongMoreCharacters', { n: t.length - most })}`);
 const turn = () => new Promise((r) => { setImmediate(r); });
 
 /** All of them, the latest first. */

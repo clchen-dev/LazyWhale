@@ -1,4 +1,7 @@
 import { config } from '../config.ts';
+import { logger } from './log.ts';
+
+const log = logger('observe');
 
 /*
  * Watch-only mode (LAZYWHALE_OBSERVE=1): LazyWhale reads what it normally reads and changes
@@ -25,7 +28,7 @@ export function observeRefusal(cmd: string, args: string[], observe = config.obs
   const why = refusal(cmd, args);
   if (why) {
     const key = `${cmd} ${args.slice(0, 3).join(' ')}`;
-    if (!refusedOnce.has(key)) { refusedOnce.add(key); console.warn(`watch-only: refused ${key} (${why})`); }
+    if (!refusedOnce.has(key)) { refusedOnce.add(key); log.warn(`watch-only: refused ${key} (${why})`); }
   }
   return why;
 }
@@ -70,6 +73,10 @@ function refusal(cmd: string, args: string[]): string | null {
       return args[0] === 'find-generic-password' ? null : 'changes the Keychain';
     case 'ps': case 'pgrep': case 'lsof': case 'du': case 'df': case 'vm_stat': case 'sysctl': case 'which': case 'sw_vers':
       return null;
+    // core/reach.ts: a plain look at an address, and which port the Mac goes out through.
+    case 'curl': { const no = args.find((a) => a.startsWith('-') && !['-q', '-s', '-I', '-m', '-w'].includes(a)); return no ? `curl ${no} is not a plain look` : null; }
+    case 'route': return args.join(' ') === '-n get default' ? null : 'route can write';
+    case 'networksetup': return args.join(' ') === '-listallhardwareports' ? null : 'networksetup can write';
     default:
       return 'not on the read-only list';
   }

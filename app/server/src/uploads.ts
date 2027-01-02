@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { config } from './config.ts';
-import { L } from './i18n.ts';
+import { tr } from './i18n.ts';
 import { run, type RunResult } from './sh.ts';
 
 export const UPLOAD_DIR = join(config.dataDir, 'uploads');
@@ -36,9 +36,9 @@ function sniff(b: Buffer): keyof typeof MEDIA | null {
 }
 
 export function saveImage(buf: Buffer): { path: string; url: string } {
-  if (buf.length > MAX_IMAGE_BYTES) throw new Error(L('图片超过 10 MB', 'The image is over 10 MB'));
+  if (buf.length > MAX_IMAGE_BYTES) throw new Error(tr('common.theImageIsOver'));
   const ext = sniff(buf);
-  if (!ext) throw new Error(L('只能粘贴 PNG、JPEG、GIF 或 WebP 图片', 'Only PNG, JPEG, GIF or WebP images can be pasted'));
+  if (!ext) throw new Error(tr('uploads.onlyPngJpegGif'));
   const day = new Date().toISOString().slice(0, 10);
   const dir = join(UPLOAD_DIR, day);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -61,7 +61,7 @@ export function safeName(name: string): string {
  */
 export function saveFile(buf: Buffer, name: string): { path: string; url: string; kind: 'image' | 'file'; name: string; size: number } {
   if (sniff(buf)) return { ...saveImage(buf), kind: 'image', name: safeName(name || 'image'), size: buf.length };
-  if (buf.length > MAX_FILE_BYTES) throw new Error(L('文件超过 50 MB', 'The file is over 50 MB'));
+  if (buf.length > MAX_FILE_BYTES) throw new Error(tr('common.theFileIsOver'));
   const day = new Date().toISOString().slice(0, 10);
   const dir = join(UPLOAD_DIR, day);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -116,9 +116,11 @@ export interface ClaudeResult { structured_output?: unknown; result?: string; is
  * prompt and the images go in on stdin (`--input-format stream-json`, which needs stream-json output) and the result is
  * the stream's last "result" event. `flags` must not hold -p, the output format or the prompt.
  */
-export async function claudeJson(flags: string[], prompt: string, images: string[], opts: { cwd?: string; timeoutMs?: number; llm?: 'user' | 'background' }): Promise<{ r: RunResult; out: ClaudeResult | null }> {
+export async function claudeJson(flags: string[], prompt: string, images: string[], opts: { cwd?: string; timeoutMs?: number; llm?: 'user' | 'background'; who?: string; signal?: AbortSignal }): Promise<{ r: RunResult; out: ClaudeResult | null }> {
   if (!images.length) {
-    const r = await run(config.claude, ['-p', ...flags, '--output-format', 'json', prompt], { ...opts, input: '' });
+    // A long one goes in on stdin: a program's arguments may only be so long.
+    const long = prompt.length > 100_000;
+    const r = await run(config.claude, ['-p', ...flags, '--output-format', 'json', ...(long ? [] : [prompt])], { ...opts, input: long ? prompt : '' });
     try { return { r, out: JSON.parse(r.stdout) as ClaudeResult }; } catch { return { r, out: null }; }
   }
   const content = [

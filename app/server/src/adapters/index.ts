@@ -5,7 +5,7 @@ import { grafana } from './grafana.ts';
 import { github } from './github.ts';
 import { git } from './git.ts';
 import { gmail } from './gmail.ts';
-import { dapp, http } from './http.ts';
+import { deploy, http } from './http.ts';
 import { jira } from './jira.ts';
 import { policy } from './policy.ts';
 import { slack } from './slack.ts';
@@ -16,7 +16,7 @@ import { slack } from './slack.ts';
  * system: one file here with its classify and fixtures, and one line below. Phase 3 of the generic-core plan grows these
  * into the source adapters that also read.
  */
-export const ACTION_ADAPTERS: ActionAdapter[] = [policy, github, git, jira, dapp, http, slack, gmail, atlassian, gdrive, grafana];
+export const ACTION_ADAPTERS: ActionAdapter[] = [policy, github, git, jira, deploy, http, slack, gmail, atlassian, gdrive, grafana];
 
 let done = false;
 export function registerBuiltInActionAdapters() {

@@ -1,8 +1,12 @@
+import { RateLimited, SignInNeeded } from '@lazywhale/plugin-sdk';
 import { existsSync, readFileSync } from 'node:fs';
 import { config } from '../config.ts';
 import { run } from '../sh.ts';
 import type { IssueFacts } from './jiraClaude.ts';
 import { priorityRank } from '@ws/shared';
+import { logger } from '../core/log.ts';
+
+const log = logger('jira-read');
 
 export type JiraVia = 'api' | 'claude';
 let viaCache: { via: JiraVia; at: number } | null = null;
@@ -21,7 +25,7 @@ export async function via(): Promise<JiraVia> {
     // No token set up at all is the normal connector case. A token that is there but could not be read is not: say
     // why once in the log, and on the Jira and Confluence chips (tokenProblem).
     const why = (e as TokenError).setUp ? (e as Error).message : null;
-    if (why && why !== problem) console.warn(`Jira: ${why}; reading Jira through Claude Code's Atlassian connector instead`);
+    if (why && why !== problem) log.warn(`Jira: ${why}; reading Jira through Claude Code's Atlassian connector instead`);
     problem = why;
   }
   viaCache = { via: v, at: Date.now() };
@@ -81,6 +85,7 @@ async function readToken(): Promise<{ value: string; from: string }> {
 
 async function auth(): Promise<string> {
   if (!config.me.email) throw new Error('No me.email in lazywhale.config.json');
+  if (!config.signals.jiraSite) throw new SignInNeeded('No signals.jiraSite in lazywhale.json (for example your-team.atlassian.net)');
   if (!token) {
     const t = await readToken();
     token = t.value;
@@ -92,16 +97,20 @@ async function auth(): Promise<string> {
 /** `signal`: the watch hub's look; a look stopped at its deadline stops its request too. */
 export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   for (let attempt = 0; ; attempt++) {
+    const Authorization = await auth();
     const res = await fetch(`https://${config.signals.jiraSite}${path}`, {
       method: body === undefined ? 'GET' : 'POST',
-      headers: { Authorization: await auth(), Accept: 'application/json', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+      headers: { Authorization, Accept: 'application/json', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000),
     });
     if (res.ok) return (await res.json()) as T;
-    if ((res.status === 429 || res.status >= 500) && attempt === 0) { await new Promise((r) => setTimeout(r, 5000)); continue; }
-    if (res.status === 401) { token = null; throw new Error(`Jira API token rejected (401): replace it in ${tokenFrom}`); }
-    throw new Error(`Jira ${res.status} on ${path.split('?')[0]}: ${(await res.text()).slice(0, 200)}`);
+    // Jira says how long to wait. A short wait is waited here; a longer one is the hub's (hub.ts).
+    const wait = res.status === 429 ? Number(res.headers.get('retry-after')) || 5 : 5;
+    if ((res.status === 429 || res.status >= 500) && attempt === 0 && wait <= 10) { await new Promise((r) => setTimeout(r, wait * 1000)); continue; }
+    if (res.status === 429) throw new RateLimited(`Jira: rate limited (retry after ${res.headers.get('retry-after') ?? '?'} s)`, Number(res.headers.get('retry-after')));
+    if (res.status === 401) { token = null; throw new SignInNeeded(`Jira API token rejected (401): replace it in ${tokenFrom}`); }
+    throw Object.assign(new Error(`Jira ${res.status} on ${path.split('?')[0]}: ${(await res.text()).slice(0, 200)}`), { status: res.status });
   }
 }
 
@@ -125,7 +134,10 @@ export function adfText(node: unknown): string {
   const inner = (n.content ?? []).map(adfText).join('');
   return ['paragraph', 'heading', 'listItem', 'codeBlock', 'blockquote'].includes(n.type ?? '') ? inner + '\n' : inner;
 }
-/** Facts about tickets (summary, status, priority, assignee, type; the description and your last comment when asked), the way `via` says. */
+/**
+ * Facts about tickets (summary, status, priority, assignee, type; the description and your last comment when asked), the way `via` says.
+ * A key Jira does not know is null; one that could not be read (the network, a sign-in that ended) is not in the answer.
+ */
 export async function ticketFacts(keys: string[], opts: { text?: boolean; myComments?: boolean; /** 'user': a page waits on it. */ llm?: 'user' | 'background' } = {}): Promise<Map<string, IssueFacts | null>> {
   if (await via() === 'claude') return (await import('./jiraClaude.ts')).issues(keys, opts);
   const out = new Map<string, IssueFacts | null>();
@@ -142,8 +154,11 @@ export async function ticketFacts(keys: string[], opts: { text?: boolean; myComm
         facts.myLastCommentAt = c.comments.filter((x) => x.author?.accountId === config.me.jiraAccountId).map((x) => iso(x.created)).sort().at(-1) ?? null;
       }
       out.set(k, facts);
-    } catch { out.set(k, null); }
+    } catch (e) { if ((e as { status?: number }).status === 404) gone.push(k); }
   };
+  const gone: string[] = [];
   for (let i = 0; i < todo.length; i += 6) await Promise.all(todo.slice(i, i + 6).map(one));
+  // Jira also says "not found" to someone it does not know: believed only when it knows who asks.
+  if (gone.length && (out.size || await api('/rest/api/3/myself').then(() => true, () => false))) for (const k of gone) out.set(k, null);
   return out;
 }

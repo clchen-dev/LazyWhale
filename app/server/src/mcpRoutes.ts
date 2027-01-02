@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { ActionChoice } from '@ws/shared';
-import { L } from './i18n.ts';
+import { tr } from './i18n.ts';
 import { config } from './config.ts';
 import * as sessions from './sessions.ts';
 import * as mcp from './mcpApi.ts';
@@ -9,10 +9,14 @@ import * as gate from './gate.ts';
 import * as ledger from './ledger.ts';
 import * as follow from './follow.ts';
 import * as plans from './plans.ts';
-import { body, pluginFail, str, type B } from './core/http.ts';
+import * as pages from './pages.ts';
+import { body, pluginFail, str, whileWanted, type B } from './core/http.ts';
 import { runTool } from './core/extensions.ts';
-import { runAdded, toolsFor } from './core/addedTools.ts';
+import { runAdded, toolsAfter, toolsFor } from './core/addedTools.ts';
 import { callOnPrimary } from './core/accountConnector.ts';
+import { logger } from './core/log.ts';
+
+const log = logger('mcpRoutes');
 
 /*
  * The server side of the LazyWhale MCP tools (app/server/src/mcp-stdio.ts), registered by index.ts. Every call carries the hook
@@ -49,19 +53,21 @@ export async function mcpRoutes(f: FastifyInstance) {
     if (!sid || !s) return reply.code(400).send({ error: 'no session' });
     try { return { text: await callOnPrimary(sid, { tool: str(b.tool) ?? '', input: (b.input ?? {}) as Record<string, unknown> }, s.cwd) }; } catch (e) { return reply.code(400).send({ error: (e as Error).message }); }
   });
-  // The tools the user added on the Connections page (core/addedTools.ts): what this task is offered, and one call the
+  // The tools the user added on the Connectors page (core/addedTools.ts): what this task is offered, and one call the
   // gate has just let through.
   f.post('/api/mcp/added', async (req) => toolsFor(taskOf(body(req))));
+  // The same once it changed: a session hears of a new tool without being started again.
+  f.post('/api/mcp/added-wait', async (req) => { const b = body(req); return toolsAfter(taskOf(b), str(b.seen) ?? '', 25_000); });
   f.post('/api/mcp/added-call', async (req, reply) => {
     const b = body(req), sid = str(b.session);
     if (!sid || !sessions.getSession(sid)) return reply.code(400).send({ error: 'no session' });
     try { return await runAdded(sid, taskOf(b), `mcp__lazywhale__${str(b.name) ?? ''}`, (b.args ?? {}) as Record<string, unknown>); } catch (e) { return reply.code(400).send({ error: (e as Error).message }); }
   });
-  f.post('/api/mcp/ask', async (req) => {
+  f.post('/api/mcp/ask', async (req, reply) => {
     const b = body(req) as B & { options?: { label: string; description?: string; recommended?: boolean }[]; waitSeconds?: number };
     const id = mcp.ask({ task: taskOf(b), question: str(b.question) ?? '', detail: str(b.detail), options: b.options, blocking: b.blocking !== false, source: source(b) });
-    const answer = b.waitSeconds ? await mcp.waitForAnswer(id, Number(b.waitSeconds) * 1000) : null;
-    return { id, answer };
+    const answer = b.waitSeconds ? await mcp.waitForAnswer(id, Number(b.waitSeconds) * 1000, whileWanted(reply)) : null;
+    return { id, answer, status: mcp.getAsk(id)?.status ?? 'unknown' };
   });
   // A question, a card or a step belongs to one task: a call that names no task acts on none (not on all).
   const NO_TASK = { ok: false, error: 'no task for this session' };
@@ -70,13 +76,15 @@ export async function mcpRoutes(f: FastifyInstance) {
     const task = taskOf(b);
     return task ? mcp.closeAsk(str(b.id) ?? '', 'withdrawn', str(b.reason) ?? 'no reason given', task) : NO_TASK;
   });
-  f.post('/api/mcp/answer', async (req) => {
+  f.post('/api/mcp/answer', async (req, reply) => {
     const b = body(req);
     const id = str(b.id) ?? '';
     const owner = mcp.askTask(id);
     if (owner && owner !== taskOf(b)) return { status: 'unknown', answer: null };
-    if (b.waitSeconds) await mcp.waitForAnswer(id, Number(b.waitSeconds) * 1000);
-    return mcp.getAsk(id) ?? { status: 'unknown', answer: null };
+    // What the wait brings says more than the row: which cards rest on the answer, or that the question was set aside.
+    const said = b.waitSeconds ? await mcp.waitForAnswer(id, Number(b.waitSeconds) * 1000, whileWanted(reply)) : null;
+    const q = mcp.getAsk(id);
+    return q ? { ...q, answer: said ?? q.answer } : { status: 'unknown', answer: null };
   });
   f.post('/api/mcp/event', async (req, reply) => {
     const b = body(req);
@@ -87,6 +95,21 @@ export async function mcpRoutes(f: FastifyInstance) {
     // The session read the ticket and gives the task its real title (it was a placeholder).
     if (str(b.taskTitle)) tasks.setTitle(task, str(b.taskTitle)!);
     return { ok: true, task };
+  });
+  // A page the session made for the user: kept, listed on the task's overview, and opened. One from an agent in the
+  // sandbox is only listed: that agent has no network, and a page that opened by itself would give it one.
+  f.post('/api/mcp/page', async (req, reply) => {
+    const b = body(req);
+    const task = taskOf(b), t = task ? tasks.getTask(task) : null;
+    if (!t) return reply.code(400).send({ error: 'no task for this session' });
+    let path: string;
+    try { path = pages.keepPage(t.id, t.workdir, str(b.path) ?? ''); } catch (e) { return reply.code(400).send({ error: (e as Error).message }); }
+    const at = pages.pagesOf(t.id, t.workdir).find((p) => p.path === path);
+    tasks.taskEvent(t.id, 'evidence', tr('pages.pageReady', { title: at?.title ?? path }), path, { source: source(b) });
+    const sid = str(b.session), own = !!sid && sessions.getSession(sid)?.executor === 'claude';
+    let opened = false;
+    if (own) try { opened = await pages.openPage(t.id, t.workdir, path); } catch (e) { log.warn('pages: it could not be opened', e); }
+    return { path, opened };
   });
   f.post('/api/mcp/propose', async (req, reply) => {
     const b = body(req) as B & { claims?: { claim: string; source: string }[]; choice?: ActionChoice; after?: unknown; needsAnswer?: unknown };
@@ -132,7 +155,7 @@ export async function mcpRoutes(f: FastifyInstance) {
     const why = ledger.resourceProblem(kind!, handle) ?? await ledger.notTasks(kind!, handle, task, str(b.session) ?? null);
     if (why) return { ok: false, error: why };
     ledger.hold(task, kind as 'process' | 'port' | 'dir', handle, str(b.note) ?? null);
-    tasks.taskEvent(task, 'resource', L(`已登记资源 ${kind} ${handle}`, `Registered resource ${kind} ${handle}`), str(b.note) ?? null);
+    tasks.taskEvent(task, 'resource', tr('mcpRoutes.registeredResource', { kind, handle }), str(b.note) ?? null);
     return { ok: true };
   });
   f.post('/api/mcp/done', async (req) => {

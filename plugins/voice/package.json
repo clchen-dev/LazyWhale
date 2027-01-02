@@ -5,7 +5,7 @@
   "type": "module",
   "main": "src/index.ts",
   "engines": {
-    "lazywhale": "^0.1.2"
+    "lazywhale": "^0.1.7"
   },
   "dependencies": {
     "@lazywhale/plugin-sdk": "*",
@@ -13,14 +13,8 @@
   },
   "lazywhale": {
     "id": "lazywhale.voice",
-    "displayName": {
-      "en": "Voice input",
-      "zh": "语音输入"
-    },
-    "description": {
-      "en": "Turns speech in any text box into text, with a dictionary of the names you use; keeps recordings for a retry.",
-      "zh": "在任何输入框中说话，自动转成文字。词典会记住你常用的名称，录音会保留，方便重试。"
-    },
+    "displayName": "%manifest.displayName%",
+    "description": "%manifest.description%",
     "activationEvents": [
       "onStartup"
     ],
@@ -42,17 +36,32 @@
     "contributes": {
       "settings": [
         {
+          "key": "lang",
+          "type": "choice",
+          "default": "auto",
+          "options": [
+            {
+              "value": "auto",
+              "label": "%manifest.setting.lang.auto%"
+            },
+            {
+              "value": "zh",
+              "label": "%manifest.setting.lang.zh%"
+            },
+            {
+              "value": "en",
+              "label": "%manifest.setting.lang.en%"
+            }
+          ],
+          "title": "%manifest.setting.lang.title%",
+          "description": "%manifest.setting.lang.description%"
+        },
+        {
           "key": "polish",
           "type": "boolean",
           "default": false,
-          "title": {
-            "en": "Claude cleanup",
-            "zh": "Claude 优化"
-          },
-          "description": {
-            "en": "After you speak, one short Claude call fixes misheard words and punctuation before the text goes in. Off, the text goes in as it was heard.",
-            "zh": "说完后，用一次简短的 Claude 调用修正识别错误的词和标点，再填入输入框。关闭后按识别结果原样填入。"
-          }
+          "title": "%manifest.setting.polish.title%",
+          "description": "%manifest.setting.polish.description%"
         }
       ],
       "commands": [

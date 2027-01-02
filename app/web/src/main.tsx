@@ -6,6 +6,9 @@ import { router } from './router';
 import './styles.css';
 import { setTheme } from './lib/theme';
 import { watchMenus } from './lib/menus';
+import { languageReady } from './lib/lang';
+import { checkBrowser } from './lib/browser';
+import { LetIn } from './components/LetIn';
 
 // The page's one address is localhost: opened at 127.0.0.1 it goes there, same page. What a browser keeps (light or dark)
 // is kept per address, so that choice goes along.
@@ -25,10 +28,10 @@ watchMenus();
 const queryClient = new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false }, mutations: { retry: 0 } } });
 
 // The desktop pet's window has its own entry (pet.html, src/pet.tsx).
-createRoot(document.getElementById('root')!).render(
+void Promise.all([languageReady, checkBrowser()]).then(() => createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <LetIn><RouterProvider router={router} /></LetIn>
     </QueryClientProvider>
   </StrictMode>,
-);
+));

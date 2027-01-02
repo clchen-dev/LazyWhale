@@ -104,6 +104,15 @@ export function takeQueued(session: string): QueuedMessage[] {
   changed('status');
   return mine;
 }
+/** These messages reached the session: only now are they no longer kept, so a restart in between types them in again and loses none. */
+export function dropQueued(session: string, sent: QueuedMessage[]) {
+  const all = allQueued(), rest = [...(all[session] ?? [])];
+  for (const m of sent) { const i = rest.findIndex((x) => x.text === m.text && x.action === m.action); if (i >= 0) rest.splice(i, 1); }
+  if (rest.length === (all[session] ?? []).length) return;
+  const { [session]: _, ...others } = all;
+  kv.set(QUEUED, rest.length ? { ...others, [session]: rest } : others);
+  changed('status');
+}
 /** Approved actions whose "make the call now" has not reached the session yet: their approval does not run out meanwhile. */
 export const queuedActions = (): Set<string> => new Set(Object.values(allQueued()).flat().map((m) => m.action).filter((x): x is string => !!x));
 

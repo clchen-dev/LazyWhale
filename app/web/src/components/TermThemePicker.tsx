@@ -19,7 +19,7 @@ function useTermThemeSetting() {
   return { value, busy, set };
 }
 
-export const TERM_THEME_HINT = () => tr('「跟随界面风格」使用界面风格自带的终端配色，浅色和深色随页面切换。Solarized 与 iTerm 中的一致；「自动」随系统的浅色 / 深色模式切换。已打开的终端会立即生效。', '"Follow the UI style" uses the UI style\'s own terminal colors, light or dark with the page. Solarized is the same as in iTerm; "auto" follows the system light or dark mode. An open terminal switches at once.');
+export const TERM_THEME_HINT = () => tr('termThemePicker.followTheUiStyle');
 
 /** A few lines drawn the way the terminal would draw them in this scheme. */
 function Preview({ look }: { look: TermLook }) {
@@ -38,13 +38,13 @@ export function TermThemeCards() {
   const { value, busy, set } = useTermThemeSetting();
   const ui = useCurrentUiTheme();
   return (
-    <div className="theme-cards" role="radiogroup" aria-label={tr('终端配色', 'Terminal colors')}>
+    <div className="theme-cards" role="radiogroup" aria-label={tr('termThemePicker.terminalColors')}>
       {TERM_THEMES.map((t) => (
         <button key={t} type="button" role="radio" aria-checked={value === t} disabled={busy} className={`theme-card ${value === t ? 'on' : ''}`} onClick={() => void set(t)}>
           <span className="theme-previews">
             {t === 'solarized' || t === 'ui' ? [false, true].map((dark) => <Preview key={String(dark)} look={resolveTermTheme(t, dark, ui?.terminal)} />) : <Preview look={resolveTermTheme(t, false)} />}
           </span>
-          <span className="theme-name">{TERM_THEME_LABEL[t]()}{value === t && <span className="chip work">{tr('使用中', 'In use')}</span>}</span>
+          <span className="theme-name">{TERM_THEME_LABEL[t]()}{value === t && <span className="chip work">{tr('common.inUse')}</span>}</span>
         </button>
       ))}
     </div>

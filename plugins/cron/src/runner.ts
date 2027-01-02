@@ -13,6 +13,20 @@ import { now, tagsOf, toJob, toRun, type JobRow, type RunRow, type Store } from 
 /** A time missed while LazyWhale was not running is still run when LazyWhale is back within this long (and before half the gap to the next one). */
 export const CATCH_UP_MAX_MS = 6 * 3600_000;
 
+/** The newest time of a schedule up to `at`, from `first` (one of its times that has come). Looks back further only when nearer finds none. */
+export function latestTime(schedule: string, first: string, at: Date): string {
+  const p = parseCron(schedule);
+  if (!p.ok) return first;
+  for (const back of [3600_000, 864e5, 31 * 864e5, Infinity]) {
+    const from = Math.max(Date.parse(first), at.getTime() - back);
+    let found: Date | null = null;
+    for (let d = nextRun(p.spec, new Date(from)); d && d <= at; d = nextRun(p.spec, d)) found = d;
+    if (found) return found.toISOString();
+    if (from === Date.parse(first)) break;
+  }
+  return first;
+}
+
 const fmt = (iso: string) => {
   const d = new Date(iso);
   const p = (n: number) => String(n).padStart(2, '0');
@@ -30,12 +44,12 @@ export function nextTime(schedule: string, from = new Date()): string | null {
 export function scheduleText(schedule: string, n = 3): string {
   const p = parseCron(schedule);
   if (!p.ok) return `${schedule} (${p.error})`;
-  return `${describeCron(schedule).en} (\`${schedule}\`, this Mac's local time); next: ${nextRuns(p.spec, new Date(), n).map((d) => fmt(d.toISOString())).join(', ')}`;
+  return `${describeCron(schedule)} (\`${schedule}\`, this Mac's local time); next: ${nextRuns(p.spec, new Date(), n).map((d) => fmt(d.toISOString())).join(', ')}`;
 }
 
 /** What a run's session is told, below the job's own goal. */
 function runGoal(ME: string, job: JobRow, n: number, kind: CronRunKind, slot: string | null): string {
-  const head = `This task is run #${n} of LazyWhale automation ${job.id} "${job.name}" (${describeCron(job.schedule).en}, \`${job.schedule}\`)${slot ? `, the run for ${fmt(slot)}` : kind === 'manual' ? `, started by hand with Run now` : ''}. LazyWhale's scheduler starts every run as a fresh task: there is no earlier conversation to continue, and the next run is LazyWhale's to start.`;
+  const head = `This task is run #${n} of LazyWhale automation ${job.id} "${job.name}" (${describeCron(job.schedule)}, \`${job.schedule}\`)${slot ? `, the run for ${fmt(slot)}` : kind === 'manual' ? `, started by hand with Run now` : ''}. LazyWhale's scheduler starts every run as a fresh task: there is no earlier conversation to continue, and the next run is LazyWhale's to start.`;
   if (kind === 'dry') {
     return `${job.goal}
 
@@ -64,7 +78,7 @@ export type Runner = ReturnType<typeof makeRunner>;
 
 export function makeRunner(ctx: PluginContext, store: Store) {
   const { getJob, runsOf, patchJob, addRun, setRun } = store;
-  const L = ctx.l;
+  const { tr } = ctx;
   const infoOf = (runs: RunRow[]) => { const ids = [...new Set(runs.flatMap((r) => (r.task ? [r.task] : [])))]; return ids.length ? ctx.tasks.get(ids) : Promise.resolve({} as Record<string, TaskInfo>); };
   /** What a run's task is made with: asking again after a crash gives the same task. */
   const keyOf = (r: { job: string; n: number }) => `${r.job}:${r.n}`;
@@ -81,28 +95,29 @@ export function makeRunner(ctx: PluginContext, store: Store) {
    * Returns the run, or why none started.
    */
   async function startRun(job: JobRow, kind: CronRunKind, slot: string | null = null): Promise<RunRow | string> {
+    let replaced: RunRow[] = [];
     if (kind !== 'dry') {
       const open = await openRuns(job.id);
       if (open.length && job.overlap === 'skip') {
-        const note = L(`上一次尚未结束（${open.map((r) => r.task).join('、')}），跳过这一次`, `The last run is still open (${open.map((r) => r.task).join(', ')}), so this one was skipped`);
-        return addRun({ job: job.id, kind, outcome: 'skipped', task: null, slot, note }) ? note : L('这个时间已经运行过', 'That time already has a run');
+        const note = tr('theLastRunIs', { open: open.map((r) => r.task).join(tr('and')) });
+        return addRun({ job: job.id, kind, outcome: 'skipped', task: null, slot, note }) ? note : tr('thatTimeAlreadyHas');
       }
-      if (open.length && job.overlap === 'replace')
-        for (const o of open) await ctx.tasks.drop(o.task!, L(`已由 ${job.id} 的下一次运行取代`, `Replaced by the next run of ${job.id}`));
+      if (job.overlap === 'replace') replaced = open;
     }
     const run = addRun({ job: job.id, kind, outcome: 'started', task: null, slot, note: null });
-    if (!run) return L('这个时间已经运行过', 'That time already has a run');
+    if (!run) return tr('thatTimeAlreadyHas');
     try {
-      const title = `${job.name.slice(0, 22)} · ${kind === 'dry' ? L('试运行', 'dry run') : short(slot ?? now()).slice(0, 5)}`;
+      const title = `${job.name.slice(0, 22)} · ${kind === 'dry' ? tr('dryRun') : short(slot ?? now()).slice(0, 5)}`;
       const task = await ctx.tasks.create({
         title, goal: runGoal(ctx.env.me, job, run.n, kind, slot), type: job.template, tags: [...tagsOf(job), 'cron'], key: keyOf(run), first: true,
-        ...(kind === 'dry' ? { noOutward: L(`LazyWhale：这是自动任务 ${job.id} 的试运行，不能对外发送任何内容，也不要调用 propose_action。请将正式运行时会发送的内容（发到哪里、全文）写进 report_done 的 summary，${ctx.env.me} 会在「自动任务」中查看。`,
-          `LazyWhale: this is a dry run of automation ${job.id}, so nothing may be sent and propose_action is not used. Put what a real run would send (where to, and the full text) in report_done's summary; ${ctx.env.me} checks it on the Automations tab.`) } : {}),
+        ...(kind === 'dry' ? { noOutward: tr('lazywhaleThisIsA', { id: job.id, me: ctx.env.me }) } : {}),
       });
       setRun(job.id, run.n, { task });
+      // Only now that the new run is there: one that could not be made must not take the open one with it.
+      for (const o of replaced) await ctx.tasks.drop(o.task!, tr('replacedByTheNext', { id: job.id })).catch((e) => ctx.log.warn((e as Error).message));
       await ctx.tasks.note(task, kind === 'dry'
-        ? L(`自动任务 ${job.id}「${job.name}」的试运行：不发送任何内容，结果写在总结中供你查看`, `Dry run of automation ${job.id} "${job.name}": nothing is sent; the output goes in its summary for you to check`)
-        : L(`自动任务 ${job.id}「${job.name}」第 ${run.n} 次运行${slot ? `（计划时间 ${fmt(slot)}）` : '（你点了「立即运行」）'}`, `Run #${run.n} of automation ${job.id} "${job.name}"${slot ? ` (the one for ${fmt(slot)})` : ' (you pressed Run now)'}`)).catch((e) => ctx.log.warn((e as Error).message));
+        ? tr('dryRunOfAutomation', { id: job.id, name: job.name })
+        : tr('runOfAutomationThe', { n: run.n, id: job.id, name: job.name, slot: slot ? fmt(slot) : '', hasSlot: !!slot })).catch((e) => ctx.log.warn((e as Error).message));
       return { ...run, task };
     } catch (e) {
       const note = (e as Error).message.slice(0, 300);
@@ -115,7 +130,7 @@ export function makeRunner(ctx: PluginContext, store: Store) {
   async function recover() {
     for (const r of store.unfinished()) {
       const task = await ctx.tasks.find(keyOf(r));
-      setRun(r.job, r.n, task ? { task } : { outcome: 'failed', note: L('插件中途停止，任务未能创建', 'The plugin stopped before the task was made') });
+      setRun(r.job, r.n, task ? { task } : { outcome: 'failed', note: tr('thePluginStoppedBefore') });
     }
   }
 
@@ -130,19 +145,27 @@ export function makeRunner(ctx: PluginContext, store: Store) {
     for (const job of store.jobsOn()) {
       if (!job.next_at) { patchJob(job.id, { next_at: nextTime(job.schedule, at) }); continue; }
       if (job.next_at > at.toISOString()) continue;
-      const slot = job.next_at;
-      if (!store.claim(job.id, slot, nextTime(job.schedule, at))) continue;
+      if (!store.claim(job.id, job.next_at, nextTime(job.schedule, at))) continue;
+      const slot = latestTime(job.schedule, job.next_at, at);
       const late = at.getTime() - new Date(slot).getTime();
       const following = nextTime(job.schedule, new Date(slot));
       const gap = following ? new Date(following).getTime() - new Date(slot).getTime() : Infinity;
       if (late > Math.min(CATCH_UP_MAX_MS, gap / 2)) {
-        addRun({ job: job.id, kind: 'scheduled', outcome: 'missed', task: null, slot, note: L(`LazyWhale 在 ${fmt(slot)} 没有运行，已晚了 ${Math.round(late / 60_000)} 分钟，这次不补运行`, `LazyWhale was not running at ${fmt(slot)}; ${Math.round(late / 60_000)} minutes late, so this one was not run`) });
+        addRun({ job: job.id, kind: 'scheduled', outcome: 'missed', task: null, slot, note: tr('lazywhaleWasNotRunning', { slot: fmt(slot), late: Math.round(late / 60_000) }) });
         continue;
       }
       const r = await startRun(getJob(job.id) ?? job, 'scheduled', slot);
       if (typeof r !== 'string' && r.task) started.push(r.task);
     }
     return started;
+  }
+
+  /** At the start: the coming times again, as this Mac's clock or time zone may have changed since they were worked out. */
+  function recount(at = new Date()) {
+    for (const job of store.jobsOn()) {
+      const next = nextTime(job.schedule, at);
+      if (job.next_at && job.next_at > at.toISOString() && next !== job.next_at) patchJob(job.id, { next_at: next });
+    }
   }
 
   /** Turns a job on (from draft or paused): its next time is counted from now, so nothing missed while it was off runs. */
@@ -168,10 +191,10 @@ export function makeRunner(ctx: PluginContext, store: Store) {
       const keep = job?.state === 'draft' && runsOf(job.id, 20).find((x) => x.kind === 'dry')?.n === r.n;
       if (task.state === 'done' && keep && task.cleanupAt) {
         await ctx.tasks.keep(task.id);
-        await ctx.tasks.note(task.id, L(`试运行结果等你查看：先保留这个任务，你可以继续告诉它怎么改；${job.id} 开启或再次试运行后再清理`, `Its output waits for you: the task is kept so you can tell it what to change; it is cleaned up once ${job.id} is turned on or dry run again`));
+        await ctx.tasks.note(task.id, tr('itsOutputWaitsFor', { id: job.id }));
       } else if (task.state === 'done' && !keep && !task.cleanupAt) await ctx.tasks.release(task.id);
       else if (task.state === 'blocked' && !keep) {
-        await ctx.tasks.note(task.id, L('试运行不保留任何内容：清理前放弃它在 worktree 中的改动和提交', 'A dry run keeps nothing: its changes and commits in the worktree are thrown away and it is cleaned up'));
+        await ctx.tasks.note(task.id, tr('aDryRunKeeps'));
         await ctx.tasks.discard(task.id);
       } else continue;
       out.push(task.id);
@@ -191,9 +214,9 @@ export function makeRunner(ctx: PluginContext, store: Store) {
       if (task?.state !== 'done' && task?.state !== 'archived') return [];
       return [{
         id: `${job.id}:${dry.n}`, kind: 'cron', task: dry.task, createdAt: dry.at,
-        title: L(`自动任务 ${job.id}「${job.name}」试运行完成：请查看结果，没问题就开启`, `Automation ${job.id} "${job.name}": the dry run is done. Check its output, then turn it on`),
+        title: tr('automationTheDryRun', { id: job.id, name: job.name }),
         body: task.summary ?? undefined,
-        meta: { cron: { job: job.id, run: dry.n, name: job.name, schedule: job.schedule, describe: { ...describeCron(job.schedule) }, task: dry.task } },
+        meta: { cron: { job: job.id, run: dry.n, name: job.name, schedule: job.schedule, task: dry.task } },
       }];
     });
   }
@@ -204,11 +227,17 @@ export function makeRunner(ctx: PluginContext, store: Store) {
     return { jobs: jobs.map(({ j, runs }) => toJob(j, runs.map((r) => toRun(r, t)))), templates };
   }
 
-  return { startRun, recover, tick, turnOn, tidyDryRuns, cards, view, infoOf };
+  return { startRun, recover, recount, tick, turnOn, tidyDryRuns, cards, view, infoOf };
 }
 
 /** A change to an approved job: what each run does changed, so it waits for you again (only you turn it on). */
 export function needsApproval(before: JobRow, after: { goal?: string; template?: string; tags?: string[] }): boolean {
   return (after.goal !== undefined && after.goal.trim() !== before.goal) || (after.template !== undefined && after.template !== before.template)
     || (after.tags !== undefined && JSON.stringify(after.tags) !== before.tags);
+}
+
+/** What a session may not change in an approved job by itself either: when it runs, what it does to a run still open, and its name (each run is told it). */
+export function changesWhen(before: JobRow, after: { schedule?: string; overlap?: string; name?: string }): boolean {
+  return (after.schedule !== undefined && after.schedule.trim() !== before.schedule) || (after.overlap !== undefined && after.overlap !== before.overlap)
+    || (after.name !== undefined && after.name.trim() !== before.name);
 }

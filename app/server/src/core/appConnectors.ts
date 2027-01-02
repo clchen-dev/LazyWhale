@@ -1,12 +1,13 @@
 import type { SignalKind, SignalSource, WatchId } from '@ws/shared';
 import type { Handled, LookResult, OpenReview } from '@lazywhale/plugin-sdk';
+import { sourceOf } from './connectorList.ts';
 import { kv } from '../db.ts';
-import { L } from '../i18n.ts';
+import { tr } from '../i18n.ts';
 import type { LookContext, NewSignal, PollResult } from '../signals/types.ts';
 import { rememberChannels, rememberPeople } from '../slackNames.ts';
 
 /*
- * Apps whose messages a plugin reads. The plugin says who the user is there and what is new since
+ * Apps whose messages a plugin reads (docs/CONNECTIONS.md). The plugin says who the user is there and what is new since
  * a given place; the place itself is kept here and moves in one transaction with the messages (watchers.ts, ingest), so
  * a plugin that stops half way, or is replaced, neither loses a message nor brings one twice.
  */
@@ -66,7 +67,7 @@ const stateOf = (id: string) => kv.get(KEY(id)) ?? BEFORE[id]?.() ?? null;
 
 async function call<T>(id: string, args: unknown, signal?: AbortSignal): Promise<T> {
   const p = source.plugin(id);
-  if (!p?.on) throw new Error(L('它的插件已关闭，请在 设置 → 插件 中开启', 'Its plugin is off; turn it on in Settings → Plugins'));
+  if (!p?.on) throw new Error(tr('common.itsPluginIsOff'));
   return await source.call(p.id, id, args, signal) as T;
 }
 
@@ -103,8 +104,7 @@ export async function lookAt(id: WatchId, ctx?: LookContext): Promise<PollResult
   const handled = Array.isArray(r.handled) ? r.handled as Handled[] : [];
   const { present: p, names } = r;
   return {
-    // Watched channels are Slack too.
-    signals: r.messages.map((m) => messageOf(id === 'channels' ? 'slack' : id, m)), baseline: r.baseline === true, handled, active: r.active === true,
+    signals: r.messages.map((m) => messageOf(sourceOf(id), m)), baseline: r.baseline === true, handled, active: r.active === true,
     ...(p && Array.isArray(p.keys) && Number.isFinite(p.dmFrom) && Number.isFinite(p.mentionFrom) ? { present: { keys: new Set(p.keys), dmFrom: p.dmFrom, mentionFrom: p.mentionFrom } } : {}),
     commit: () => {
       kv.set(KEY(id), r.state);

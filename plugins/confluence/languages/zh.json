@@ -1,0 +1,13 @@
+{
+  "$language": {
+    "name": "简体中文",
+    "english": "Simplified Chinese",
+    "locale": "zh-CN"
+  },
+  "commentedOnYourConfluence": "{who} 评论了你的 Confluence 页面「{pageTitle}」",
+  "manifest.atlassian.parts.confluence.reads.1": "提到你的页面和评论",
+  "manifest.description": "读取提到你的页面和评论，以及你的页面收到的评论。",
+  "manifest.displayName": "Confluence",
+  "mentionedYouOnThe": "{who} 在 Confluence「{pageTitle}」中 @了你",
+  "someone": "有人"
+}

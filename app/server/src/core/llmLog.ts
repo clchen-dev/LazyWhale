@@ -1,5 +1,5 @@
 import { db, now } from '../db.ts';
-import { L } from '../i18n.ts';
+import { tr } from '../i18n.ts';
 import { MAC, idOfDir, primaryId } from './accountUsage.ts';
 
 /*
@@ -27,11 +27,11 @@ export interface ClaudeProblem { kind: 'limit' | 'login'; text: string }
 export function claudeProblem(text: string): ClaudeProblem | null {
   if (/hit your (weekly|session|usage|5-hour)?\s*limit|usage limit reached|rate limit.*(reached|exceeded)/i.test(text)) {
     const until = /resets?\s+(?:at\s+)?([^\n.·|]{3,40})/i.exec(text)?.[1]?.trim();
-    return { kind: 'limit', text: L(`Claude 额度已用完${until ? `（${until} 恢复）` : ''}。恢复之前，LazyWhale 暂停后台调用。`, `Claude's usage limit is reached${until ? ` (it resets ${until})` : ''}. LazyWhale holds its background calls until then.`) };
+    return { kind: 'limit', text: tr('llmLog.claudesUsageLimitIs', { until, hasUntil: !!until }) };
   }
   if (/failed to authenticate|login (has )?(expired|reached its time limit)|reached its time limit|please run \/login|not logged in|invalid api key|oauth token (has )?expired/i.test(text)) {
-    if (primaryId() !== MAC) return { kind: 'login', text: L('主账号的登录已过期：请在 设置 → Claude 账号 中点「重新登录」。登录之前，LazyWhale 暂停后台调用。', 'The primary Claude account\'s login ran out: press Sign in again in Settings → Claude accounts. LazyWhale holds its background calls until then.') };
-    return { kind: 'login', text: L('Claude 登录已过期：请在终端运行 claude 重新登录。登录之前，LazyWhale 暂停后台调用。', 'The Claude login ran out: run claude in a terminal and sign in again. LazyWhale holds its background calls until then.') };
+    if (primaryId() !== MAC) return { kind: 'login', text: tr('llmLog.thePrimaryClaudeAccounts') };
+    return { kind: 'login', text: tr('llmLog.theClaudeLoginRan') };
   }
   return null;
 }
@@ -60,7 +60,7 @@ function envelope(stdout: string): Env | null {
 export function callerOf(stack: string | undefined): string {
   for (const line of (stack ?? '').split('\n').slice(1)) {
     const m = /\/server\/src\/((?:[\w-]+\/)*[\w-]+)\.ts/.exec(line);
-    if (m && !/^(sh|core\/llmLog|core\/llmSlots|signals\/claudeJson|uploads)$/.test(m[1]!)) return m[1]!.replace(/^plugins\//, '');
+    if (m && !/^(sh|core\/llmLog|core\/llmSlots|core\/askAi|signals\/claudeJson|uploads)$/.test(m[1]!)) return m[1]!.replace(/^plugins\//, '');
   }
   return 'unknown';
 }
@@ -85,6 +85,14 @@ export function recordCall(c: { who: string; args: string[]; ms: number; code: n
     if (++since >= 200) { since = 0; db.prepare('DELETE FROM llm_calls WHERE at < ?').run(new Date(Date.now() - RETAIN_DAYS * 864e5).toISOString()); }
   } catch { /* the record is never worth failing a call for */ }
   return problem;
+}
+
+/** One finished call to something other than Claude Code (askAi.ts). What it cost is not known here: an API's own use is counted in apiUse.ts. */
+export function recordAsk(c: { who: string; model: string; ms: number; tokens: { input: number; cached: number; output: number } | null; error: string | null }): void {
+  try {
+    db.prepare('INSERT INTO llm_calls (at, who, model, ms, ok, cost_usd, input, cache_write, cache_read, output, error) VALUES (?, ?, ?, ?, ?, NULL, ?, NULL, ?, ?, ?)')
+      .run(now(), c.who, c.model, Math.round(c.ms), c.error === null ? 1 : 0, c.tokens?.input ?? null, c.tokens?.cached ?? null, c.tokens?.output ?? null, c.error?.replace(/\s+/g, ' ').slice(0, 160) ?? null);
+  } catch { /* the record is never worth failing a call for */ }
 }
 
 export interface LlmUsageRow { who: string; model: string; calls: number; failed: number; costUsd: number; input: number; cacheWrite: number; cacheRead: number; output: number; avgMs: number }

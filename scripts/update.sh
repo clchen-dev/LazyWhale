@@ -13,10 +13,10 @@ CFG=${LAZYWHALE_HOME:-$HOME/.config/lazywhale}/lazywhale.json
 [[ -f $CFG || ! -f $ROOT/moss.config.json ]] || CFG=$ROOT/moss.config.json   # its older name
 LABEL=$(node -e 'try { const c = require(process.argv[1]); console.log((c.service && c.service.label) || "local.lazywhale"); } catch { console.log("local.lazywhale"); }' $CFG)
 
-# The server answers on its port within 45 s (the snapshot, and the page itself), or it didn't come up.
+# The server answers on its port within 90 s, runs the commit it should ($1) and serves the page, or it didn't come up.
 up() {
-  for i in {1..45}; do
-    curl -sf -m 2 -o /dev/null http://127.0.0.1:$PORT/api/snapshot && curl -sf -m 3 http://127.0.0.1:$PORT/ | grep -q 'id="root"' && return 0
+  for i in {1..90}; do
+    curl -sf -m 2 http://127.0.0.1:$PORT/api/version | grep -q "\"commit\":\"$1\"" && curl -sf -m 2 -o /dev/null http://127.0.0.1:$PORT/api/snapshot && curl -sf -m 3 http://127.0.0.1:$PORT/ | grep -q 'id="root"' && return 0
     sleep 1
   done
   return 1
@@ -38,15 +38,17 @@ restart() {
 NEW=$(git rev-parse HEAD)
 say "restarting on ${NEW[1,7]} (was ${OLD[1,7]})"
 restart
-if up; then say "up on ${NEW[1,7]}"; exit 0; fi
+if up $NEW; then say "up on ${NEW[1,7]}"; exit 0; fi
 
 say "${NEW[1,7]} did not come up: going back to ${OLD[1,7]}"
 git diff --quiet $OLD $NEW -- app/package-lock.json; LOCK=$?
 git reset --hard $OLD >> $LOG 2>&1
+# When the new one changed the database's tables, the old one puts the copy from before back (core/migrations.ts).
+: > ${LOG:h}/update-undone
 # --include=dev: started by the server, this runs under NODE_ENV=production, which would remove tsx and the build tools.
 [[ $LOCK -ne 0 ]] && npm install --prefix app --include=dev --no-audit --no-fund >> $LOG 2>&1
 # Beside the live page and swapped in: if even this build fails, the page the new commit built stays.
 scripts/build-page.sh >> $LOG 2>&1
 PID=0
 restart
-if up; then say "back up on ${OLD[1,7]}"; else say "still down after going back: start it by hand (cd app && npm run start)"; fi
+if up $OLD; then say "back up on ${OLD[1,7]}"; else say "still down after going back: start it by hand (cd app && npm run start)"; fi

@@ -1,6 +1,6 @@
 import { config, ME } from './config.ts';
 import { db, kv } from './db.ts';
-import { L } from './i18n.ts';
+import { tr } from './i18n.ts';
 
 /*
  * Slack ids (U…, W…, C…, G…, D…) into the names people know, for what the page shows: action titles and briefs, cards,
@@ -31,7 +31,7 @@ const channels = () => (channelsMemo ??= kv.get<Channels>(CHANNELS) ?? {});
 /** Slack display names can carry zero-width characters ("ana.\u200byang"). */
 const clean = (s: string) => s.replace(/[\u200b-\u200d\u2060\ufeff]/g, '').trim();
 
-function channelLabel(c: { name: string; dm?: boolean }) { const n = clean(c.name); return c.dm ? L(`和 ${n} 的私信`, `DM with ${n}`) : `#${n}`; }
+function channelLabel(c: { name: string; dm?: boolean }) { const n = clean(c.name); return c.dm ? tr('slackNames.dmWith', { n }) : `#${n}`; }
 
 /** The text with every Slack id it can name replaced; unknown ids stay as they are. */
 export function names(text: string): string;

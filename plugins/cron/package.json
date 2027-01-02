@@ -5,7 +5,7 @@
   "type": "module",
   "main": "src/index.ts",
   "engines": {
-    "lazywhale": "^0.1.0"
+    "lazywhale": "^0.1.7"
   },
   "dependencies": {
     "@lazywhale/plugin-sdk": "*",
@@ -13,25 +13,28 @@
   },
   "lazywhale": {
     "id": "lazywhale.cron",
-    "displayName": {
-      "en": "Automations",
-      "zh": "自动任务"
-    },
-    "description": {
-      "en": "Starts work on a schedule: each run is a fresh task whose writes wait for you; it starts as a draft and runs only after you turn it on.",
-      "zh": "按时间表自动开始工作。每次运行都是一个新任务，对外发送的内容仍需你批准。新建后先是草稿，开启后才会按时运行。"
-    },
+    "displayName": "%manifest.displayName%",
+    "description": "%manifest.description%",
     "activationEvents": [
       "onStartup"
     ],
     "permissions": [
       "tasks.read",
       "tasks.create",
-      "tasks.note"
+      "tasks.note",
+      "models.use"
     ],
     "contributes": {
       "commands": [
         "view",
+        {
+          "name": "understand",
+          "timeoutMs": 120000
+        },
+        {
+          "name": "said",
+          "timeoutMs": 120000
+        },
         "create",
         "edit",
         "op"
@@ -107,7 +110,7 @@
         {
           "name": "cron_update",
           "title": "Change an automation",
-          "description": "Change a LazyWhale automation (cron_list shows them): its name, schedule, goal, kind, overlap or tags. A change to what a run does (goal, kind, tags) puts a job that is on back to draft until {{me}} turns it on again. Pass dry_run to start a new dry run after the change.",
+          "description": "Change a LazyWhale automation (cron_list shows them): its name, schedule, goal, kind, overlap or tags. A change to what a run does or when (goal, kind, tags, name, schedule, overlap) puts a job that is on back to draft until {{me}} turns it on again. Pass dry_run to start a new dry run after the change.",
           "inputSchema": {
             "type": "object",
             "properties": {

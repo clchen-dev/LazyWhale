@@ -7,12 +7,15 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { config } from '../config.ts';
 import { kv } from '../db.ts';
-import { L } from '../i18n.ts';
+import { tr } from '../i18n.ts';
 import { getSettings, setSettings } from '../settings.ts';
 import { strategies, strategyOf } from './accountStrategy.ts';
 import { childEnv } from '../sh.ts';
 import { ACCOUNTS, LOGIN_VARS, MAC, accountsChanged, accountsDir, claudeHome, claudeJson, forgetUsage, fromStream, noteUsage, primaryId, profileDir, profileVars, readings, setPrimaryId, showUsage } from './accountUsage.ts';
 import { clearLlmHold } from './llmLog.ts';
+import { logger } from './log.ts';
+
+const log = logger('accounts');
 
 export { LOGIN_VARS, MAC, fromStatusLine, idOfDir, noteUsage, primaryId, profileDir, readings, showUsage } from './accountUsage.ts';
 
@@ -101,7 +104,7 @@ async function dropProfile(id: string) {
   await rm(profileDir(id), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   await outsideAccounts.forgetLogin(id);
 }
-const warn = (what: string) => (e: Error) => console.warn(`claude accounts, ${what}:`, e.message);
+const warn = (what: string) => (e: Error) => log.warn(`claude accounts, ${what}:`, e);
 
 interface Identity { signedIn: boolean; email: string | null; org: string | null; plan: string | null; expiresAt: string | null }
 /** What reaches outside, so a test can stand in for it. */
@@ -128,9 +131,9 @@ export const outsideAccounts = {
     p.stdout.on('data', (d) => { out += d; });
     p.on('error', () => done('')); p.on('close', () => done(out));
   }),
-  /** `email` fills in the address on the sign-in page. The browser is never opened from here, for this Mac's login neither. */
-  login: (id: string, email: string | null): ChildProcessWithoutNullStreams => spawn(config.claude, ['auth', 'login', ...(email ? ['--email', email] : [])],
-    { env: { ...profileEnv(id), BROWSER: 'true' }, cwd: id === MAC ? homedir() : profileDir(id) }),
+  /** `email` fills in the address on the sign-in page. `open`: Claude Code opens the page in the browser itself and hears from it, without a code; only for the first login of this Mac. */
+  login: (id: string, email: string | null, open = false): ChildProcessWithoutNullStreams => spawn(config.claude, ['auth', 'login', ...(email ? ['--email', email] : [])],
+    { env: { ...profileEnv(id), ...(open ? {} : { BROWSER: 'true' }) }, cwd: id === MAC ? homedir() : profileDir(id) }),
   /** Deletes the profile's own Keychain item (macOS); its value is never read. */
   forgetLogin: (id: string) => new Promise<void>((done) => {
     if (process.platform !== 'darwin' || !/^[0-9a-f]{8}$/.test(id)) return done();
@@ -150,19 +153,20 @@ export const signInUrl = (out: string) => /(https:\/\/(?:claude\.ai|claude\.com|
 
 /**
  * Starts a sign-in: for a new account, or again for one whose login ran out or soon will. The login there is goes on
- * working until the new one is in. For this Mac's own login (MAC) it is what `claude auth login` in a terminal does.
+ * working until the new one is in. For this Mac's own login (MAC) it is what `claude auth login` in a terminal does;
+ * when that one is the first there is (the setup guide), `here` opens the page in this Mac's browser as well.
  */
-export function startSignIn(again: string | null): AccountsState {
+export function startSignIn(again: string | null, here = false): AccountsState {
   if (config.observe) return accountsState();
   const s = stored(), was = again === MAC ? s.mac : s.added.find((a) => a.id === again);
-  if (again && !was) throw new Error('Unknown account');
+  if (again && !was && again !== MAC) throw new Error('Unknown account');
   // Tried again after the wrong account was signed in: still the one meant at first.
-  const want = again ? (flow?.again === again && flow.want) || was!.email : null;
+  const want = again ? (flow?.again === again && flow.want) || (was?.email ?? null) : null;
   if (flow) endFlow();
   const id = again ?? randomBytes(4).toString('hex');
   if (id !== MAC) prepareProfile(id);
-  const child = outsideAccounts.login(id, want);
-  const f = flow = { id, again, want, child, state: 'starting', url: null, error: null, timer: setTimeout(() => { if (flow === f) fail(L('10 分钟内未完成登录，已取消。', 'Not signed in within 10 minutes; cancelled.')); }, 600_000) } as NonNullable<typeof flow>;
+  const child = outsideAccounts.login(id, want, here && id === MAC && !want);
+  const f = flow = { id, again, want, child, state: 'starting', url: null, error: null, timer: setTimeout(() => { if (flow === f) fail(tr('accounts.notSignedInWithin')); }, 600_000) } as NonNullable<typeof flow>;
   f.timer.unref();
   let out = '';
   const read = (d: Buffer) => {
@@ -241,24 +245,24 @@ async function finish(f: NonNullable<typeof flow>, code: number | null) {
   // An account signed in again before its login ran out still has the old one, so its status alone proves nothing.
   const old = code !== 0 && (f.id === MAC ? s.mac : was)?.signedIn;
   // Signed in, but with no account behind it: Claude Code uses something else than the login it was just given.
-  if (who?.signedIn && !who.email) return fail(L('Claude Code 使用的是 API key 或云服务商（Bedrock、Vertex…），不是 claude.ai 账号。请检查 ~/.claude/settings.json 和 shell 中的设置，移除后再试。', 'Claude Code is set to an API key or a cloud provider (Bedrock, Vertex…), not a claude.ai account. Look in ~/.claude/settings.json and in your shell\'s settings, take it out, then try again.'));
-  if (!who?.signedIn || !who.email || old) return fail(L('登录未完成。请检查授权码后重试。', 'The sign-in did not complete. Check the code and try again.'));
+  if (who?.signedIn && !who.email) return fail(tr('accounts.claudeCodeIsSet'));
+  if (!who?.signedIn || !who.email || old) return fail(tr('accounts.theSignInDid'));
   if (f.id === MAC) return finishMac(f, { email: who.email, org: who.org, plan: who.plan, signedIn: true, expiresAt: who.expiresAt });
   const held = s.added.find((a) => a.id !== f.id && sameEmail(a.email, who.email));
   // The primary may be signed in again whatever this Mac is signed in as: LazyWhale cannot do without it.
   const taken = !(was && was.id === primaryId()) && sameEmail(who.email, onMac?.email ?? s.mac?.email)
-    ? primaryId() === MAC ? L('是这台 Mac 本身登录的主账号', 'is this Mac\'s own login, the primary account') : L('是这台 Mac 本身登录的账号', 'is this Mac\'s own login')
-    : held ? L('已经添加过', 'is already added')
-      : was && !sameEmail(was.email, who.email) ? L(`不是 ${was.email}`, `is not ${was.email}`) : null;
+    ? primaryId() === MAC ? tr('accounts.isThisMacsOwn') : tr('accounts.isThisMacsOwnLogin')
+    : held ? tr('accounts.isAlreadyAdded')
+      : was && !sameEmail(was.email, who.email) ? tr('accounts.isNot', { email: was.email }) : null;
   if (taken) {
-    const next = held && !held.signedIn ? L('它的登录已过期：请在它那一行点「重新登录」。', 'Its login ran out: press "Sign in again" on its row.')
-      : L('请用无痕窗口打开链接，登录另一个账号。', 'Open the link in a private window and sign in as the other account.');
+    const next = held && !held.signedIn ? tr('accounts.itsLoginRanOut')
+      : tr('accounts.openTheLinkIn');
     // The profile holds the wrong login now: forget it, so no session runs on it.
     await outsideAccounts.forgetLogin(f.id);
     rmSync(join(profileDir(f.id), '.credentials.json'), { force: true });
     const now = stored(); // anew: it may have changed while the login was being deleted
     if (was) save({ ...now, added: now.added.map((a) => (a.id === was.id ? { ...a, signedIn: false } : a)) });
-    if (flow === f) fail(L(`你登录的是 ${who.email}，它${taken}。${next}`, `You signed in as ${who.email}, which ${taken}. ${next}`));
+    if (flow === f) fail(tr('accounts.youSignedInAs', { email: who.email, taken, next }));
     return;
   }
   clearTimeout(f.timer); flow = null;
@@ -276,7 +280,7 @@ function finishMac(f: NonNullable<typeof flow>, mac: NonNullable<Stored['mac']>)
   if (!sameEmail(s.mac?.email, mac.email)) forgetUsage(MAC); // the readings are of the account before
   save({ ...s, mac });
   if (primaryId() === MAC) clearLlmHold();
-  if (f.want && !sameEmail(mac.email, f.want)) return fail(L(`这台 Mac 当前登录的是 ${mac.email}，不是 ${f.want}，你的终端也在使用它。请点「重试」，登录 ${f.want}。`, `This Mac is now signed in as ${mac.email}, not ${f.want}, and your terminal uses that too. Press "Try again" and sign in as ${f.want}.`));
+  if (f.want && !sameEmail(mac.email, f.want)) return fail(tr('accounts.thisMacIsNow', { email: mac.email, want: f.want }));
   clearTimeout(f.timer); flow = null;
   accountsChanged();
 }
@@ -293,7 +297,7 @@ export async function makePrimary(id: string): Promise<AccountsState> {
   const who = await outsideAccounts.status(id);
   if (!who?.signedIn) {
     if (who) await checkAccounts();
-    throw new Error(L(`${a.email} 未登录，请先登录，再设为主账号。`, `${a.email} is not signed in. Sign it in first, then make it the primary.`));
+    throw new Error(tr('accounts.isNotSignedIn', { email: a.email }));
   }
   if (id !== MAC) prepareProfile(id);
   switchPrimary(id);
@@ -314,7 +318,7 @@ function switchPrimary(id: string) {
 export async function removeAccount(id: string, leave: (id: string) => Promise<unknown> = async () => undefined): Promise<AccountsState> {
   const gone = stored().added.find((a) => a.id === id);
   if (config.observe || !gone) return accountsState();
-  if (id === primaryId() && stored().mac) throw new Error(L('这是主账号。请先将其他账号设为主账号，再移除它。', 'This is the primary account. Make another one the primary first, then remove it.'));
+  if (id === primaryId() && stored().mac) throw new Error(tr('accounts.thisIsThePrimary'));
   if (flow?.id === id) endFlow();
   if (id === primaryId()) switchPrimary(MAC);
   const s = stored(), set = getSettings().accounts;

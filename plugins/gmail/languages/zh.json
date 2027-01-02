@@ -1,0 +1,16 @@
+{
+  "$language": {
+    "name": "简体中文",
+    "english": "Simplified Chinese",
+    "locale": "zh-CN"
+  },
+  "copiedYouOn": "{who} 的邮件抄送了你：{subject}",
+  "emailedYou": "{who} 给你发了邮件：{subject}",
+  "gmailNeedsYourAddress": "还没有填写 Gmail 地址：请到「设置 → 连接器 → Gmail」填写",
+  "manifest.description": "通过 Claude 的 Gmail 连接器，读取发给你和抄送你的邮件，以及你参与的邮件中的回复。",
+  "manifest.displayName": "Gmail",
+  "manifest.gmail.parts.gmail.reads.1": "需要你查看或回复的邮件",
+  "manifest.gmail.setup.email.title": "Gmail 地址",
+  "noSubject": "（无主题）",
+  "repliedInAnEmail": "{who} 在你参与的邮件中回复：{subject}"
+}

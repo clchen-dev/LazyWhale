@@ -4,6 +4,8 @@ import remarkGfm from 'remark-gfm';
 import { tr } from '../lib/i18n';
 import { taskWords } from '../lib/taskWords';
 import { ownImage, safeHref } from '../lib/safeHref';
+import { remarkWhole } from '../lib/preview';
+import { Thumb } from './Pictures';
 
 const plain = (n: ReactNode): string =>
   typeof n === 'string' ? n : Array.isArray(n) ? n.map(plain).join('') : isValidElement<{ children?: ReactNode }>(n) ? plain(n.props.children) : '';
@@ -28,10 +30,10 @@ function Draft({ source }: { source: string }) {
   return (
     <div className="md-draft">
       <div className="md-draft-h">
-        <span>{tr('草稿预览', 'Draft preview')}</span>
-        <button type="button" className="btn sm" onClick={() => setRaw((v) => !v)}>{raw ? tr('查看预览', 'Show preview') : tr('查看原文', 'Show raw text')}</button>
+        <span>{tr('markdown.draftPreview')}</span>
+        <button type="button" className="btn sm" onClick={() => setRaw((v) => !v)}>{raw ? tr('common.showPreview') : tr('common.showRawText')}</button>
       </div>
-      {raw ? <pre className="md-draft-raw">{source}</pre> : <Markdown text={asPosted(source)} />}
+      {raw ? <pre className="md-draft-raw">{source}</pre> : <Markdown text={asPosted(source)} exact />}
     </div>
   );
 }
@@ -46,12 +48,12 @@ const remarkTasks = () => (tree: Node) => {
 const components: Components = {
   a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" />,
   // An image from outside (in a mail, a Jira comment, a Slack message) is a link, not loaded: loading it would tell
-  // its sender that you read it, and when. LazyWhale's own images (uploads) still show.
+  // its sender that you read it, and when (docs/SECURITY-UPGRADE.md S17). LazyWhale's own images (uploads) still show.
   img: ({ node: _node, src, alt }) => {
     const url = typeof src === 'string' ? src : '';
-    if (ownImage(url)) return <img src={url} alt={alt ?? ''} />;
+    if (ownImage(url)) return <Thumb urls={[url]} i={0} alt={alt} />;
     const href = safeHref(url);
-    return href ? <a href={href} target="_blank" rel="noopener noreferrer">{tr('[图片] ', '[image] ')}{alt || href}</a> : <span>{alt}</span>;
+    return href ? <a href={href} target="_blank" rel="noopener noreferrer">{tr('markdown.image')}{alt || href}</a> : <span>{alt}</span>;
   },
   pre: ({ node: _node, children, ...props }) => {
     const code = Array.isArray(children) ? children[0] : children;
@@ -61,11 +63,17 @@ const components: Components = {
   },
 };
 
-/** Claude message text. Raw HTML in the source is not rendered. */
-export function Markdown({ text }: { text: string }) {
+/** In a text that goes out, a picture is its address and a ```markdown block is the block that is sent. */
+const exactly: Components = { a: components.a, img: ({ src, alt }) => <span>{tr('markdown.image')}{alt} ({String(src ?? '')})</span> };
+
+/**
+ * Claude message text. Raw HTML in the source is not rendered. `exact`: a text that goes out, or a draft of one, so
+ * what the formatting would hide is written out (lib/preview.ts) and no word of it is changed.
+ */
+export function Markdown({ text, exact = false }: { text: string; exact?: boolean }) {
   return (
     <div className="md">
-      <ReactMarkdown components={components} remarkPlugins={[remarkGfm, remarkTasks]}>{text}</ReactMarkdown>
+      <ReactMarkdown components={exact ? exactly : components} remarkPlugins={exact ? [remarkGfm, remarkWhole] : [remarkGfm, remarkTasks]}>{text}</ReactMarkdown>
     </div>
   );
 }

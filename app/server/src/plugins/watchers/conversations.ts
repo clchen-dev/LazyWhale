@@ -2,7 +2,7 @@ import type { Conversation, ConversationMessage, SignalSource } from '@ws/shared
 import { config, ME } from '../../config.ts';
 import { db, now } from '../../db.ts';
 import { changed } from '../../bus.ts';
-import { claudeJson } from '../../signals/claudeJson.ts';
+import { askAi } from '../../core/askAi.ts';
 
 /*
  * Conversations: messages about one thing, kept together. A Slack thread (or a one-to-one DM channel), a Jira ticket,
@@ -97,12 +97,11 @@ export function summarizeDue(max = 3, write = writeSummary): Promise<void> {
 }
 
 async function writeSummary(title: string, earlier: string[], recent: ConversationMessage[]): Promise<string | null> {
-  const r = await claudeJson<{ summary?: string }>(`Summarize the earlier part of this conversation for ${ME} in at most two short sentences: what it is about and where it stood before the latest messages. Plain English, no names of tools. Call ${ME} "you".
+  const a = await askAi<{ summary: string }>({ worth: 'quick', model: config.signals.slackModel, timeoutMs: 90_000, schema: { type: 'object', properties: { summary: { type: 'string' } }, required: ['summary'] }, prompt: `Summarize the earlier part of this conversation for ${ME} in at most two short sentences: what it is about and where it stood before the latest messages. Plain English, no names of tools. Call ${ME} "you".
 Conversation: ${title}
 Earlier messages, oldest first:
 ${earlier.map((l) => `- ${l}`).join('\n')}
 Latest messages (do not summarize these, they are shown as written):
-${recent.map((m) => `- ${m.author ?? '?'}: ${m.text.replace(/\s+/g, ' ').slice(0, 300)}`).join('\n')}
-Reply with only {"summary": "…"}.`, [], { model: config.signals.slackModel, timeoutMs: 90_000 });
-  return r.ok && typeof r.data?.summary === 'string' && r.data.summary.trim() ? r.data.summary.trim() : null;
+${recent.map((m) => `- ${m.author ?? '?'}: ${m.text.replace(/\s+/g, ' ').slice(0, 300)}`).join('\n')}` });
+  return a.summary?.trim() || null;
 }

@@ -1,0 +1,16 @@
+{
+  "$language": {
+    "name": "简体中文",
+    "english": "Simplified Chinese",
+    "locale": "zh-CN"
+  },
+  "and": "、",
+  "manifest.description": "通过 OpenCode，任务可以使用你添加的模型 API 运行。它在懒鲸的断网沙箱中工作；对外发送的内容仍需你批准。",
+  "manifest.displayName": "OpenCode",
+  "notConnectedToThis": "尚未连接到这个 OpenCode。",
+  "opencodeHasNotBeen": "懒鲸尚未测试过 OpenCode {version}，已测试的版本是 {TESTED}。",
+  "opencodeHasNotBeenTested": "懒鲸尚未测试过 OpenCode {version}。",
+  "opencodeIsNotInstalled": "这台 Mac 上没有安装 OpenCode。",
+  "theOpencodeProcessStopped": "OpenCode 已停止运行。发送一条消息即可重新启动。",
+  "thereIsNoModel": "没有可用的模型 API。"
+}

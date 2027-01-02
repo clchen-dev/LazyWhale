@@ -1,3 +1,5 @@
+import type { Text } from '@lazywhale/language';
+import { every } from '../languages.ts';
 import type { Level } from '@ws/shared';
 
 /*
@@ -9,7 +11,7 @@ import type { Level } from '@ws/shared';
  * outright, and whether the gate can ever see it as a call. Everything else that cares about a class (the cards, the
  * follow-ups on a PR, the Slack freshness check, memory notes) asks this file instead of spelling class names.
  *
- * LEGACY maps the names LazyWhale used before the classes were neutral (slack.post, gh.pr.review, dapp.land, …) to the
+ * LEGACY maps the names LazyWhale used before the classes were neutral (slack.post, gh.pr.review, deploy.land, …) to the
  * neutral class and its adapter. Migration 2 rewrites the stored rows with it; `neutral()` also reads an old name
  * that still arrives (a session started before the update proposes with its old tool schema; a memory note names
  * an old class in its frontmatter).
@@ -22,7 +24,7 @@ export interface ActionClassDef {
   /** The highest level the class can earn (L0 always waits for you; L3 may run at once once earned and live). */
   ceiling: Level;
   /** Refused outright, with this reason (zh, en): the gate never holds it as a card. */
-  refuse?: [string, string];
+  refuse?: Text;
   /** The gate can never see it as a tool call (a click in a browser): a proposal of it becomes the card itself. */
   unseen?: boolean;
   /** Its payload is text a person reads (a message, a comment, a review body): the card renders it. */
@@ -59,7 +61,7 @@ export const ACTIONS = {
   'code.push': { group: 'code', ceiling: 'L3', proposable: true, label: 'a push' },
   'code.push.force': { group: 'code', ceiling: 'L1', proposable: true, label: 'a force push' },
   'code.push.own': { group: 'code', ceiling: 'L3', label: 'a push to your own branch (gate.ownBranches), no card' },
-  'code.merge': { group: 'code', ceiling: 'L0', refuse: ['LazyWhale 硬性规则：任何情况下都不合并 PR。', 'LazyWhale hard rule: never merge a PR.'], label: 'a merge' },
+  'code.merge': { group: 'code', ceiling: 'L0', refuse: every('common.lazywhaleHardRuleNever'), label: 'a merge' },
   'code.implicit': { group: 'code', ceiling: 'L0', label: 'a push or gh write that does not name its target (refused: no card)' },
   'code.batch': { group: 'code', ceiling: 'L0', label: 'several pull requests in one command (refused: one at a time)' },
   'ci.land': { group: 'ci', ceiling: 'L1', unseen: true, proposable: true, label: 'a land or deploy job' },
@@ -69,16 +71,16 @@ export const ACTIONS = {
   'page.publish': { group: 'doc', ceiling: 'L3', label: 'a Claude artifact page published or updated (gate.artifacts), no card' },
   'files.write': { group: 'files', ceiling: 'L1', label: 'a shared file created, changed, shared or deleted' },
   'api.write': { group: 'api', ceiling: 'L1', label: "a write to a web service's API" },
-  // A tool the user added on the Connections page (core/addedTools.ts): held each time unless they released that tool.
-  'tool.call': { group: 'api', ceiling: 'L0', label: 'a tool you added on the Connections page' },
+  // A tool the user added on the Connectors page (core/addedTools.ts): held each time unless they released that tool.
+  'tool.call': { group: 'api', ceiling: 'L0', label: 'a tool you added on the Connectors page' },
   'unknown.write': { group: 'api', ceiling: 'L1', label: 'a connector tool that looks like a write and no adapter knows' },
-  'infra.cluster': { group: 'policy', ceiling: 'L0', refuse: ['LazyWhale 硬性规则：不操作 k8s。', 'LazyWhale hard rule: do not touch k8s.'], label: 'a cluster command' },
-  'shell.rmroot': { group: 'policy', ceiling: 'L0', refuse: ['LazyWhale 硬性规则：不删除根目录或个人目录。', 'LazyWhale hard rule: do not delete the root or home directory.'], label: 'deleting the root or home folder' },
+  'infra.cluster': { group: 'policy', ceiling: 'L0', refuse: every('common.lazywhaleHardRuleDo'), label: 'a cluster command' },
+  'shell.rmroot': { group: 'policy', ceiling: 'L0', refuse: every('common.lazywhaleHardRuleDoNot'), label: 'deleting the root or home folder' },
   secret: { group: 'policy', ceiling: 'L0', label: 'a secret in a file, a commit or a message (refused)' },
   'system.self': { group: 'policy', ceiling: 'L0', label: "a session writing to LazyWhale's own API (refused)" },
   'system.hooks': { group: 'policy', ceiling: 'L0', label: "a session changing LazyWhale's gate hook or turning Claude Code's hooks off (refused)" },
   'system.config': { group: 'policy', ceiling: 'L1', label: "a change to LazyWhale's own settings files (lazywhale.json, plugins/)" },
-  // The local stack's CLI refuses to touch a stack another ticket holds; --force overrides that and breaks their run.
+  // A tool several tasks share refuses while another task holds its lock; --force overrides that and breaks their run.
   'stack.force': { group: 'policy', ceiling: 'L1', label: 'a shared tool forced past its lock (--force; the programs in gate.forceHeld)' },
   'agent.nested': { group: 'policy', ceiling: 'L1', label: 'a nested Claude or Codex run, whose own tool calls the gate cannot see' },
   'code.commit': { group: 'code', ceiling: 'L1', label: 'a commit the secret check could not read' },
@@ -116,8 +118,8 @@ export const LEGACY: Record<string, { cls: ActionClass; adapter: string | null }
   'git.push': { cls: 'code.push', adapter: 'git' },
   'git.push.force': { cls: 'code.push.force', adapter: 'git' },
   'git.push.own': { cls: 'code.push.own', adapter: 'git' },
-  'dapp.land': { cls: 'ci.land', adapter: 'dapp' },
-  'dapp.retry': { cls: 'ci.retry', adapter: 'dapp' },
+  'deploy.land': { cls: 'ci.land', adapter: 'deploy' },
+  'deploy.retry': { cls: 'ci.retry', adapter: 'deploy' },
   'mail.send': { cls: 'mail.send', adapter: 'gmail' },
   'mail.draft': { cls: 'mail.draft', adapter: 'gmail' },
   'mail.modify': { cls: 'mail.modify', adapter: 'gmail' },

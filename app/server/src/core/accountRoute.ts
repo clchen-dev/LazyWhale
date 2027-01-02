@@ -1,6 +1,6 @@
 import type { AccountChoice } from '@ws/shared';
 import { db, kv } from '../db.ts';
-import { L } from '../i18n.ts';
+import { tr } from '../i18n.ts';
 import { ME } from '../config.ts';
 import { MAC, FULL, accountsState, load, primaryId } from './accounts.ts';
 import { accountsChanged } from './accountUsage.ts';
@@ -55,13 +55,12 @@ export function pausedWhy(session: string | null, task: string | null): string |
   if (r.kind !== 'pause') return null;
   const at = r.until ? new Date(r.until).toLocaleString('en-US', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : null;
   if (r.picked && !r.picked.primary) {
-    const who = r.picked.email, set = L('设置 → Claude 账号', 'Settings → Claude accounts');
+    const who = r.picked.email, set = tr('accountRoute.settingsClaudeAccounts');
     return r.picked.signedIn
-      ? L(`你选择的 Claude 账号 ${who} 额度已用完，任务已全部暂停。${at ? `将于 ${at} 自动继续。` : '额度恢复后自动继续。'}要立即继续，请在${set}换一个账号。`, `${who}, the Claude account you picked, is used up, so tasks are paused. They carry on by themselves ${at ? `at ${at}` : 'when it has quota again'}. To go on now, use another account in ${set}.`)
-      : L(`你选择的 Claude 账号 ${who} 未登录，任务已全部暂停。请在${set}重新登录，或换一个账号。`, `${who}, the Claude account you picked, is signed out, so tasks are paused. Sign it in again in ${set}, or use another account there.`);
+      ? tr('accountRoute.theClaudeAccountYou', { who, at, hasAt: !!at, set })
+      : tr('accountRoute.theClaudeAccountYouPicked', { who, set });
   }
-  return L(`${r.picked ? '主账号的 ' : ''}Claude 额度即将用完，任务已全部暂停，剩余部分留给消息和报告。${at ? `将于 ${at} 自动继续。` : '额度恢复后自动继续。'}要立即继续，请在任务页点「仍要继续」。`,
-    `${r.picked ? 'The primary Claude account is' : 'The Claude accounts are'} nearly used up, so tasks are paused; what is left is kept for messages and reports. It carries on by itself ${at ? `at ${at}` : 'when there is quota again'}. To go on now, press Continue anyway on the task's page.`);
+  return tr('accountRoute.yesOtherNearlyUsed', { hasPicked: !!r.picked, at, hasAt: !!at });
 }
 
 /** Whether a session must leave its account even in the middle of a turn: nothing left there that a task may use. */

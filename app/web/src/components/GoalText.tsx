@@ -19,13 +19,13 @@ export function GoalText({ text }: { text: string }) {
       <Markdown text={main ?? ''} />
       {messages && (
         <>
-          <p className="dim small goal-h">{tr('来源消息', 'The messages this came from')}</p>
+          <p className="dim small goal-h">{tr('goalText.theMessagesThisCame')}</p>
           <Markdown text={messages} />
         </>
       )}
       {lines.length > 0 && (
         <details className="raw goal-around">
-          <summary className="small">{tr(`LazyWhale 当时读到的上下文（${lines.length} 条，可能已过时）`, `What LazyWhale read around it when it arrived (${lines.length}, may be out of date)`)}</summary>
+          <summary className="small">{tr('goalText.whatLazywhaleReadAround', { n: lines.length })}</summary>
           <ul className="small">{lines.map((l, i) => <li key={i}>{l}</li>)}</ul>
         </details>
       )}

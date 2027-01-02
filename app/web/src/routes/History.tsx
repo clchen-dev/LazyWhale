@@ -13,7 +13,7 @@ import { fmtTime } from '../lib/format';
 import { qk } from '../store';
 import { taskOfSeg, taskSeg } from '../lib/taskPath';
 import { taskWords } from '../lib/taskWords';
-import { lang, tr } from '../lib/i18n';
+import { tr, locale } from '../lib/i18n';
 
 /** How many rows show at first, and how many more each time. */
 const ROWS = 100;
@@ -21,19 +21,19 @@ const midnight = (back = 0) => { const d = new Date(); d.setHours(0, 0, 0, 0); d
 const dayOf = (iso: string) => { const d = new Date(iso); d.setHours(0, 0, 0, 0); return d.getTime(); };
 const fmtDay = (at: number | string) => {
   const d = new Date(at), year = d.getFullYear() !== new Date().getFullYear();
-  return d.toLocaleDateString(lang() === 'zh' ? 'zh-CN' : 'en-US', { ...(year ? { year: 'numeric' as const } : {}), month: 'long', day: 'numeric' });
+  return d.toLocaleDateString(locale(), { ...(year ? { year: 'numeric' as const } : {}), month: 'long', day: 'numeric' });
 };
 /** The heading a row stands under: today, yesterday, this week, this month, then the month. */
 function groupOf(iso: string): string {
   const at = dayOf(iso);
-  if (at >= midnight()) return tr('今天', 'Today');
-  if (at >= midnight(1)) return tr('昨天', 'Yesterday');
-  if (at >= midnight(6)) return tr('最近 7 天', 'Last 7 days');
-  if (at >= midnight(29)) return tr('最近 30 天', 'Last 30 days');
-  return new Date(iso).toLocaleDateString(lang() === 'zh' ? 'zh-CN' : 'en-US', { year: 'numeric', month: 'long' });
+  if (at >= midnight()) return tr('common.today');
+  if (at >= midnight(1)) return tr('common.yesterday');
+  if (at >= midnight(6)) return tr('history.last7Days');
+  if (at >= midnight(29)) return tr('history.last30Days');
+  return new Date(iso).toLocaleDateString(locale(), { year: 'numeric', month: 'long' });
 }
 const size = (b: number) => (b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${b / 1024 / 1024 < 10 ? (b / 1024 / 1024).toFixed(1) : Math.round(b / 1024 / 1024)} MB`);
-const titleOf = (t: PastTalk) => (t.kind === 'main' ? tr(`主会话 · ${fmtDay(`${t.id}T12:00:00`)}`, `Main chat · ${fmtDay(`${t.id}T12:00:00`)}`) : taskWords(t.title) || (t.task ? taskWords(t.task) : tr('未命名对话', 'Conversation without a title')));
+const titleOf = (t: PastTalk) => (t.kind === 'main' ? tr('history.mainChat', { id: fmtDay(`${t.id}T12:00:00`) }) : taskWords(t.title) || (t.task ? taskWords(t.task) : tr('history.conversationWithoutATitle')));
 
 function useAgentName() {
   const { data } = useExecutors();
@@ -56,27 +56,27 @@ export function History() {
   // One that runs, or that you have not seen the end of, shows by itself.
   const panel = exporting || !!zip?.job || !!zip?.last || !!zip?.failure, picking = panel && scope === 'pick' && !zip?.job && !zip?.last;
   const pick = (id: string) => setPicked((was) => { const now = new Set(was); if (!now.delete(id)) now.add(id); return now; });
-  const about = (t: PastTalk) => <span className="past-t"><b>{titleOf(t)}</b><small>{(t.kind === 'main' ? [tr(`${t.messages} 条消息`, `${t.messages} message${t.messages === 1 ? '' : 's'}`)] : [t.task && taskWords(t.task), agent(t.agent), t.bytes !== null && size(t.bytes)]).filter(Boolean).join(' · ')}</small></span>;
+  const about = (t: PastTalk) => <span className="past-t"><b>{titleOf(t)}</b><small>{(t.kind === 'main' ? [tr('history.messageOneOther', { messages: t.messages })] : [t.task && taskWords(t.task), agent(t.agent), t.bytes !== null && size(t.bytes)]).filter(Boolean).join(' · ')}</small></span>;
   if (error) return <p className="empty-note">{errorText(error)}</p>;
-  if (!data) return <p className="dim small">{tr('读取中…', 'Loading…')}</p>;
-  if (!data.length) return <p className="dim empty-note">{tr('还没有对话。你和懒鲸的对话，以及每个任务的对话，都会出现在这里。', 'No conversations yet. What you say to LazyWhale and to each task will be here.')}</p>;
+  if (!data) return <p className="dim small">{tr('common.loading2')}</p>;
+  if (!data.length) return <p className="dim empty-note">{tr('history.noConversationsYetWhat')}</p>;
   const q = f.q.trim().toLowerCase(), from = f.span ? midnight(Number(f.span) - 1) : 0;
   const list = data.filter((t) => (f.kind === 'all' || t.kind === f.kind) && Date.parse(t.lastAt) >= from
     && (!q || `${titleOf(t)} ${t.task ? `${taskWords(t.task)} ${t.task}` : ''} ${agent(t.agent)} ${t.id}`.toLowerCase().includes(q)));
   const groups: [string, PastTalk[]][] = [];
   for (const t of list.slice(0, rows)) { const g = groupOf(t.lastAt); if (groups.at(-1)?.[0] === g) groups.at(-1)![1].push(t); else groups.push([g, [t]]); }
-  const kinds: [Kind, string][] = [['all', tr('全部', 'All')], ['main', tr('主会话', 'Main chat')], ['task', tr('任务', 'Tasks')]];
+  const kinds: [Kind, string][] = [['all', tr('common.all')], ['main', tr('common.mainChat')], ['task', tr('common.tasks')]];
   return (
     <>
       <div className="past-find">
-        <input type="search" className="set-find" value={f.q} placeholder={tr('搜索标题，或「任务 5」', 'Search titles, or "Task-5"')} aria-label={tr('搜索对话的标题', 'Search the titles of conversations')} onChange={(e) => change({ q: e.target.value })} />
-        <div className="segc" role="radiogroup" aria-label={tr('对话类型', 'Which conversations')}>
+        <input type="search" className="set-find" value={f.q} placeholder={tr('history.searchTitlesOrTask')} aria-label={tr('history.searchTheTitlesOf')} onChange={(e) => change({ q: e.target.value })} />
+        <div className="segc" role="radiogroup" aria-label={tr('history.whichConversations')}>
           {kinds.map(([k, name]) => <button key={k} type="button" role="radio" aria-checked={f.kind === k} onClick={() => change({ kind: k })}>{name}</button>)}
         </div>
-        <select className="input" value={f.span} aria-label={tr('时间范围', 'From when')} onChange={(e) => change({ span: e.target.value as Span })}>
-          <option value="">{tr('全部时间', 'Any time')}</option><option value="1">{tr('今天', 'Today')}</option><option value="7">{tr('最近 7 天', 'Last 7 days')}</option><option value="30">{tr('最近 30 天', 'Last 30 days')}</option>
+        <select className="input" value={f.span} aria-label={tr('history.fromWhen')} onChange={(e) => change({ span: e.target.value as Span })}>
+          <option value="">{tr('history.anyTime')}</option><option value="1">{tr('common.today')}</option><option value="7">{tr('history.last7Days')}</option><option value="30">{tr('history.last30Days')}</option>
         </select>
-        {!panel && <button type="button" className="btn sm" onClick={() => setExporting(true)}>{tr('导出…', 'Export…')}</button>}
+        {!panel && <button type="button" className="btn sm" onClick={() => setExporting(true)}>{tr('history.export')}</button>}
       </div>
       {panel && <TalkExport talks={data} scope={scope} setScope={setScope} picked={picked} size={size} state={zip} close={() => { setExporting(false); setPicked(new Set()); setScope('all'); if (zip?.failure) void api.clearTalkExport(); }} />}
       {groups.map(([g, ts]) => (
@@ -98,8 +98,8 @@ export function History() {
           </div>
         </section>
       ))}
-      {!list.length && <p className="dim empty-note">{tr('没有找到。搜索只匹配标题，不包括对话内容。', 'Nothing found. The search looks at titles, not at what was said.')}</p>}
-      {list.length > rows && <button type="button" className="btn sm" onClick={() => setRows(rows + ROWS)}>{tr(`显示更多（还有 ${list.length - rows} 个）`, `Show more (${list.length - rows} left)`)}</button>}
+      {!list.length && <p className="dim empty-note">{tr('history.nothingFoundTheSearch')}</p>}
+      {list.length > rows && <button type="button" className="btn sm" onClick={() => setRows(rows + ROWS)}>{tr('history.showMoreLeft', { n: list.length - rows })}</button>}
       <CleanedUp talks={data} />
     </>
   );
@@ -112,7 +112,7 @@ function CleanedUp({ talks }: { talks: PastTalk[] }) {
   const kept = new Set(talks.map((t) => t.id));
   return (
     <details className="fold past-done">
-      <summary><span className="fold-t">{tr('已清理的任务', 'Cleaned-up tasks')}</span><span className="chip off">{list.length}</span></summary>
+      <summary><span className="fold-t">{tr('history.cleanedUpTasks')}</span><span className="chip off">{list.length}</span></summary>
       <div className="set-card">
         {list.map((h) => {
           const row = <><span className="past-t"><b>{taskWords(h.title)}</b><small>{taskWords([h.id, h.summary].filter(Boolean).join(' · '))}</small></span><time dateTime={h.closedAt ?? undefined}>{h.closedAt ? fmtTime(h.closedAt) : ''}</time></>;
@@ -146,31 +146,31 @@ export function PastTalkView({ id: seg }: { id: string }) {
   // A task's conversations one after the other, each under the day it goes on from.
   const parts: SessionMessage[][] = [];
   for (const m of messages) { const p = parts.at(-1); if (p && p[0]!.sessionId === m.sessionId) p.push(m); else parts.push([m]); }
-  const span = talk && (dayOf(talk.firstAt) === dayOf(talk.lastAt) ? fmtDay(talk.lastAt) : tr(`${fmtDay(talk.firstAt)}至 ${fmtDay(talk.lastAt)}`, `${fmtDay(talk.firstAt)} to ${fmtDay(talk.lastAt)}`));
+  const span = talk && (dayOf(talk.firstAt) === dayOf(talk.lastAt) ? fmtDay(talk.lastAt) : tr('history.to', { firstAt: fmtDay(talk.firstAt), lastAt: fmtDay(talk.lastAt) }));
   return (
-    <main className="main wide past" aria-label={tr('对话历史', 'Conversations')}>
+    <main className="main wide past" aria-label={tr('history.conversations')}>
       <header className="past-h">
-        <Link to="/settings/$section" params={{ section: 'history' }} className="set-back"><span aria-hidden>←</span> {tr('对话历史', 'Conversations')}</Link>
+        <Link to="/settings/$section" params={{ section: 'history' }} className="set-back"><span aria-hidden>←</span> {tr('history.conversations')}</Link>
         {talk && (
           <div className="past-hl">
-            <div><h1 className="set-h">{titleOf(talk)}</h1><p className="set-intro">{(talk.kind === 'main' ? [tr(`${talk.messages} 条消息`, `${talk.messages} message${talk.messages === 1 ? '' : 's'}`)] : [talk.task && taskWords(talk.task), agent(talk.agent), span]).filter(Boolean).join(' · ')}</p></div>
-            {talk.kind === 'main' ? <Link to="/" className="btn sm">{tr('前往主会话', 'Open the main chat')}</Link> : talk.task && talk.known && <Link to="/task/$id" params={{ id: taskSeg(talk.task) }} className="btn sm">{tr('打开任务', 'Open the task')}</Link>}
+            <div><h1 className="set-h">{titleOf(talk)}</h1><p className="set-intro">{(talk.kind === 'main' ? [tr('history.messageOneOther', { messages: talk.messages })] : [talk.task && taskWords(talk.task), agent(talk.agent), span]).filter(Boolean).join(' · ')}</p></div>
+            {talk.kind === 'main' ? <Link to="/" className="btn sm">{tr('history.openTheMainChat')}</Link> : talk.task && talk.known && <Link to="/task/$id" params={{ id: taskSeg(talk.task) }} className="btn sm">{tr('common.openTheTask')}</Link>}
           </div>
         )}
       </header>
-      <div className="lazywhale-log" ref={box} tabIndex={0} role="region" aria-label={tr('对话内容', 'What was said')}>
+      <div className="lazywhale-log" ref={box} tabIndex={0} role="region" aria-label={tr('history.whatWasSaid')}>
         <div className="lazywhale-history">
           {error && !data && <p className="empty-note">{errorText(error)}</p>}
-          {!data && !error && <p className="dim empty-note">{tr('读取中…', 'Loading…')}</p>}
-          {hasNextPage && <button type="button" className="btn quiet sm talk-more" disabled={isFetching} onClick={earlier}>{isFetching ? tr('读取中…', 'Loading…') : tr('查看更早的消息', 'Show earlier')}</button>}
+          {!data && !error && <p className="dim empty-note">{tr('common.loading2')}</p>}
+          {hasNextPage && <button type="button" className="btn quiet sm talk-more" disabled={isFetching} onClick={earlier}>{isFetching ? tr('common.loading2') : tr('common.showEarlier')}</button>}
           {error && data && <p className="empty-note">{errorText(error)}</p>}
           {entries ? <ChatLog entries={entries} /> : parts.map((p, i) => (
             <div key={`${p[0]!.sessionId}`} className="lazywhale-history">
-              {i > 0 && <p className="past-new"><span>{tr('以下是新的一段对话', 'A new conversation starts here')}</span></p>}
+              {i > 0 && <p className="past-new"><span>{tr('history.aNewConversationStarts')}</span></p>}
               <SaidRows list={p} />
             </div>
           ))}
-          {data && !entries && !messages.length && !hasNextPage && <p className="dim empty-note">{tr('这个对话没有可以显示的内容。', 'There is nothing to show in this conversation.')}</p>}
+          {data && !entries && !messages.length && !hasNextPage && <p className="dim empty-note">{tr('history.thereIsNothingTo')}</p>}
         </div>
       </div>
     </main>

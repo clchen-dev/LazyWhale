@@ -1,10 +1,11 @@
+import { SignInNeeded } from '@lazywhale/plugin-sdk';
 import type { FetchMessageObject, ImapFlow, MessageStructureObject } from 'imapflow';
 import { kv } from '../db.ts';
-import { L } from '../i18n.ts';
+import { tr } from '../i18n.ts';
 import { keychain } from './addedTools.ts';
 
 /*
- * The mailboxes LazyWhale reads itself, over IMAP: QQ Mail and personal Gmail. The user gives the
+ * The mailboxes LazyWhale reads itself, over IMAP: QQ Mail and personal Gmail (docs/CONNECTIONS.md). The user gives the
  * address and a code made for this at the mail service (not the account's password); the code is kept in the Keychain and
  * never leaves this file. Every folder is opened read only, so nothing is marked as read, moved, sent or deleted.
  * What counts as a message for the user is decided by the plugin (plugins/mail); this only fetches.
@@ -16,17 +17,17 @@ interface Box { host: string; port: number; secure: boolean; name: () => string;
 /** Where each one is. A test points them at its own server. */
 export const BOXES: Record<BoxId, Box> = {
   qqmail: {
-    host: 'imap.qq.com', port: 993, secure: true, name: () => L('QQ 邮箱', 'QQ Mail'), code: () => L('授权码', 'authorization code'),
+    host: 'imap.qq.com', port: 993, secure: true, name: () => tr('mailbox.qqMail'), code: () => tr('mailbox.authorizationCode'),
     address: (typed) => {
       const a = /^\d{5,12}$/.test(typed) ? `${typed}@qq.com` : typed;
-      if (!/^[^\s@]+@((vip\.)?qq|foxmail)\.com$/.test(a)) throw new Error(L('这不是 QQ 邮箱地址：请填写 QQ 号，或 @qq.com、@vip.qq.com、@foxmail.com 的地址。', 'This is not a QQ Mail address: give the QQ number, or an address at @qq.com, @vip.qq.com or @foxmail.com.'));
+      if (!/^[^\s@]+@((vip\.)?qq|foxmail)\.com$/.test(a)) throw new Error(tr('mailbox.thisIsNotA'));
       return a;
     },
   },
   mygmail: {
-    host: 'imap.gmail.com', port: 993, secure: true, name: () => L('个人 Gmail', 'Personal Gmail'), code: () => L('应用专用密码', 'app password'),
+    host: 'imap.gmail.com', port: 993, secure: true, name: () => tr('mailbox.personalGmail'), code: () => tr('mailbox.appPassword'),
     address: (typed) => {
-      if (!/^[^\s@]+@(gmail|googlemail)\.com$/.test(typed)) throw new Error(L('这里只能连接 @gmail.com 的个人邮箱。公司或学校的 Gmail 请使用上面的「Gmail」，通过 Claude 连接。', 'Only a personal @gmail.com mailbox can be connected here. For a company or school Gmail use the row “Gmail”, which goes through Claude.'));
+      if (!/^[^\s@]+@(gmail|googlemail)\.com$/.test(typed)) throw new Error(tr('mailbox.onlyAPersonalGmail'));
       return typed;
     },
   },
@@ -45,10 +46,10 @@ const MAX_REFUSED = 3;
 const refusedText = (id: BoxId) => {
   const b = BOXES[id];
   return id === 'qqmail'
-    ? L(`${b.name()}没有接受这个授权码。请确认 IMAP 服务已开启，再生成一个新的授权码填写（修改 QQ 密码后，旧授权码会失效）。`, 'QQ Mail did not accept this authorization code. Check that its IMAP service is on, then make a new code and put it in here (an old one stops working when the QQ password changes).')
-    : L('Google 没有接受这个应用专用密码。请重新生成一个填写（修改 Google 密码后，旧的会失效）。', 'Google did not accept this app password. Make a new one and put it in here (an old one stops working when the Google password changes).');
+    ? tr('mailbox.qqMailDidNot', { name: b.name() })
+    : tr('mailbox.googleDidNotAccept');
 };
-class Refused extends Error {}
+class Refused extends SignInNeeded {}
 
 /** Opens the mailbox, runs `f`, and closes it again, whatever happens. */
 async function withBox<T>(id: BoxId, address: string, code: string, signal: AbortSignal, f: (c: ImapFlow) => Promise<T>): Promise<T> {
@@ -73,7 +74,7 @@ async function withBox<T>(id: BoxId, address: string, code: string, signal: Abor
     if (signal.aborted) throw signal.reason;
     const x = e as Error & { authenticationFailed?: boolean; code?: string; responseText?: string };
     if (x.authenticationFailed) throw new Refused(refusedText(id));
-    if (/^(E[A-Z]+|CONNECT_TIMEOUT|GREETING_TIMEOUT|NoConnection)$/.test(x.code ?? '')) throw new Error(L(`无法连接 ${b.host}：请检查网络（${x.code}）`, `Cannot reach ${b.host}: check the network (${x.code})`));
+    if (/^(E[A-Z]+|CONNECT_TIMEOUT|GREETING_TIMEOUT|NoConnection)$/.test(x.code ?? '')) throw new Error(tr('mailbox.cannotReachCheckThe', { host: b.host, code: x.code }));
     throw new Error(`${b.name()}: ${x.responseText || x.message}`);
   } finally {
     signal.removeEventListener('abort', stop);
@@ -87,11 +88,11 @@ async function withBox<T>(id: BoxId, address: string, code: string, signal: Abor
 export async function connectBox(id: BoxId, typedAddress: string, typedCode: string, signal = AbortSignal.timeout(45_000)): Promise<{ address: string; changed: boolean }> {
   const b = BOXES[id];
   const typed = typedAddress.trim().toLowerCase();
-  if (!typed) throw new Error(L('请先填写邮箱地址。', 'Give the mail address first.'));
+  if (!typed) throw new Error(tr('mailbox.giveTheMailAddress'));
   const address = b.address(typed);
   // Both services show the code in groups of four.
   const code = typedCode.replace(/\s+/g, '');
-  if (!/^[\x21-\x7e]{8,200}$/.test(code)) throw new Error(L(`${b.code()}不正确：它是一串字母，请从邮箱的设置中复制。`, `The ${b.code()} does not look right: it is a row of letters, copied from the mail service's settings.`));
+  if (!/^[\x21-\x7e]{8,200}$/.test(code)) throw new Error(tr('mailbox.theDoesNotLook', { code: b.code() }));
   await withBox(id, address, code, signal, async (c) => { await c.mailboxOpen('INBOX', { readOnly: true }); });
   const before = boxAddress(id);
   await keychain.set(account(id), code);
@@ -201,12 +202,12 @@ async function texts(c: ImapFlow, uids: number[]): Promise<BoxText[]> {
 /** What the plugin may ask (core/appReads.ts): /address (known here), /me (signs in, always), /mail?since=<ms>, /text?uids=<uid,…>. */
 export async function readBox(id: BoxId, path: string, signal: AbortSignal): Promise<unknown> {
   const b = BOXES[id], k = kept(id), u = new URL(path, 'https://box.invalid');
-  if (!k) throw new Error(L(`${b.name()}尚未连接`, `${b.name()} is not connected yet`));
+  if (!k) throw new Error(tr('mailbox.isNotConnectedYet', { name: b.name() }));
   if (u.pathname === '/address') return { address: k.address };
   // Only the user's own Test tries a refused code again.
-  if (u.pathname !== '/me' && (k.refused ?? 0) >= MAX_REFUSED) throw new Error(refusedText(id));
+  if (u.pathname !== '/me' && (k.refused ?? 0) >= MAX_REFUSED) throw new SignInNeeded(refusedText(id));
   const code = await keychain.get(account(id));
-  if (!code) throw new Error(L(`钥匙串中没有${b.name()}的${b.code()}，请重新填写。`, `The Keychain has no ${b.code()} for ${b.name()}: put it in again.`));
+  if (!code) throw new SignInNeeded(tr('mailbox.theKeychainHasNo', { code: b.code(), name: b.name() }));
   // Only while it is still the same mailbox: the user may have replaced or removed it meanwhile.
   const note = (refused: number) => { const now = kept(id); if (now?.address === k.address && (now.refused ?? 0) !== refused) kv.set(KEY(id), { address: now.address, ...(refused ? { refused } : {}) } satisfies Kept); };
   try {

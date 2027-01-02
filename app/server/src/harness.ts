@@ -3,10 +3,14 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { HarnessVersion } from '@ws/shared';
 import { config } from './config.ts';
+import { harnessScript } from './core/workspaceScript.ts';
 import { db, now } from './db.ts';
-import { L } from './i18n.ts';
+import { tr } from './i18n.ts';
 import { run } from './sh.ts';
 import { sessionRole } from './templates.ts';
+import { logger } from './core/log.ts';
+
+const log = logger('harness');
 
 /*
  * Harness version: what drove a task session, so a result can later be compared by version.
@@ -55,12 +59,12 @@ export function overrideHash(): string {
 }
 
 /**
- * The workspace part of the version. The workspace's own script decides it when the worktree has one, so LazyWhale,
+ * The workspace part of the version. The workspace's own script (the base branch's, core/workspaceScript.ts) decides it, so LazyWhale,
  * the review stamp and the land check name the same version; else the commit the worktree was cut from.
  */
 async function workspaceCommit(cwd: string): Promise<string> {
-  const script = join(cwd, '.claude/scripts/harness-version');
-  if (existsSync(script)) {
+  const script = await harnessScript(cwd);
+  if (script) {
     const r = await run(script, ['--repo', cwd], { timeoutMs: 15_000 }).catch(() => null);
     if (r && r.code === 0 && r.stdout.trim()) return r.stdout.trim().split('\n')[0]!;
   }
@@ -96,11 +100,11 @@ export async function stamp(task: string, session: string, cwd: string): Promise
     if (before !== h.id) {
       db.prepare('UPDATE tasks SET harness = ? WHERE id = ?').run(h.id, task);
       const { taskEvent } = await import('./tasks.ts');
-      taskEvent(task, 'state', before ? L(`Harness 版本有变化：${h.id}`, `Harness version changed: ${h.id}`) : L(`Harness 版本：${h.id}`, `Harness version: ${h.id}`), label(h));
+      taskEvent(task, 'state', before ? tr('harness.harnessVersionChanged', { id: h.id }) : tr('harness.harnessVersion', { id: h.id }), label(h));
     }
     return h;
   } catch (e) {
-    console.error('[harness] stamp failed', task, String(e));
+    log.error(`stamp failed for ${task}`, e);
     return null;
   }
 }

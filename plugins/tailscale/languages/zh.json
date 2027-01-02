@@ -1,0 +1,12 @@
+{
+  "$language": {
+    "name": "简体中文",
+    "english": "Simplified Chinese",
+    "locale": "zh-CN"
+  },
+  "couldNotConnect": "Tailscale 没有连上：{message}",
+  "couldNotOpen": "打不开 Tailscale，请到「应用程序」文件夹里自己打开。",
+  "httpsIsNotReady": "你的 Tailscale 网络还没有开启 HTTPS",
+  "manifest.description": "通过 Tailscale 在手机上用懒鲸，在哪里都可以。只有你自己的设备打得开，互联网上打不开。",
+  "manifest.displayName": "远程访问"
+}

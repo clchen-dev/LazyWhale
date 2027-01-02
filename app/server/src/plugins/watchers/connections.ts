@@ -1,138 +1,159 @@
-import type { AppConnect, AppConnection, ConnectionTest, ConnectorHealth, SignalSource, WatchHealth } from '@ws/shared';
+import type { AppConnect, AppConnection, AppSetup, ConnectionTest, ConnectorHealth, WatchHealth, WatchId } from '@ws/shared';
+import type { Text } from '@lazywhale/plugin-sdk';
 import { connectorOn, whoAt } from '../../core/appConnectors.ts';
+import { type App, appOf, apps, needed, readsOf } from '../../core/connectorList.ts';
+import { needsSetup, setupOf } from '../../core/filledIn.ts';
 import { boxAddress, isBox } from '../../core/mailbox.ts';
-import { config } from '../../config.ts';
-import { L } from '../../i18n.ts';
-import { getSettings } from '../../settings.ts';
-import { accountOf, rememberAccount } from '../../signals/accounts.ts';
-import { checkConnectors, type ConnectorId } from '../../signals/connectors.ts';
-import { via as jiraVia } from '../../signals/jira.ts';
-import { slackViaApi } from '../../signals/slackApi.ts';
+import { tr, pick } from '../../i18n.ts';
+import { changed } from '../../bus.ts';
+import { accountOf, failedOf, rememberAccount, rememberFailure } from '../../signals/accounts.ts';
+import { blocks, checkConnectors, CONNECTOR_SETTINGS_URL, connectorHealth, type ConnectorId, RECHECK_MS } from '../../signals/connectors.ts';
+import { lookAgain, watched } from './watchers.ts';
+import { claudeConnector, type Way, wayOf } from './ways.ts';
 
 /*
- * The Connections page: one row per app, made from the watchers' health and the connector checks,
- * and a test that asks the app itself. It only reads; the ways to connect are the ones the readers use (app/server/src/signals).
+ * The Connectors page (docs/CONNECTORS.md): one row per sign-in, as the plugins declare them (core/connectorList.ts), made from the
+ * connector checks and the watchers' health,
+ * and a test that asks the app itself. A sign-in may bring several things (Atlassian: Jira and Confluence). Whether it can
+ * be reached does not depend on whether the message watcher looks at it (watches.ts). It only reads; the ways to connect
+ * are the ones the readers use (app/server/src/signals).
  */
 
-type Via = AppConnection['via']['kind'];
-interface App {
-  id: SignalSource;
-  name: string;
-  via(): Promise<Via>;
-  /** The claude.ai connector it is read through when `via` says claude. */
-  connector?: ConnectorId;
-  /** A plugin reads it (plugins/<id>). */
-  plugin?: true;
-  reads(): string[];
-  /** The user connects it on the page, with an address and a code. */
-  connect?(): AppConnect;
-  /** Asks the app who we are there, without Claude. Throws with the reason. */
-  whoami?(signal: AbortSignal): Promise<string>;
-}
+/** The address-and-code form of an app that is connected on the page, in the page's language. */
+const formOf = (a: App): AppConnect | null => a.form && { example: a.form.example, code: say(a.form.code), url: a.form.url, steps: a.form.steps.map(say) };
+const say = (t: Text) => pick(t);
 
-const atlassianVia = async (): Promise<Via> => ((await jiraVia()) === 'api' ? 'token' : 'claude');
-const APPS: App[] = [
-  {
-    id: 'github', name: 'GitHub', plugin: true, via: async () => 'gh',
-    reads: () => [L('请你评审的 PR', 'Pull requests that ask for your review'), L('提到你、指派给你的内容，以及你自己 PR 上的动态', 'Mentions, assignments and activity on your own pull requests')],
-    whoami: (signal) => whoAt('github', signal),
-  },
-  {
-    id: 'slack', name: 'Slack', plugin: true, connector: 'slack', via: async () => ((await slackViaApi()) ? 'token' : 'claude'),
-    reads: () => [L('发给你的私信和 @你的消息', 'Direct messages and mentions of you'),
-      ...(config.signals.slackChannels.length ? [L(`${config.signals.slackChannels.length} 个关注的频道`, `${config.signals.slackChannels.length} watched ${config.signals.slackChannels.length === 1 ? 'channel' : 'channels'}`)] : [])],
-    whoami: (signal) => whoAt('slack', signal),
-  },
-  { id: 'gmail', name: 'Gmail', plugin: true, connector: 'gmail', via: async () => 'claude', reads: () => [L('需要你查看或回复的邮件', 'Mail that needs you to read or answer it')] },
-  {
-    id: 'mygmail', get name() { return L('个人 Gmail', 'Personal Gmail'); }, plugin: true, via: async () => 'code',
-    reads: () => [L('收件箱中需要你查看或回复的邮件，不含推广、社交和自动发送的邮件', 'Mail in the inbox that needs you to read or answer it; not promotions, social or automatic mail')],
-    connect: () => ({
-      example: 'name@gmail.com', code: L('应用专用密码', 'App password'), url: 'https://myaccount.google.com/apppasswords',
-      steps: [L('Google 账号需要先开启两步验证。', 'Your Google account needs 2-Step Verification on.'), L('打开应用专用密码页面，新建一个，名称任意。', 'Open the app passwords page and make a new one, with any name.'), L('将得到的 16 位密码填在下方。它不是你的 Google 密码，随时可以在同一页面删除。', 'Put the 16 letters it shows in below. It is not your Google password, and you can delete it on the same page at any time.')],
-    }),
-    whoami: (signal) => whoAt('mygmail', signal),
-  },
-  {
-    id: 'qqmail', get name() { return L('QQ 邮箱', 'QQ Mail'); }, plugin: true, via: async () => 'code',
-    reads: () => [L('收件箱中需要你查看或回复的邮件，不含自动发送的邮件', 'Mail in the inbox that needs you to read or answer it; not automatic mail')],
-    connect: () => ({
-      example: 'name@qq.com', code: L('授权码', 'Authorization code'), url: 'https://mail.qq.com/',
-      steps: [L('登录网页版 QQ 邮箱，进入 设置 → 账号与安全 → 安全设置。', 'Sign in to QQ Mail on the web and go to 设置 → 账号与安全 → 安全设置 (Settings, Account and security).'), L('开启 POP3/IMAP/SMTP 服务，生成授权码。', 'Turn on the POP3/IMAP/SMTP service (开启) and make an authorization code (生成授权码).'), L('将授权码填在下方。它不是你的 QQ 密码；修改 QQ 密码后需要重新生成。', 'Put the code in below. It is not your QQ password; after a change of the QQ password you need a new one.')],
-    }),
-    whoami: (signal) => whoAt('qqmail', signal),
-  },
-  {
-    id: 'jira', name: 'Jira', plugin: true, connector: 'atlassian', via: atlassianVia,
-    reads: () => [L('指派给你的工单及其变化', 'Tickets assigned to you and what changes on them'), L('提到你的评论', 'Comments that mention you')],
-    whoami: (signal) => whoAt('jira', signal),
-  },
-  {
-    id: 'confluence', name: 'Confluence', plugin: true, connector: 'atlassian', via: atlassianVia,
-    reads: () => [L('提到你的页面和评论', 'Pages and comments that mention you')],
-    whoami: (signal) => whoAt('confluence', signal),
-  },
-];
-export const isApp = (id: string): id is SignalSource => APPS.some((a) => a.id === id);
-
-const VIA: Record<Via, () => string> = {
-  gh: () => L('使用这台 Mac 上已登录的 gh', "This Mac's own gh login"),
-  token: () => L('使用 API token 直接连接', 'An API token, directly'),
-  claude: () => L('通过 Claude 连接', 'Through Claude'),
-  code: () => L('直接连接邮箱，只读', 'The mailbox itself, read only'),
+const VIA: Record<Way, () => string> = {
+  cli: () => tr('connections.itsOwnProgramOn'),
+  oauth: () => tr('connections.signedInOnIts'),
+  own: () => tr('connections.itsPluginConnectsIt'),
+  token: () => tr('connections.anApiTokenDirectly'),
+  claude: () => tr('connections.throughClaude'),
+  code: () => tr('connections.theMailboxItselfRead'),
 };
+/** Where there is more to say about one app than its way. */
+const VIA_APP: Record<string, () => string> = { github: () => tr('connections.thisMacsOwnGh') };
 /** What gh says when nobody is signed in. */
 const NO_GH = /gh auth login|not logged in/i;
-const sourcesOf = (id: SignalSource) => (id === 'slack' ? ['slack', 'channels'] : [id]);
+/** What it says when this Mac has no gh at all. */
+const NO_PROGRAM = /spawn gh ENOENT/;
+const GH_URL = 'https://cli.github.com';
+
+interface RowState {
+  /** What each part brings is on (its plugin) and looked at (the message watcher). */
+  parts: AppConnection['parts'];
+  account: string | null;
+  /** The last check of the claude.ai connector, for an app read through Claude. */
+  conn?: ConnectorHealth | null;
+  /** Why the last test failed, for one nobody looks at. */
+  failed?: string | null;
+  connect?: AppConnect | null;
+  /** A mailbox: whether an address was given. */
+  connected?: boolean;
+  /** What it has to know about the user. */
+  setup?: AppSetup[];
+}
 
 /** One app's row from what is known about it. `health`: every watcher's. */
-export function rowOf(app: Pick<App, 'id' | 'name' | 'reads'>, via: Via, health: WatchHealth[], o: { pluginOff?: boolean; on: boolean; account: string | null; connect?: AppConnect | null; connected?: boolean }): AppConnection {
-  const mine = health.filter((h) => sourcesOf(app.id).includes(h.source) && h.state !== 'off');
-  const conn: ConnectorHealth | null = via === 'claude' ? mine.find((h) => h.connector)?.connector ?? null : null;
+export function rowOf(app: { id: string; name: string; category: App['category'] }, via: Way, health: WatchHealth[], o: RowState): AppConnection {
+  const sources = o.parts.map((p) => p.id), all = health.filter((h) => sources.includes(h.source)), mine = all.filter((h) => h.state !== 'off');
+  const conn = via === 'claude' ? o.conn ?? null : null;
   const down = mine.find((h) => h.state === 'down'), retrying = mine.find((h) => h.state === 'retrying'), note = mine.find((h) => h.error);
-  const signedOut = conn?.state === 'auth' || (via === 'gh' && NO_GH.test((down ?? retrying)?.error ?? ''));
-  const state: AppConnection['state'] = o.pluginOff ? 'off' : o.connected === false ? 'none' : !o.on ? 'paused' : signedOut || conn?.state === 'missing' || down ? 'bad' : retrying ? 'retrying' : mine.some((h) => h.lastOkAt) ? 'ok' : 'starting';
-  const live = state !== 'off' && state !== 'paused' && state !== 'none';
-  const raw = !live ? null : conn && (conn.state === 'missing' || conn.state === 'auth') ? conn.text : (down ?? retrying ?? note)?.error ?? null;
-  const plain = state === 'off' ? L('它的插件已关闭，请在 设置 → 插件 中开启', 'Its plugin is off; turn it on in Settings → Plugins') : !live ? null
-    : signedOut ? L('未登录，或登录已过期', 'Not signed in, or the login ran out')
-      : conn?.state === 'missing' ? L('尚未在 Claude 中添加这个应用', 'This app is not added in Claude yet')
-        : state === 'bad' ? L('无法连接，正在持续重试', 'Cannot reach it; still trying')
-          : state === 'retrying' ? L('上次读取失败，稍后重试', 'The last look failed; it tries again soon') : raw;
+  const failed = mine.length || conn ? null : o.failed ?? null;
+  // Only the looks need it: an app nobody watches is as connected as it was, and tasks can use it.
+  const asks = o.parts.some((p) => p.on && p.watched) && !!o.setup?.some((x) => !x.value);
+  const noProgram = app.id === 'github' && NO_PROGRAM.test((down ?? retrying)?.error ?? failed ?? '');
+  const signedOut = conn?.state === 'auth' || mine.some((h) => h.problem === 'sign-in') || (app.id === 'github' && NO_GH.test((down ?? retrying)?.error ?? failed ?? ''));
+  const missing = conn?.state === 'missing', waits = mine.some((h) => h.problem === 'rate-limit');
+  const known = mine.some((h) => h.lastOkAt) || (!mine.length && (conn ? conn.state === 'ok' : !!o.account || all.some((h) => h.lastOkAt)));
+  const state: AppConnection['state'] = !o.parts.some((p) => p.on) ? 'off'
+    // One nobody asks for messages is simply not connected yet; one that is looked at is in trouble.
+    : o.connected === false || (missing && !mine.length) ? 'none'
+      : noProgram || (!signedOut && !missing && asks) ? 'setup'
+      : signedOut || missing || down || failed ? 'bad' : retrying ? 'retrying' : known ? 'ok' : 'starting';
+  const live = state !== 'off' && state !== 'none' && state !== 'setup';
+  const raw = !live ? null : conn && (missing || conn.state === 'auth') ? conn.text : (down ?? retrying ?? note)?.error ?? failed;
+  const plain = state === 'off' ? tr('common.itsPluginIsOff')
+    : state === 'none' ? (missing ? tr('connections.addItInClaudes') : null)
+      : state === 'setup' ? (noProgram ? tr('connections.ghIsNotInstalled') : tr('connections.fillInBelow', { what: o.setup!.filter((x) => !x.value).map((x) => x.title).join(tr('common.and')) }))
+      : signedOut ? tr('connections.notSignedInOr')
+        : missing ? tr('connections.thisAppIsNot')
+          : failed ? tr('connections.theLastTestDid')
+            : state === 'bad' ? tr('connections.cannotReachItStill')
+              : state === 'retrying' && waits ? tr('connections.itAskedToBe')
+                : state === 'retrying' ? tr('connections.theLastLookFailed') : raw;
   const broken = state === 'bad' || state === 'retrying';
-  const ok = (live ? mine : health.filter((h) => sourcesOf(app.id).includes(h.source))).map((h) => h.lastOkAt).filter((x): x is string => !!x).sort();
+  const ok = (mine.length ? mine : all).map((h) => h.lastOkAt).filter((x): x is string => !!x).sort();
   return {
-    id: app.id, name: app.name, state, account: o.account, via: { kind: via, text: VIA[via]() }, text: plain, detail: raw === plain ? null : raw,
-    fixUrl: broken ? conn?.fixUrl ?? null : null,
-    fixCommand: broken ? conn?.fixCommand ?? (via === 'gh' && signedOut ? 'gh auth login' : null) : null,
-    // Slack is as fresh as its older look.
-    lastOkAt: state === 'none' ? null : ok[0] ?? null, connect: o.connect ?? null, reads: app.reads(),
-    looks: mine.map((h) => ({ source: h.source, label: h.label, running: h.running, lastOkAt: h.lastOkAt, nextAt: h.nextAt, everyMs: h.everyMs, minMs: h.minMs ?? null, maxMs: h.maxMs ?? null })),
+    id: app.id, name: app.name, category: app.category, state, signedOut: live && state === 'bad' && signedOut, account: o.account, via: { kind: via, text: (VIA_APP[app.id] ?? VIA[via])() }, text: plain, detail: raw === plain ? null : raw,
+    fixUrl: noProgram ? GH_URL : broken || missing ? conn?.fixUrl ?? null : null,
+    fixCommand: noProgram ? 'gh auth login' : broken ? conn?.fixCommand ?? (app.id === 'github' && signedOut ? 'gh auth login' : null) : null,
+    // As fresh as the older of its looks.
+    lastOkAt: state === 'none' ? null : ok[0] ?? null, connect: o.connect ?? null, setup: o.setup ?? [], parts: o.parts,
+    manageUrl: via === 'claude' && live ? CONNECTOR_SETTINGS_URL : null,
   };
 }
 
+/** Every sign-in, in the page's order. */
 export async function listConnections(health: WatchHealth[]): Promise<AppConnection[]> {
-  const channels = getSettings().channels ?? {};
-  return Promise.all(APPS.map(async (a) => {
-    const via = await a.via(), box = isBox(a.id) ? { account: boxAddress(a.id), connected: !!boxAddress(a.id), connect: a.connect!() } : null;
-    return rowOf(a, via, health, { pluginOff: !!a.plugin && !connectorOn(a.id), on: channels[a.id] !== false, account: accountOf(a.id, via), ...box });
+  const conns = connectorHealth();
+  return Promise.all(apps().filter((a) => a.parts.length).map(async (a) => {
+    const via = await wayOf(a), first = a.parts[0]!.source, c = claudeConnector(a.id);
+    const box = isBox(a.id) ? { account: boxAddress(a.id), connected: !!boxAddress(a.id), connect: formOf(a) } : null;
+    const named = a.parts.filter((p) => p.source === p.id).length > 1;
+    const parts = a.parts.filter((p) => needed(p) !== 0).map((p) => ({ id: p.id, title: say(p.title), named, reads: readsOf(p).map(say), on: connectorOn(p.id), watched: !!p.watch && watched(p.id) }));
+    return rowOf({ id: a.id, name: say(a.title), category: a.category }, via, health, { parts, account: accountOf(first, via), conn: c ? conns[c] ?? null : null, failed: failedOf(first, via), setup: setupOf(a), ...box });
   }));
 }
 
+/**
+ * The watchers check the connectors they read through before a look. Others are checked when the page is opened: one
+ * nobody looks at now (never checked, not in order a while ago, or a day old), and one whose looks stopped because the
+ * login ran out, so that signing in again is noticed. It costs no model call. Waits for nothing.
+ */
+const DAY = 86_400_000;
+export async function checkUnwatched(check = checkConnectors): Promise<void> {
+  const conns = connectorHealth(), ids: ConnectorId[] = [];
+  for (const a of apps()) {
+    const id = claudeConnector(a.id);
+    if (!id || !a.parts.some((p) => connectorOn(p.id)) || await wayOf(a) !== 'claude') continue;
+    const c = conns[id], age = c ? Date.now() - Date.parse(c.checkedAt) : Infinity;
+    if (a.parts.some((p) => watched(p.id)) && !needsSetup(a.id) && !blocks(c)) continue;
+    if (age > (c?.state === 'ok' ? DAY : RECHECK_MS)) ids.push(id);
+  }
+  if (!ids.length) return;
+  const after = await check(ids);
+  for (const id of ids) if (after[id]?.state === 'ok') lookAgain(id);
+  changed('signal-watch');
+}
+
 /** Asks the app itself whether we are signed in, and as whom. Never throws: a reason is an answer. */
-export async function testConnection(id: SignalSource, by: { check: typeof checkConnectors; whoami?: App['whoami'] } = { check: checkConnectors }): Promise<ConnectionTest> {
-  const app = APPS.find((a) => a.id === id)!;
+export async function testConnection(id: string, by: { check: typeof checkConnectors; whoami?: (signal: AbortSignal, source: WatchId) => Promise<string> } = { check: checkConnectors }): Promise<ConnectionTest> {
+  const app = appOf(id)!, first = app.parts[0]!.source;
+  let via: Way | null = null;
   try {
-    const via = await app.via();
-    if (via === 'claude') {
-      const c = (await by.check([app.connector!]))[app.connector!]!;
+    via = await wayOf(app);
+    const claude = via === 'claude' ? claudeConnector(app.id) : null;
+    if (claude) {
+      const c = (await by.check([claude]))[claude]!;
+      if (c.state === 'ok') lookAgain(app.id);
+      changed('signal-watch');
       return { ok: c.state === 'ok', text: c.text, account: null };
     }
-    const account = await (by.whoami ?? app.whoami!)(AbortSignal.timeout(20_000));
-    rememberAccount(id, via, account);
-    return { ok: true, text: L(`连接正常，账号是 ${account}`, `Connected as ${account}`), account };
+    const signal = AbortSignal.timeout(20_000);
+    // Each thing it brings is asked: a token may open one and not the other. Slack's two are one.
+    const ask = [...new Set(app.parts.filter((p) => connectorOn(p.id)).map((p) => p.source))];
+    const names = await Promise.all((ask.length ? ask : [first]).map(async (src) => {
+      try { return await (by.whoami ?? ((s: AbortSignal, x: WatchId) => whoAt(x, s)))(signal, src); }
+      catch (e) { throw new Error(ask.length > 1 ? `${say(app.parts.find((p) => p.id === src)!.title)}: ${(e as Error).message}` : (e as Error).message); }
+    }));
+    const account = names[0]!;
+    rememberAccount(first, via, account);
+    lookAgain(app.id);
+    return { ok: true, text: tr('connections.connectedAs', { account }), account };
   } catch (e) {
     const why = (e as Error).message;
-    return { ok: false, text: NO_GH.test(why) ? L('未登录：请在终端运行 gh auth login', 'Not signed in: run gh auth login in a terminal') : why, account: null };
+    if (via) rememberFailure(first, via, why);
+    return { ok: false, text: NO_PROGRAM.test(why) ? tr('connections.ghIsNotInstalled') : NO_GH.test(why) ? tr('connections.notSignedInRun') : why, account: null };
   }
 }

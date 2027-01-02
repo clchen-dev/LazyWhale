@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { definePlugin, PluginError, type FileIn } from '@lazywhale/plugin-sdk';
 import type { DictEntry, VoiceEngine } from '@lazywhale/voice-contract';
-import { L, onTask, use } from './host.ts';
+import { tr, onTask, use } from './host.ts';
 import * as voice from './voice.ts';
 import * as dict from './voiceDict.ts';
 import * as rec from './voiceRecordings.ts';
@@ -19,7 +19,9 @@ export default definePlugin({
   activate(ctx) {
     use(ctx);
     const on = ctx.commands.handle;
-    on('status', () => voice.voiceStatus());
+    voice.dropLeftovers();
+    on('status', () => voice.tellHealth());
+    voice.tellHealth();
     // A recording started: the recognizer loads its model while you talk, or LazyWhale starts to download it.
     on('warm', () => { voice.warmUp(); return { ok: true, install: qwenInstall() }; });
     // Download Qwen3-ASR now (Settings), also right after a failure.
@@ -29,15 +31,15 @@ export default definePlugin({
     ctx.on('settings', () => {
       const before = engine;
       engine = ctx.settings.get<VoiceEngine>('voiceEngine');
-      if (before === engine) return;
-      if (engine === 'qwen') installQwen(true); else { stopInstall(); releaseQwen(); }
+      if (before !== engine) { if (engine === 'qwen') installQwen(true); else { stopInstall(); releaseQwen(); } }
+      voice.tellHealth();
     });
 
     // The voice dictionary: its state, its entries (the draft or the list in use), building a new draft, saving after review.
     on('dictionary', () => dict.dictStatus());
     on<Args>('entries', (a) => dict.dictEntries(which(a)));
     on('build', () => {
-      if (dict.dictStatus().build.state === 'running') throw new PluginError(L('正在建立中', 'A build is already running'), 409);
+      if (dict.dictStatus().build.state === 'running') throw new PluginError(tr('aBuildIsAlready'), 409);
       void dict.buildDraft().then(() => ctx.changed());
       return { ok: true };
     });
@@ -52,20 +54,20 @@ export default definePlugin({
     });
 
     on<FileIn>('transcribe', async (f, { signal }) => {
-      if (f.bytes < 200) throw new PluginError(L('没有收到录音', 'No recording received'));
+      if (f.bytes < 200) throw new PluginError(tr('noRecordingReceived'));
       const audio = readFileSync(f.file);
       return voice.transcribe(audio, f.type, await onTask(f.query.task), signal).catch(naming);
     });
     on<Args>('polish', async (a, { signal }) => {
       const text = str(a.text).trim();
-      if (!text) throw new PluginError(L('没有需要优化的文字', 'No text to polish'));
+      if (!text) throw new PluginError(tr('noTextToPolish'));
       return voice.polish(text, await onTask(a.task), a.target === 'terminal' || a.target === 'draft' ? a.target : 'chat', signal, str(a.id) || undefined);
     });
     // The recordings kept on this Mac: the list, one's audio (to play it), and recognizing one again.
     on('recordings', () => rec.listRecordings());
     on<Args>('audio', (a) => {
       const r = rec.recordingFile(str(a.id));
-      if (!r) throw new PluginError(L('这段录音已不存在', 'That recording is no longer kept'), 404);
+      if (!r) throw new PluginError(tr('thatRecordingIsNo'), 404);
       return { file: r.file, type: r.mime };
     });
     // You inserted your own correction of the text: kept, and the dictionary learns the mishearing it fixed.

@@ -4,7 +4,7 @@ import { isAbsolute, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { FileIn, FileOut } from '@lazywhale/plugin-sdk';
-import { L } from '../i18n.ts';
+import { tr } from '../i18n.ts';
 import { incomingDir, runCommand } from './extensions.ts';
 import { pluginFail, whileWanted } from './http.ts';
 
@@ -30,7 +30,7 @@ export function pluginRoutes(app: FastifyInstance) {
       const f = await runCommand(id, name, words(req.query), whileWanted(reply), 'out') as FileOut | null;
       if (!f || typeof f.file !== 'string' || !isAbsolute(f.file) || !MEDIA.test(f.type)) throw Object.assign(new Error(`${id}: ${name} gave no image, audio or video file`), { code: 502 });
       const st = await stat(f.file).catch(() => null);
-      if (!st?.isFile()) throw Object.assign(new Error(L('这个文件已不存在', 'That file is no longer there')), { code: 404 });
+      if (!st?.isFile()) throw Object.assign(new Error(tr('pluginRoutes.thatFileIsNo')), { code: 404 });
       if (st.size > MAX_FILE) throw Object.assign(new Error(`${id}: the file is over ${MAX_FILE / 2 ** 20} MB`), { code: 502 });
       const tag = `"${st.size.toString(36)}-${Math.round(st.mtimeMs).toString(36)}"`;
       // An SVG opened on its own could run a script as LazyWhale's page: the sandbox does not let it.
@@ -42,7 +42,7 @@ export function pluginRoutes(app: FastifyInstance) {
 
   app.post('/api/plugins/:id/file/:name', async (req, reply) => {
     const { id, name } = req.params as At;
-    if (!Buffer.isBuffer(req.body) || !req.body.length) return reply.code(400).send({ error: L('没有收到文件', 'No file received') });
+    if (!Buffer.isBuffer(req.body) || !req.body.length) return reply.code(400).send({ error: tr('common.noFileReceived') });
     let file: string | null = null;
     try {
       const dir = incomingDir(id);

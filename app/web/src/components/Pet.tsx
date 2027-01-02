@@ -98,8 +98,8 @@ const readMs = (text: string) => Math.round(Math.min(6500, Math.max(3000, 1900 +
 export const tomorrowMorning = (from = new Date()) => { const d = new Date(from); d.setDate(d.getDate() + 1); d.setHours(7, 0, 0, 0); return d.toISOString(); };
 
 /** The pet's look in the reader's language: its name ("LazyWhale" / "懒鲸") and description. */
-export function lookName(p: PetInfo, lang: string) { return p.names[lang as 'en' | 'zh'] ?? p.name; }
-export function lookDescription(p: PetInfo, lang: string) { return p.descriptions[lang as 'en' | 'zh'] ?? p.description; }
+export function lookName(p: PetInfo, lang: string) { return p.names[lang] ?? p.names.en ?? p.name; }
+export function lookDescription(p: PetInfo, lang: string) { return p.descriptions[lang] ?? p.descriptions.en ?? p.description; }
 
 /** One short move: a CSS move by name, with frames played meanwhile (a gesture's, or a state's on entry). */
 interface Move { name: string; frames?: string[]; fps: number; ms: number }
@@ -121,7 +121,7 @@ function useFrames(frames: string[] | undefined, fps: number): string | null {
 function useLines(pet: PetInfo | null, lang: string) {
   const recent = useRef<string[]>([]);
   return useCallback((key: PetSayKey): string | null => {
-    const lines = pet?.say[lang as 'en' | 'zh']?.[key] ?? pet?.say.en?.[key] ?? [];
+    const lines = pet?.say[lang]?.[key] ?? pet?.say.en?.[key] ?? [];
     if (!lines.length) return null;
     const fresh = lines.filter((l) => !recent.current.includes(l));
     const from = fresh.length ? fresh : lines;
@@ -413,42 +413,42 @@ export function Pet({ mode = 'page' }: { mode?: 'page' | 'desktop' }) {
   return (
     <div ref={box} className={`pet-wrap ${desktop ? 'desktop' : ''} ${above ? 'up' : 'down'}`} style={style}>
       {bubble && !open && (
-        <button type="button" className={`pet-bubble ${bubble.answer ? 'answer' : ''}`} onClick={() => { setOpen(true); setBubble(null); }} onPointerEnter={() => hover(true)} onPointerLeave={() => hover(false)} title={tr('前往', 'Open')}>
-          {bubble.answer && <b>{tr('LazyWhale', 'LazyWhale')} · </b>}<span>{bubble.text}</span>
+        <button type="button" className={`pet-bubble ${bubble.answer ? 'answer' : ''}`} onClick={() => { setOpen(true); setBubble(null); }} onPointerEnter={() => hover(true)} onPointerLeave={() => hover(false)} title={tr('common.open')}>
+          {bubble.answer && <b>{tr('common.lazywhale')} · </b>}<span>{bubble.text}</span>
         </button>
       )}
       {open && (
-        <div className="pet-panel" role="dialog" aria-label={tr('和 LazyWhale 对话', 'Talk to LazyWhale')} onPointerEnter={() => hover(true)} onPointerLeave={() => hover(false)}>
+        <div className="pet-panel" role="dialog" aria-label={tr('pet.talkToLazywhale')} onPointerEnter={() => hover(true)} onPointerLeave={() => hover(false)}>
           <header className="pet-panel-h">
-            <b>{tr('LazyWhale', 'LazyWhale')}</b><span className="grow" />
-            <button type="button" className="plainbtn dim" aria-label={tr('关闭', 'Close')} onClick={() => setOpen(false)}>✕</button>
+            <b>{tr('common.lazywhale')}</b><span className="grow" />
+            <button type="button" className="plainbtn dim" aria-label={tr('common.close')} onClick={() => setOpen(false)}>✕</button>
           </header>
-          {lastWhale && <div className="pet-last small"><span className="dim">{tr('LazyWhale 刚说：', 'LazyWhale said: ')}</span>{lastMd}</div>}
-          <ReplyBox draft="pet" className="wide" minRows={3} autoFocus placeholder={tr('和 LazyWhale 说点什么…', 'Tell LazyWhale…')} onSend={(t) => send(t)} />
+          {lastWhale && <div className="pet-last small"><span className="dim">{tr('pet.lazywhaleSaid')}</span>{lastMd}</div>}
+          <ReplyBox draft="pet" className="wide" minRows={3} autoFocus placeholder={tr('pet.tellLazywhale')} onSend={(t) => send(t)} />
           <div className="pet-actions">
-            <button type="button" className="btn small" onClick={() => go('now')}>{tr('待处理', 'Waiting')}{queue ? ` · ${queue}` : ''}</button>
-            <button type="button" className="btn small" onClick={() => go('signals')}>{tr('收件箱', 'Inbox')}</button>
-            <button type="button" className="btn small" onClick={() => go('chat')}>{tr('完整对话', 'Full chat')}</button>
+            <button type="button" className="btn small" onClick={() => go('now')}>{tr('common.waiting')}{queue ? ` · ${queue}` : ''}</button>
+            <button type="button" className="btn small" onClick={() => go('signals')}>{tr('common.inbox')}</button>
+            <button type="button" className="btn small" onClick={() => go('chat')}>{tr('pet.fullChat')}</button>
           </div>
         </div>
       )}
       {menu && (
         <div className="pet-menu" role="menu" onPointerEnter={() => hover(true)} onPointerLeave={() => hover(false)}>
-          <button type="button" role="menuitem" onClick={() => hideUntil(new Date(now() + 3600_000).toISOString(), tr('LazyWhale 会隐藏一小时；在 设置 → 宠物 中可以随时叫它回来', 'LazyWhale is hidden for an hour; Settings → Pets brings it back now'))}>{tr('隐藏一小时', 'Hide for an hour')}</button>
-          <button type="button" role="menuitem" onClick={() => hideUntil(tomorrowMorning(), tr('LazyWhale 今天先隐藏，明早 7 点回来；在 设置 → 宠物 中可以随时叫它回来', 'LazyWhale is hidden for today, back at 7:00 tomorrow; Settings → Pets brings it back now'))}>{tr('今天先隐藏', 'Hide for today')}</button>
+          <button type="button" role="menuitem" onClick={() => hideUntil(new Date(now() + 3600_000).toISOString(), tr('pet.lazywhaleIsHiddenFor'))}>{tr('common.hideForAnHour')}</button>
+          <button type="button" role="menuitem" onClick={() => hideUntil(tomorrowMorning(), tr('pet.lazywhaleIsHiddenForToday'))}>{tr('common.hideForToday')}</button>
           {desktop
-            ? <button type="button" role="menuitem" onClick={() => { setMenu(false); void api.setSettings({ petWhere: 'page' }); }}>{tr('改为显示在页面中', 'Show it in the page instead')}</button>
-            : <button type="button" role="menuitem" onClick={() => { setMenu(false); void api.setSettings({ petWhere: 'desktop' }); }}>{tr('放到桌面上（浏览器之外）', 'Put it on the desktop (outside the browser)')}</button>}
-          {!desktop && <button type="button" role="menuitem" onClick={() => { setMenu(false); setPos({ right: 24, bottom: 24 }); store.set(POS, null); }}>{tr('回到角落', 'Back to the corner')}</button>}
-          <button type="button" role="menuitem" onClick={() => { setMenu(false); openPage('/settings/pets'); }}>{tr('更换形象和更多设置…', 'Change its look, more settings…')}</button>
+            ? <button type="button" role="menuitem" onClick={() => { setMenu(false); void api.setSettings({ petWhere: 'page' }); }}>{tr('pet.showItInThe')}</button>
+            : <button type="button" role="menuitem" onClick={() => { setMenu(false); void api.setSettings({ petWhere: 'desktop' }); }}>{tr('pet.putItOnThe')}</button>}
+          {!desktop && <button type="button" role="menuitem" onClick={() => { setMenu(false); setPos({ right: 24, bottom: 24 }); store.set(POS, null); }}>{tr('pet.backToTheCorner')}</button>}
+          <button type="button" role="menuitem" onClick={() => { setMenu(false); openPage('/settings/pets'); }}>{tr('pet.changeItsLookMore')}</button>
         </div>
       )}
       <div className="pet-stage" style={{ width: w, height: h }}>
         {!still && <span className={`pet-shadow mv-${mv}`} style={{ left: `${pet.anchor[0] * 100}%`, top: `${pet.anchor[1] * 100}%` }} aria-hidden />}
         <button
           type="button" className={`pet s-${shown} mv-${mv}${pet.pixelated ? ' pixel' : ''}`} style={{ width: w, height: h }}
-          aria-label={tr('LazyWhale：点一下和我说话', 'LazyWhale: click to talk to me')} aria-expanded={open}
-          title={tr('LazyWhale（点击说话，拖动移动位置，滚轮调整大小，长按摸摸它，右键查看更多）', 'LazyWhale (click to talk, drag to move, scroll to resize, long-press to pat, right-click for more)')}
+          aria-label={tr('pet.lazywhaleClickToTalk')} aria-expanded={open}
+          title={tr('pet.lazywhaleClickToTalkDrag')}
           onPointerDown={down} onPointerMove={drag} onPointerUp={up} onPointerCancel={cancel} onLostPointerCapture={cancel} onPointerEnter={() => { hover(true); reactToPointer(); }} onPointerLeave={() => hover(false)}
           onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen((o) => !o); } }}
           onWheel={wheel} onContextMenu={(e) => { e.preventDefault(); setMenu((m) => !m); setOpen(false); }}
@@ -457,7 +457,7 @@ export function Pet({ mode = 'page' }: { mode?: 'page' | 'desktop' }) {
         </button>
         {!still && <Marks state={shown} />}
         {/* The badge is the 等你 number itself; a conversation where someone waits moves the pet's mood, not this number. */}
-        {queue > 0 && <span className="pet-badge" aria-label={tr(`${queue} 件待处理`, `${queue} waiting on you`)}>{queue}</span>}
+        {queue > 0 && <span className="pet-badge" aria-label={tr('pet.waitingOnYou', { queue })}>{queue}</span>}
       </div>
     </div>
   );
@@ -499,15 +499,15 @@ export function PetPicker() {
   if (only && !only.problem) return <span className={`pet-thumb pet-only${only.pixelated ? ' pixel' : ''}`}><img src={only.states.idle!.frames[0]} alt={lookDescription(only, lang)} /></span>;
   return (
     <div className="pet-pick">
-      {!v ? <span className="dim small">{q.error ? errorText(q.error) : tr('读取中…', 'Loading…')}</span> : (
-        <div className="theme-cards pet-cards" role="radiogroup" aria-label={tr('LazyWhale 的形象', "LazyWhale's look")}>
+      {!v ? <span className="dim small">{q.error ? errorText(q.error) : tr('common.loading2')}</span> : (
+        <div className="theme-cards pet-cards" role="radiogroup" aria-label={tr('common.lazywhalesLook')}>
           {v.pets.map((p) => {
             const sel = inUse === p.id;
             return (
               <button key={p.id} type="button" role="radio" aria-checked={sel} disabled={busy || !!p.problem} className={`theme-card ${sel ? 'on' : ''}`} onClick={() => void save({ pet: p.id })} title={p.problem ?? lookDescription(p, lang)}>
                 <span className={`pet-thumb${p.pixelated ? ' pixel' : ''}`}>{p.states.idle && <img src={p.states.idle.frames[0]} alt="" />}</span>
-                <span className="theme-name">{lookName(p, lang)}{sel ? <span className="chip work">{tr('使用中', 'In use')}</span> : p.source === 'yours' ? <span className="chip off">{tr('自定义', 'Yours')}</span> : null}</span>
-                <span className={`ui-desc small ${p.problem ? 'bad' : 'dim'}`}>{p.problem ? tr(`无法使用：${p.problem}`, `Cannot be used: ${p.problem}`) : lookDescription(p, lang)}</span>
+                <span className="theme-name">{lookName(p, lang)}{sel ? <span className="chip work">{tr('common.inUse')}</span> : p.source === 'yours' ? <span className="chip off">{tr('common.yours')}</span> : null}</span>
+                <span className={`ui-desc small ${p.problem ? 'bad' : 'dim'}`}>{p.problem ? tr('common.cannotBeUsed', { problem: p.problem }) : lookDescription(p, lang)}</span>
               </button>
             );
           })}

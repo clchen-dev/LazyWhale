@@ -1,4 +1,4 @@
-// A tool behind a link that wants a sign-in, for app/server/test/toollogin.mts: an MCP server and, at another address, the
+// A tool behind a link that wants a sign-in, for app/server/test/sessions/toollogin.mts: an MCP server and, at another address, the
 // service that signs in (it says yes at once). `o` changes how they behave while they run.
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';

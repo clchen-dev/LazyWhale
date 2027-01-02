@@ -5,11 +5,9 @@ import { config, ME } from './config.ts';
 import { db, kv, now } from './db.ts';
 import { addResult, linksOf } from './results.ts';
 import { changed } from './bus.ts';
-import { run } from './sh.ts';
-import { L, lang } from './i18n.ts';
+import { askAi } from './core/askAi.ts';
+import { tr, LANG } from './i18n.ts';
 import { names } from './slackNames.ts';
-
-const zh = () => lang() === 'zh';
 
 /*
  * One LazyWhale, many places to talk to it. The chat on the LazyWhale page and the chat on each task's 概况 tab are the same
@@ -113,9 +111,9 @@ export async function relayReply(task: string, reply: string, cards: number, o: 
   kv.set(RELAY(task), all.filter((x) => !mine.includes(x)));
   const r = { asked: mine.map((x) => x.asked).join('\n\n'), since: mine[0]!.since, scope: mine.at(-1)!.scope };
   const pid = addChat('lazywhale', '…', { task, scope: r.scope, pending: true });
-  const more = cards ? L(`\n\n这一轮生成了 ${cards} 张卡片，请在「待处理」中查看。`, `\n\nThis turn it added ${cards} ${cards === 1 ? 'card' : 'cards'} to "Waiting".`) : '';
+  const more = cards ? tr('taskChat.thisTurnItAdded', { cards }) : '';
   try {
-    const prompt = `You are LazyWhale, ${ME}'s assistant. You passed ${ME}'s message to task ${task}'s Claude session; this is its reply. Tell ${ME} what it says in 1-4 short ${zh() ? 'Chinese' : 'English'} sentences, conclusion first: what it did or found, and anything ${ME} must decide. Keep code identifiers, PR numbers and ticket keys as they are. No filler.
+    const prompt = `You are LazyWhale, ${ME}'s assistant. You passed ${ME}'s message to task ${task}'s session; this is its reply. Tell ${ME} what it says in 1-4 short ${LANG()} sentences, conclusion first: what it did or found, and anything ${ME} must decide. Keep code identifiers, PR numbers and ticket keys as they are. No filler.
 
 ${ME} asked: ${r.asked}
 
@@ -123,14 +121,12 @@ Session's reply:
 <<<
 ${reply.slice(0, 8000)}
 >>>`;
-    const out = await run(config.claude, ['-p', '--model', config.chatModel, '--output-format', 'json', '--tools', '', '--strict-mcp-config', '--no-session-persistence',
-      '--json-schema', JSON.stringify({ type: 'object', properties: { summary: { type: 'string' } }, required: ['summary'] }), prompt], { cwd, timeoutMs: 180_000, input: '', llm: 'user' });
-    const summary = (JSON.parse(out.stdout) as { structured_output?: { summary: string } }).structured_output?.summary;
+    const { summary } = await askAi<{ summary: string }>({ prompt, schema: { type: 'object', properties: { summary: { type: 'string' } }, required: ['summary'] }, worth: 'chat', timeoutMs: 180_000, llm: 'user' });
     if (!summary) throw new Error('no summary');
     finishChat(pid, `${summary}${more}`, { detail: reply });
   } catch {
-    finishChat(pid, `${L('Agent 已回复，原文如下。', 'The session replied. Its own words are below.')}${more}`, { detail: reply });
+    finishChat(pid, `${tr('taskChat.theSessionRepliedIts')}${more}`, { detail: reply });
   }
-  if (!cards && !o.skipCard) addResult({ task, session: o.session ?? null, kind: 'reply', title: L('Claude 已回复', 'Claude replied'), body: reply, links: linksOf({ task, since: r.since, text: reply }), chatId: pid });
+  if (!cards && !o.skipCard) addResult({ task, session: o.session ?? null, kind: 'reply', title: tr('common.agentReplied'), body: reply, links: linksOf({ task, since: r.since, text: reply }), chatId: pid });
   return true;
 }

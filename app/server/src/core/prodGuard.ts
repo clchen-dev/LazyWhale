@@ -3,10 +3,10 @@ import { config } from '../config.ts';
 /*
  * No session connects to a remote production environment. Every shell command of a session passes here (a rule the
  * gate always runs) and is refused when it would reach one of the hosts named in `gate.prodHosts` (a jump server, by
- * name or alias) with a connecting tool, use such a host as a proxy jump, or fetch credentials for a remote cluster.
+ * name or alias) with a connecting tool or use such a host as a proxy jump.
  * The user runs those by hand. A mere mention of the host (a note, a doc, a grep) is fine.
- * (prodGuard.ts), where the hosts were written into the code; here they are a setting. Cluster commands themselves
- * (kubectl and friends) are refused by the gate's own hard rule already.
+ * (prodGuard.ts), where the hosts were written into the code; here they are a setting. Commands that
+ * are refused wherever they go are the user's own list (core/neverRun.ts).
  */
 
 /**
@@ -27,6 +27,5 @@ export function prodAccessReason(raw: string, hosts: string[] = config.gate.prod
     if (new RegExp(REMOTE + host, 'im').test(command)) return said(`the production host ${h}`);
     if (new RegExp(String.raw`(ProxyJump|-J)\s*=?\s*\S*(?<![\w-])${esc(h)}(?![\w-])`, 'im').test(command)) return said(`the production host ${h}`);
   }
-  if (/\b(aws\s+eks\s+update-kubeconfig|gcloud\s+container\s+clusters\s+get-credentials|az\s+aks\s+get-credentials)\b/im.test(command)) return said('a remote cluster (fetching its credentials)');
   return null;
 }

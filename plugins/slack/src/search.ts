@@ -18,8 +18,16 @@ interface Match {
   channel: { id: string; name: string; is_im?: boolean; is_mpim?: boolean; user?: string };
 }
 
+/** How far back a search goes at most, however long LazyWhale was off. */
+const MAX_DAYS = 30;
+/** Pages of 100 read at most per search. */
+export const MAX_PAGES = 10;
+/** The day to search from: two days back, or the day before the last look when that is longer ago (a weekend with the computer shut). */
+export const searchDay = (last: number | null, now = Date.now()) =>
+  new Date(Math.max(now - MAX_DAYS * 864e5, Math.min(now - 2 * 864e5, (last ?? now) - 864e5))).toISOString().slice(0, 10);
+
 /** Newest first; at most `pages` pages of 100. `full` is false when Slack had more pages than were read. */
-async function search(call: SlackCall, query: string, pages = 2, signal?: AbortSignal): Promise<Match[] & { full?: boolean }> {
+async function search(call: SlackCall, query: string, pages: number, signal?: AbortSignal): Promise<Match[] & { full?: boolean }> {
   const out: Match[] & { full?: boolean } = [];
   out.full = false;
   for (let page = 1; page <= pages; page++) {
@@ -58,18 +66,18 @@ export async function people(call: SlackCall, known: People, ids: (string | unde
 }
 
 /** The Slack rows of one poll, in the shape Claude's answer has. */
-export async function searchAll(call: SlackCall, me: string, known: People, signal?: AbortSignal): Promise<{ rows: Raw[]; present: NonNullable<LookResult['present']>; channels: Channels }> {
-  const since = new Date(Date.now() - 2 * 864e5).toISOString().slice(0, 10);
+export async function searchAll(call: SlackCall, me: string, known: People, signal?: AbortSignal, last: number | null = null): Promise<{ rows: Raw[]; present: NonNullable<LookResult['present']>; channels: Channels; cut: boolean }> {
+  const since = searchDay(last);
   const [mentions, dms, mine] = await Promise.all([
-    search(call, `<@${me}> after:${since}`, 2, signal),
-    search(call, `is:dm after:${since}`, 2, signal),
+    search(call, `<@${me}> after:${since}`, MAX_PAGES, signal),
+    search(call, `is:dm after:${since}`, MAX_PAGES, signal),
     search(call, `from:<@${me}> after:${since}`, 1, signal),
   ]);
   const tagged: [Raw['kind'], Match][] = [
     ...mentions.map((m) => ['mention', m] as [Raw['kind'], Match]),
     // is:dm also returns group DMs; a group DM only counts when it @mentions the user (search 1 has those).
     ...dms.filter((m) => m.channel.is_im).map((m) => ['dm', m] as [Raw['kind'], Match]),
-    ...mine.slice(0, 30).map((m) => ['mine', m] as [Raw['kind'], Match]),
+    ...mine.map((m) => ['mine', m] as [Raw['kind'], Match]),
   ];
   const who = await people(call, known, [...tagged.map(([, m]) => m.user), ...tagged.map(([, m]) => (m.channel.is_im ? m.channel.user : undefined))], signal);
   // Search results name their channels, and a DM's other person: the page shows those instead of the ids.
@@ -93,7 +101,7 @@ export async function searchAll(call: SlackCall, me: string, known: People, sign
     };
   });
   const present = { keys: [...new Set([...mentions, ...dms].map((m) => `${m.channel.id}/${m.ts}`))], dmFrom: completeFrom(dms), mentionFrom: completeFrom(mentions) };
-  return { rows, present, channels };
+  return { rows, present, channels, cut: !mentions.full || !dms.full };
 }
 
 /**

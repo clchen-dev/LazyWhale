@@ -2,7 +2,7 @@ import type { Connection, Health } from '@ws/shared';
 import { tr } from './i18n';
 
 /** The services in the connections panel, in its order. A connection's `of` names the one it belongs under. */
-const SERVICES: [string, string][] = [['network', 'Network'], ['github', 'GitHub'], ['slack', 'Slack'], ['gmail', 'Gmail'], ['atlassian', 'Atlassian']];
+const SERVICES: [string, string][] = [['network', ''], ['ai', ''], ['github', 'GitHub'], ['slack', 'Slack'], ['gmail', 'Gmail'], ['atlassian', 'Atlassian']];
 
 export interface ConnGroup {
   id: string;
@@ -21,7 +21,7 @@ const worst = (list: Connection[]) => list.reduce<Health['state']>((w, c) => (RA
 export function groupConnections(list: Connection[]): ConnGroup[] {
   const known = SERVICES.flatMap(([id, name]) => {
     const all = list.filter((c) => c.of === id);
-    return all.length ? [{ id, name: id === 'network' ? tr('网络', 'Network') : name, state: worst(all), own: all.find((c) => c.own) ?? null, items: all.filter((c) => !c.own) }] : [];
+    return all.length ? [{ id, name: id === 'network' ? tr('reach.internet') : id === 'ai' ? tr('reach.aiServices') : name, state: worst(all), own: all.find((c) => c.own) ?? null, items: all.filter((c) => !c.own) }] : [];
   });
   const rest = list.filter((c) => !SERVICES.some(([id]) => id === c.of));
   return [...known, ...rest.map((c) => ({ id: c.name, name: c.name, state: c.health.state, own: c, items: [] }))];

@@ -1,8 +1,9 @@
-import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
+import type { Program } from '@lazywhale/plugin-sdk';
 import type { DesktopPetState } from '@lazywhale/pets-contract';
 import { ctx } from './host.ts';
 
@@ -11,10 +12,9 @@ import { ctx } from './host.ts';
  * above every app. LazyWhale starts it, watches it and stops it, so you never manage it:
  * - It runs while the plugin is on and "Where it shows" is the desktop (settings.petWhere). Hiding it for an
  *   hour or for today keeps it running: its page shows nothing until then.
- * - One at a time: the app itself refuses a second copy (requestSingleInstanceLock), and LazyWhale keeps its process id, the
- *   process's start time and a hash of the app's files in dataDir/desktop-pet.pid, so after LazyWhale restarts it adopts the
- *   window that is still there instead of starting another. It adopts only that same process (a reused pid after a
- *   reboot is not adopted, and never signalled), and an update that changed the app's files restarts the window.
+ * - One at a time: the app itself refuses a second copy (requestSingleInstanceLock), and LazyWhale keeps which process the
+ *   window is (`ctx.programs`, `keep`), so after LazyWhale restarts it adopts the window that is still there instead of
+ *   starting another. An update that changed the app's files (`desktopBuild`, the window's tag) restarts the window.
  * - `scripts/service.sh stop` and `uninstall` end the window too (it lives in its own process).
  * - A window that exits on its own is started again after 5 s, 30 s, 2 min, then 5 min; after five exits within ten
  *   minutes it is "failed" until the setting changes or you press Try again in Settings → Pets.
@@ -26,8 +26,10 @@ import { ctx } from './host.ts';
  */
 
 const desktopDir = () => join(ctx.config.get<string>('root'), 'app', 'desktop');
-// Not in the plugin's own folder: scripts/service.sh reads it too.
-const PID_FILE = () => join(ctx.config.get<string>('dataDir'), 'desktop-pet.pid');
+/** The window's name among the plugin's programs. */
+const WINDOW = 'window';
+/** Where an older LazyWhale wrote down the window's process. */
+const OLD_PID_FILE = () => join(ctx.config.get<string>('dataDir'), 'desktop-pet.pid');
 const BACKOFF = [5000, 30_000, 120_000, 300_000];
 const GIVE_UP = 5;
 
@@ -49,7 +51,7 @@ export function electronBin(): string | null {
   return [join(at, 'dist', 'Electron.app', 'Contents', 'MacOS', 'Electron'), join(at, 'dist', 'electron')].find((f) => existsSync(f)) ?? null;
 }
 
-let installer: ChildProcess | null = null;
+let installer: Program | null = null;
 /** Why the last install failed; it is not tried again until Try again, or the setting changes. */
 let installError: string | null = null;
 const INSTALL_MS = 15 * 60_000;
@@ -58,7 +60,6 @@ const INSTALL_MS = 15 * 60_000;
 function install() {
   if (installer) return;
   const to = `${electronDir()}.new`;
-  let out = '';
   const done = (error: string | null) => {
     installer = null;
     if (!error) {
@@ -75,24 +76,20 @@ function install() {
   } catch (e) { done((e as Error).message); return; }
   // npm sits beside the node LazyWhale runs on; LAZYWHALE_NPM is a test's stand-in.
   const beside = join(dirname(process.execPath), 'npm');
-  const c = spawn(process.env.LAZYWHALE_NPM || (existsSync(beside) ? beside : 'npm'), ['ci', '--no-audit', '--no-fund'],
-    { cwd: to, env: { ...process.env, PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}` }, stdio: ['ignore', 'pipe', 'pipe'], timeout: INSTALL_MS });
+  const c = ctx.programs.start('install', process.env.LAZYWHALE_NPM || (existsSync(beside) ? beside : 'npm'), ['ci', '--no-audit', '--no-fund'],
+    { cwd: to, env: { PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}` }, timeoutMs: INSTALL_MS });
   installer = c;
-  for (const o of [c.stdout, c.stderr]) o?.on('data', (d) => { out = (out + String(d)).slice(-4000); });
-  let over = false;
-  const end = (error: string | null) => { if (over) return; over = true; if (installer === c) done(error); else rmSync(to, { recursive: true, force: true }); };
-  c.on('error', (e) => end(e.message));
-  c.on('close', (code, signal) => {
-    if (code === 0) { end(null); return; }
-    const lines = out.split('\n').map((l) => l.trim()).filter(Boolean);
-    const why = lines.find((l) => /^(Error|npm error (?!code|path|command|A complete log)\S)/.test(l)) ?? lines.at(-1) ?? '';
-    end((why.replace(/^npm error /, '').replace(/\.$/, '') || `npm stopped (${signal ?? `exit ${code}`})`).slice(0, 300));
+  void c.ended.then((e) => {
+    if (installer !== c) { if (!installer) rmSync(to, { recursive: true, force: true }); return; }
+    if (e.code === 0) { done(null); return; }
+    const lines = e.said.split('\n').map((l) => l.trim()).filter(Boolean);
+    const why = e.error ?? lines.find((l) => /^(Error|npm error (?!code|path|command|A complete log)\S)/.test(l)) ?? lines.at(-1) ?? '';
+    done((why.replace(/^npm error /, '').replace(/\.$/, '') || `npm stopped (${e.signal ?? `exit ${e.code}`})`).slice(0, 300));
   });
 }
-function stopInstall() { const c = installer; installer = null; installError = null; try { c?.kill('SIGTERM'); } catch { /* gone */ } }
-process.on('exit', () => { try { installer?.kill('SIGTERM'); } catch { /* gone */ } });
+function stopInstall() { const c = installer; installer = null; installError = null; void c?.stop(); }
 
-let child: ChildProcess | null = null;
+let child: Program | null = null;
 let adopted: number | null = null;
 let state: DesktopPetState = { state: 'off', pid: null, error: null, since: null };
 const exits: number[] = [];
@@ -103,7 +100,9 @@ const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catc
 function set(next: Partial<DesktopPetState>) {
   const was = JSON.stringify(state);
   state = { ...state, ...next };
-  if (JSON.stringify(state) !== was) ctx.changed();
+  if (JSON.stringify(state) === was) return;
+  ctx.changed();
+  ctx.health.set(state.state === 'failed' ? ctx.tr('windowKeepsStopping', { error: state.error ?? '' }) : null);
 }
 
 export const desktopPetState = (): DesktopPetState => state;
@@ -126,23 +125,21 @@ export function reconcile(at = Date.now()): DesktopPetState {
       return state;
     }
     if (running) { if (state.state !== 'running') set({ state: 'running', pid, error: null, since: new Date(at).toISOString() }); return state; }
-    // A window left by an earlier LazyWhale (it restarted): adopt it, if it is still that same process. One that runs app
-    // files an update has since changed is ended and started again, so the new main.cjs / preload.cjs (and Electron)
-    // take effect. An older pid file (the pid alone) does not say which files the window runs: restarted once too.
-    const old = readPid();
-    if (old && stillOurs(old)) {
-      if (old.build !== desktopBuild()) {
-        try { process.kill(old.pid, 'SIGTERM'); } catch { /* gone */ }
-        try { rmSync(PID_FILE(), { force: true }); } catch { /* gone */ }
+    // A window left by an earlier LazyWhale (it restarted): adopt it. One that runs app files an update has since changed
+    // is ended and started again, so the new main.cjs / preload.cjs (and Electron) take effect.
+    if (endOld()) { retryAt = at + 1500; set({ state: 'starting', pid: null, error: null }); return state; }
+    const before = ctx.programs.running(WINDOW);
+    if (before) {
+      if (before.tag !== desktopBuild()) {
+        void ctx.programs.stop(WINDOW);
         retryAt = at + 1500;
         set({ state: 'starting', pid: null, error: null });
         return state;
       }
-      adopted = old.pid;
-      set({ state: 'running', pid: old.pid, error: null, since: new Date(at).toISOString() });
+      adopted = before.pid;
+      set({ state: 'running', pid: before.pid, error: null, since: new Date(at).toISOString() });
       return state;
     }
-    if (old) { try { rmSync(PID_FILE(), { force: true }); } catch { /* gone */ } }
     const bin = electronBin();
     if (!bin) {
       if (!installError) install();
@@ -160,9 +157,6 @@ export function reconcile(at = Date.now()): DesktopPetState {
   return state;
 }
 
-/** What the pid file holds: the window's process, when it started (as `ps` prints it) and the app files it runs. */
-interface PidFile { pid: number; started: string | null; build: string | null }
-
 /** A hash of the desktop app's own files: when an update changes them, the running window is restarted. */
 export function desktopBuild(): string {
   const h = createHash('sha1');
@@ -170,51 +164,37 @@ export function desktopBuild(): string {
   return h.digest('hex').slice(0, 12);
 }
 
-const ps = (pid: number, field: 'lstart' | 'command') => {
-  try { return execFileSync('ps', ['-o', `${field}=`, '-p', String(pid)], { encoding: 'utf8', timeout: 2000 }).trim() || null; } catch { return null; }
-};
-
-function readPid(): PidFile | null {
-  let text: string;
-  try { text = readFileSync(PID_FILE(), 'utf8').trim(); } catch { return null; }
-  try {
-    const j = JSON.parse(text) as Partial<PidFile>;
-    if (Number.isInteger(j.pid) && j.pid! > 0) return { pid: j.pid!, started: j.started ?? null, build: j.build ?? null };
-  } catch { /* an older file: just the pid */ }
-  const n = Number(text);
-  return Number.isInteger(n) && n > 0 ? { pid: n, started: null, build: null } : null;
-}
-
-/** Whether the process in the pid file is still that window: the same start time, or (an older file) this app's Electron. */
-function stillOurs(p: PidFile): boolean {
-  if (!alive(p.pid)) return false;
-  if (p.started) return ps(p.pid, 'lstart') === p.started;
-  const cmd = ps(p.pid, 'command') ?? '';
-  return cmd.includes(desktopDir()) || (!!electronBin() && cmd.includes(electronBin()!));
-}
-
-function writePid(pid: number) {
-  writeFileSync(PID_FILE(), JSON.stringify({ pid, started: ps(pid, 'lstart'), build: desktopBuild() } satisfies PidFile));
+/** Ends the window of a LazyWhale that kept its process id in a file of its own (until 2027-01). */
+function endOld(): boolean {
+  let pid = NaN;
+  try { pid = Number(/\d+/.exec(readFileSync(OLD_PID_FILE(), 'utf8'))?.[0]); } catch { return false; }
+  const forget = () => { rmSync(OLD_PID_FILE(), { force: true }); return false; };
+  if (!(pid > 1) || !alive(pid)) return forget();
+  let cmd = '';
+  try { cmd = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000 }); } catch { return forget(); }
+  // The number may belong to something else by now.
+  if (!cmd.includes(desktopDir()) && !(electronBin() && cmd.includes(electronBin()!))) return forget();
+  try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ }
+  setTimeout(() => { if (alive(pid)) try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }, 1000).unref();
+  // Its file stays until the process is gone: a window that hangs is found again at the next look.
+  return true;
 }
 
 function start(bin: string, at: number) {
-  let err = '';
-  const c = spawn(bin, [desktopDir()], { env: { ...process.env, LAZYWHALE_URL: `http://localhost:${ctx.config.get<number>('port')}`, ELECTRON_RUN_AS_NODE: '' }, stdio: ['ignore', 'ignore', 'pipe'] });
+  const c = ctx.programs.start(WINDOW, bin, [desktopDir()], { env: { LAZYWHALE_URL: `http://localhost:${ctx.config.get<number>('port')}`, ELECTRON_RUN_AS_NODE: '' }, keep: true, tag: desktopBuild() });
   child = c;
-  c.stderr?.on('data', (d) => { err = (err + String(d)).slice(-2000); });
-  c.on('error', (e) => { err = e.message; });
-  c.on('exit', (code, signal) => {
+  // Its key for LazyWhale's page, through a pipe: an argument or a variable can be read by other programs.
+  void ctx.page.key().catch(() => '').then((key) => c.stdin.end(key));
+  void c.ended.then((e) => {
     if (child !== c) return;
     child = null;
-    try { rmSync(PID_FILE(), { force: true }); } catch { /* gone */ }
     if (!wanted()) { set({ state: 'off', pid: null }); return; }
     exits.push(Date.now());
     retryAt = Date.now() + BACKOFF[Math.min(exits.length - 1, BACKOFF.length - 1)]!;
-    const why = (err.trim().split('\n').filter(Boolean).at(-1) ?? '').slice(0, 300);
-    set({ state: exits.length >= GIVE_UP ? 'failed' : 'starting', pid: null, error: `The desktop pet stopped (${signal ?? `exit ${code}`})${why ? `: ${why}` : ''}` });
+    const why = (e.error ?? e.said.split('\n').filter(Boolean).at(-1) ?? '').slice(0, 300);
+    set({ state: exits.length >= GIVE_UP ? 'failed' : 'starting', pid: null, error: `The desktop pet stopped (${e.signal ?? `exit ${e.code}`})${why ? `: ${why}` : ''}` });
   });
-  if (c.pid) writePid(c.pid);
-  set({ state: 'running', pid: c.pid ?? null, error: null, since: new Date(at).toISOString() });
+  set({ state: 'running', pid: c.pid, error: null, since: new Date(at).toISOString() });
 }
 
 // ---------- a window stuck at full CPU ----------
@@ -296,19 +276,17 @@ export async function checkSpin(at = Date.now()): Promise<{ pid: number; share: 
   if (!hot) return null;
   ctx.log.warn(`desktop pet: process ${hot.pid} used ${Math.round(hot.share * 100)}% CPU at ${SPIN_CHECKS} checks in a row; ending the window and its helpers so a fresh one starts`);
   const pids = [...cpu.keys()];
-  for (const p of pids) { try { process.kill(p, 'SIGTERM'); } catch { /* gone */ } }
-  setTimeout(() => { for (const p of pids) if (alive(p)) { try { process.kill(p, 'SIGKILL'); } catch { /* gone */ } } }, 3000).unref();
+  void ctx.programs.stop(WINDOW).then(() => { for (const p of pids) { try { process.kill(p, 'SIGKILL'); } catch { /* gone, as it should be */ } } });
   return hot;
 }
 
 /** Stops the window (the setting went off, or LazyWhale is stopping). */
 export function stop() {
   stopInstall();
-  const pid = child?.pid ?? adopted;
   child = null;
   adopted = null;
-  if (pid && alive(pid)) { try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ } }
-  try { rmSync(PID_FILE(), { force: true }); } catch { /* gone */ }
+  endOld();
+  void ctx.programs.stop(WINDOW);
 }
 
 /** Try again after "failed" or an install that did not work (Settings → Pets). */

@@ -198,6 +198,6 @@ inside it never runs on LazyWhale's page. The command `retry` is Try again for t
 ## Changing the built-in looks
 
 Edit the drawing functions or the phrase tables in `scripts/pets.py`, then run `python3 scripts/pets.py`. It rewrites
-`pets/<id>/`: the frames and `pet.json`. `app/server/test/pets.mts` checks that every built-in look has every state, both
-names and its lines. `app/server/test/petsettings.mts` checks that a stored look carries over an upgrade and that a pick is in use
-at once. `app/server/test/desktoppet.mts` checks the desktop window's supervisor.
+`pets/<id>/`: the frames and `pet.json`. `plugins/pets/test/pets.mts` checks that every built-in look has every state, both
+names and its lines. `plugins/pets/test/petsettings.mts` checks that a stored look carries over an upgrade and that a pick is in use
+at once. `plugins/pets/test/desktoppet.mts` checks the desktop window's supervisor.

@@ -27,8 +27,8 @@ If your agent asks to run a command, allow it. No agent yet? See [By yourself](#
 - A Mac with macOS 13 or newer. LazyWhale has been tested on macOS only; Windows, Ubuntu and other systems have not been
   tested and are not supported yet.
 - A subscription with a coding agent: **Claude** (Pro, Max, Team, Enterprise; the free plan has no Claude Code), or
-  **ChatGPT** with Codex. With Claude everything works. With ChatGPT only, tasks run on Codex, but the chat, the
-  summaries and the connections (Slack, Gmail, Jira) do not: they need Claude.
+  **ChatGPT** with Codex. Either one is enough for the chat, the background work and the tasks. Only the apps read through
+  a claude.ai connector (Slack, Gmail, Jira, Confluence) need Claude; Slack and Jira also work with a token of yours.
 - A few minutes, most of it waiting for downloads.
 
 You do not need to install anything else first. The setup adds what is missing: Node 24, tmux, git and the command-line
@@ -38,8 +38,9 @@ program of your agent. With Homebrew it uses that; without it, they go into a fo
 ## What you agree to
 
 - **It runs only on your Mac**, at http://localhost:8860, with your own sign-ins. It starts when you log in.
-- **Tasks work without asking at every step.** They read and write files and run commands on your Mac. Whatever goes
-  out (a message, a push, a pull request) is held as a card until you approve it on the page.
+- **Tasks read and write files and run commands on your Mac.** With Claude Code they ask first; the setup guide and
+  Settings → Autopilot also offer "Ask only for risky steps" and "Bypass permissions". Whatever LazyWhale recognises as
+  going out (a message, a push, a pull request) is held as a card until you approve it. What it cannot see: [SECURITY.md](SECURITY.md).
 - **Tasks use your subscription.** Background work (summaries, memory notes, reading Slack or Jira once you connect
   them) uses it too.
 - LazyWhale never merges a pull request.
@@ -72,8 +73,8 @@ a task would stand still there. `/theme` in Claude Code changes them at any time
 ## First steps
 
 1. Open http://localhost:8860. Settings → General switches the language.
-2. With Claude Code: write in the chat what you want done; it becomes a task. With Codex only: the arrow beside **+**.
-3. Connect Slack, Gmail, Jira and others on the **Connections** page when you want them. They are off at first.
+2. The setup guide opens by itself. Then write in the chat what you want done; it becomes a task.
+3. Connect Slack, Gmail, Jira and others on the **Settings → Connectors** page when you want them. They are off at first.
 4. For pull requests on GitHub: install [`gh`](https://cli.github.com), then run `gh auth login`.
 
 Voice input, tokens, more accounts and other settings: [AFTER-INSTALL.md](AFTER-INSTALL.md).
@@ -91,6 +92,31 @@ Voice input, tokens, more accounts and other settings: [AFTER-INSTALL.md](AFTER-
 | No task starts, and "Workspace repo" is shown in red | Only when you named a repo of your own in `workspace.repo`: it is gone or is not a git repo. Fix or remove it in `~/.config/lazywhale/lazywhale.json` |
 | `Host … is not allowed` | Open it at http://localhost:8860 |
 
+## On your phone (optional)
+
+LazyWhale shows these steps too: on the Mac in Settings → Plugins → Remote access, and on the phone itself.
+
+1. On the Mac, turn on Settings → Plugins → Remote access and follow its list (Tailscale on the Mac and on the phone,
+   signed in to the same account), then scan its code with the phone.
+2. For the microphone and notifications, turn on "Enable Tailscale HTTPS access" on that page, then scan the code again:
+   the address is new.
+3. **iPhone** (iOS 16.4 or later): open LazyWhale in Safari (Edge and Chrome work too) and tap Share (behind `···` when you do not see it) →
+   Add to Home Screen → Add. Where there is an "Open as Web App" switch, leave it on. Open LazyWhale from its new icon,
+   tap "Turn on" when it asks about notifications, then "Allow". An iPhone gives notifications only to an app on the
+   home screen.
+   **Android** (needs Google services; not tried on a real phone yet): open LazyWhale in Chrome, tap "Turn on", then "Allow". The home screen is optional.
+4. On the Mac, "Send a test" on the same page checks it.
+
+When nothing arrives:
+
+- LazyWhale did not ask: turn notifications on under More on the phone. If More shows the steps again, LazyWhale is open in
+  the browser, not from the home screen icon.
+- You tapped "Don't Allow": allow LazyWhale in the phone's Settings → Notifications.
+- It was on the home screen before HTTPS was turned on: remove that icon and add it again, since the address is new.
+- The Mac has to be on and awake, and a Focus mode on the phone can hide notifications.
+
+The icon's name is LazyWhale, or 懒鲸 when the language is Chinese. It keeps the name it was added with.
+
 ## Updating
 
 Settings → Updates shows what is new and has the button. By hand:
@@ -103,10 +129,13 @@ Running tasks go on during a restart.
 
 ## Removing
 
+Remove the APIs (Settings → Models) and the added tools (Settings → Connectors) on the page first: that deletes their keys from
+the Keychain.
+
 ```sh
 cd ~/lazywhale
 scripts/service.sh uninstall         # stops it, and no longer starts it at login
-tmux -L lazywhale kill-server        # ends every task session
+tmux -L lazywhale kill-server        # ends every task session still running
 ```
 
 Your data stays until you delete it: `~/.local/state/lazywhale` (tasks, cards, conversations), `~/.config/lazywhale`

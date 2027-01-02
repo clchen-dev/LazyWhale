@@ -37,6 +37,10 @@ case ${1:-status} in
   update)
     cd "$ROOT/app"; npm run -s typecheck; npm run -s build >/dev/null
     rm -rf "$APP.new"; cp -cR "$ROOT" "$APP.new"
+    # A copy, not a checkout: without the Git history, and it says where it came from (app/server/src/feedback.ts).
+    rm -rf "$APP.new/.git"; printf '%s\n' "$ROOT" > "$APP.new/SOURCE"
+    # The open pages then say "starting the new version" (app/server/src/core/leaving.ts); the mark goes away with the old copy.
+    rm -f "$APP.new/UPDATING"; [ ! -d "$APP" ] || touch "$APP/UPDATING"
     stop
     rm -rf "$APP.previous"; [ ! -d "$APP" ] || mv "$APP" "$APP.previous"; mv "$APP.new" "$APP"
     start ;;

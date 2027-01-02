@@ -1,20 +1,21 @@
-// "API" on Settings → Models: models used with a key, of a provider LazyWhale knows or at any
+// "API" on Settings → Models (docs/MODEL-ACCESS.md): models used with a key, of a provider LazyWhale knows or at any
 // address. One is added only after a test went through. The key is typed in once and never shown again.
 import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ApiDraft, ApiFormat, ApiSpend, ModelApi, ModelApis as Apis } from '@ws/shared';
 import { ApiError, api, errorText } from '../api';
-import { lang, tr } from '../lib/i18n';
+import { tr, pick, locale } from '../lib/i18n';
+import { confirmed } from '../lib/confirmed';
 import { toast } from '../store';
 import { compact } from './AgentUsage';
 import { Arrow, inView, said, secret } from './AddedTools';
+import { composing } from '../lib/composing';
 
 const KEY = ['model-apis'];
-const L = (t: { zh: string; en: string }) => tr(t.zh, t.en);
 const FORMATS: [ApiFormat, string][] = [['chat', 'OpenAI Chat Completions'], ['responses', 'OpenAI Responses'], ['messages', 'Anthropic Messages']];
 const formatName = (f: ApiFormat) => FORMATS.find(([id]) => id === f)![1];
-const money = (n: number, currency = 'USD') => new Intl.NumberFormat(lang() === 'zh' ? 'zh-CN' : 'en-US', { style: 'currency', currency, currencyDisplay: 'narrowSymbol' }).format(n);
-const dollars = (n: number) => (n > 0 && n < 0.01 ? tr('不到 $0.01', 'under $0.01') : money(n));
+const money = (n: number, currency = 'USD') => new Intl.NumberFormat(locale(), { style: 'currency', currency, currencyDisplay: 'narrowSymbol' }).format(n);
+const dollars = (n: number) => (n > 0 && n < 0.01 ? tr('modelApis.under001') : money(n));
 
 interface Bad { text: string; detail: string | null; field: string | null }
 const badOf = (e: unknown): Bad => {
@@ -25,16 +26,17 @@ const Trouble = ({ bad }: { bad: Bad }) => <><p className="capp-test bad" role="
 
 /** "12 calls · 34K tokens · $0.02 (estimate)"; a cost nobody knows is said to be unknown. */
 function spent(s: ApiSpend, local: boolean): string {
-  if (!s.calls) return tr('还没有使用过', 'not used yet');
+  if (!s.calls) return tr('modelApis.notUsedYet');
   const cost = s.said + s.worked;
-  return [tr(`${s.calls} 次调用`, `${s.calls} call${s.calls === 1 ? '' : 's'}`) + (s.failed ? tr(`，${s.failed} 次失败`, `, ${s.failed} failed`) : ''),
-    tr(`${compact(s.tokens)} token`, `${compact(s.tokens)} tokens`),
-    local ? null : cost > 0 ? dollars(cost) + (s.worked > 0 ? tr('（估算）', ' (estimate)') : '') : null,
-    s.unknown ? tr(`${s.unknown} 次费用未知`, `cost not known for ${s.unknown} call${s.unknown === 1 ? '' : 's'}`) : null].filter(Boolean).join(' · ');
+  return [tr('modelApis.callOneOther', { calls: s.calls }) + (s.failed ? tr('modelApis.failed', { failed: s.failed }) : ''),
+    tr('modelApis.tokens', { tokens: compact(s.tokens) }),
+    local ? null : cost > 0 ? dollars(cost) + (s.worked > 0 ? tr('modelApis.estimate') : '') : null,
+    s.unknown ? tr('modelApis.costNotKnownFor', { unknown: s.unknown }) : null].filter(Boolean).join(' · ');
 }
 
-function Add({ providers, onAdded }: { providers: Apis['providers']; onAdded: (a: ModelApi) => void }) {
-  const [d, setD] = useState<ApiDraft>({ provider: '', format: 'chat' });
+/** `start`: the provider that is chosen already (the setup guide). */
+export function AddApi({ providers, start = '', onAdded }: { providers: Apis['providers']; start?: string; onAdded: (a: ModelApi) => void }) {
+  const [d, setD] = useState<ApiDraft>({ provider: start, site: providers.find((p) => p.id === start)?.sites[0]?.id, format: 'chat' });
   // Undefined: not asked yet. Null: it has no list, so the name is typed.
   const [models, setModels] = useState<string[] | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
@@ -54,40 +56,40 @@ function Add({ providers, onAdded }: { providers: Apis['providers']; onAdded: (a
   return (
     <form className="tooladd" onSubmit={(e) => { e.preventDefault(); void run(); }}>
       <div className="toolf">
-        <label htmlFor="api-p">{tr('服务商', 'Provider')}</label>
+        <label htmlFor="api-p">{tr('modelApis.provider')}</label>
         <select id="api-p" className="input" autoFocus value={d.provider} disabled={busy} onChange={(e) => { const x = providers.find((y) => y.id === e.target.value); from({ provider: e.target.value, site: x?.sites[0]?.id, key: '' }); }}>
-          <option value="" disabled>{tr('请选择', 'Choose one')}</option>
-          {providers.filter((x) => !x.local).map((x) => <option key={x.id} value={x.id}>{L(x.title)}</option>)}
-          <optgroup label={tr('这台 Mac 上的服务', 'On this Mac')}>{providers.filter((x) => x.local).map((x) => <option key={x.id} value={x.id}>{L(x.title)}</option>)}</optgroup>
-          <optgroup label={tr('其他', 'Other')}><option value="custom">{tr('自行填写地址', 'Another address')}</option></optgroup>
+          <option value="" disabled>{tr('modelApis.chooseOne')}</option>
+          {providers.filter((x) => !x.local).map((x) => <option key={x.id} value={x.id}>{pick(x.title)}</option>)}
+          <optgroup label={tr('modelApis.onThisMac')}>{providers.filter((x) => x.local).map((x) => <option key={x.id} value={x.id}>{pick(x.title)}</option>)}</optgroup>
+          <optgroup label={tr('verb.other')}><option value="custom">{tr('modelApis.anotherAddress')}</option></optgroup>
         </select>
-        {p && p.sites.length > 1 && <><label htmlFor="api-s">{tr('地区', 'Region')}</label>
-          <select id="api-s" className="input" value={d.site} disabled={busy} onChange={(e) => from({ site: e.target.value })}>{p.sites.map((s) => <option key={s.id} value={s.id}>{L(s.title)}</option>)}</select></>}
+        {p && p.sites.length > 1 && <><label htmlFor="api-s">{tr('modelApis.region')}</label>
+          <select id="api-s" className="input" value={d.site} disabled={busy} onChange={(e) => from({ site: e.target.value })}>{p.sites.map((s) => <option key={s.id} value={s.id}>{pick(s.title)}</option>)}</select></>}
         {custom && <>
-          <label htmlFor="api-n">{tr('名称', 'Name')}</label>
-          <input id="api-n" className="input" maxLength={60} value={d.name ?? ''} disabled={busy} placeholder={tr('可不填', 'Optional')} onChange={(e) => setD({ ...d, name: e.target.value })} />
-          <label htmlFor="api-u">{tr('地址', 'Address')}</label>
+          <label htmlFor="api-n">{tr('common.name')}</label>
+          <input id="api-n" className="input" maxLength={60} value={d.name ?? ''} disabled={busy} placeholder={tr('modelApis.optional')} onChange={(e) => setD({ ...d, name: e.target.value })} />
+          <label htmlFor="api-u">{tr('common.address')}</label>
           <input id="api-u" className="input" spellCheck={false} autoComplete="off" value={d.url ?? ''} disabled={busy} {...marked('url')} placeholder="https://example.com/v1" onChange={(e) => from({ url: e.target.value })} />
-          <label htmlFor="api-f">{tr('格式', 'Format')}</label>
+          <label htmlFor="api-f">{tr('modelApis.format')}</label>
           <select id="api-f" className="input" value={d.format} disabled={busy} onChange={(e) => from({ format: e.target.value as ApiFormat })}>{FORMATS.map(([id, t]) => <option key={id} value={id}>{t}</option>)}</select>
         </>}
         {(custom || (p && !p.local)) && <>
           <label htmlFor="api-k">API key</label>
-          <input id="api-k" className="input" {...secret} value={d.key ?? ''} disabled={busy} {...marked('key')} placeholder={custom ? tr('没有则不填', 'Leave empty if it needs none') : tr('粘贴在这里', 'Paste it here')} onChange={(e) => from({ key: e.target.value })} />
+          <input id="api-k" className="input" {...secret} value={d.key ?? ''} disabled={busy} {...marked('key')} placeholder={custom ? tr('modelApis.leaveEmptyIfIt') : tr('common.pasteItHere')} onChange={(e) => from({ key: e.target.value })} />
         </>}
         {models !== undefined && <>
-          <label htmlFor="api-m">{tr('模型', 'Model')}</label>
+          <label htmlFor="api-m">{tr('common.model')}</label>
           <input id="api-m" className="input" autoFocus list="api-ms" spellCheck={false} autoComplete="off" value={d.model ?? ''} disabled={busy} {...marked('model')}
-            placeholder={models?.length ? tr(`从 ${models.length} 个中选择，或直接输入`, `Pick one of ${models.length}, or type a name`) : tr('输入模型名称', 'Type its name')} onChange={(e) => { setD({ ...d, model: e.target.value }); setBad(null); }} />
+            placeholder={models?.length ? tr('modelApis.pickOneOfOr', { n: models.length }) : tr('modelApis.typeItsName')} onChange={(e) => { setD({ ...d, model: e.target.value }); setBad(null); }} />
           <datalist id="api-ms">{(models ?? []).map((m) => <option key={m} value={m} />)}</datalist>
         </>}
       </div>
-      {(custom || (p && !p.local)) && <p className="dim small">{tr('密钥会存入这台 Mac 的钥匙串，之后页面不再显示。', "The key is kept in this Mac's Keychain and not shown again.")}{p?.keyPage && <> <a href={p.keyPage} target="_blank" rel="noopener noreferrer">{tr('获取密钥', 'Get a key')}</a></>}</p>}
-      {models !== undefined && <p className="dim small">{models === null && tr('该服务不提供模型列表。', 'It does not list its models. ')}{tr('测试会发送一次很短的请求，确认它能否调用工具。', 'The test sends one short request, to see whether the model can call tools.')}</p>}
+      {(custom || (p && !p.local)) && <p className="dim small">{tr('modelApis.theKeyIsKept')}{p?.keyPage && <> <a href={p.keyPage} target="_blank" rel="noopener noreferrer">{tr('modelApis.getAKey')}</a></>}</p>}
+      {models !== undefined && <p className="dim small">{models === null && tr('modelApis.itDoesNotList')}{tr('modelApis.theTestSendsOne')}</p>}
       {bad && <Trouble bad={bad} />}
       <div className="tooldo">
         <button type="submit" className="btn you" disabled={busy || !ready || (models !== undefined && !d.model?.trim())}>
-          {models === undefined ? (busy ? tr('正在连接…', 'Connecting…') : tr('连接', 'Connect')) : busy ? tr('正在测试…', 'Testing…') : tr('测试并添加', 'Test and add')}</button>
+          {models === undefined ? (busy ? tr('modelApis.connecting') : tr('common.connect')) : busy ? tr('modelApis.testing') : tr('modelApis.testAndAdd')}</button>
       </div>
     </form>
   );
@@ -100,14 +102,14 @@ function Change({ label, shown, isKey, value, list, save }: { label: string; sho
   const [bad, setBad] = useState<Bad | null>(null);
   const close = () => { setV(null); setBad(null); };
   const go = async () => { setBusy(true); setBad(null); try { await save(v!.trim()); close(); } catch (e) { setBad(badOf(e)); } finally { setBusy(false); } };
-  if (v === null) return <span className="toolkey">{shown}<button type="button" className="btn sm quiet" aria-label={tr(`更换${label}`, `Change ${label}`)} onClick={() => setV(value ?? '')}>{tr('更换', 'Change')}</button></span>;
+  if (v === null) return <span className="toolkey">{shown}<button type="button" className="btn sm quiet" aria-label={tr('modelApis.change', { label })} onClick={() => setV(value ?? '')}>{tr('common.change')}</button></span>;
   return (
     <>
       <span className="toolkey">
         <input className="input" autoFocus {...(isKey ? secret : { spellCheck: false, autoComplete: 'off', list: 'api-of' })} aria-label={label} value={v} disabled={busy} onChange={(e) => setV(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && v.trim()) void go(); if (e.key === 'Escape') close(); }} />
-        <button type="button" className="btn sm" disabled={busy || !v.trim()} onClick={() => void go()}>{busy ? tr('正在测试…', 'Testing…') : tr('测试并保存', 'Test and save')}</button>
-        <button type="button" className="btn sm quiet" disabled={busy} onClick={close}>{tr('取消', 'Cancel')}</button>
+          onKeyDown={(e) => { if (composing(e.nativeEvent)) return; if (e.key === 'Enter' && v.trim()) void go(); if (e.key === 'Escape') close(); }} />
+        <button type="button" className="btn sm" disabled={busy || !v.trim()} onClick={() => void go()}>{busy ? tr('modelApis.testing') : tr('modelApis.testAndSave')}</button>
+        <button type="button" className="btn sm quiet" disabled={busy} onClick={close}>{tr('common.cancel')}</button>
       </span>
       {!isKey && <datalist id="api-of">{(list ?? []).map((m) => <option key={m} value={m} />)}</datalist>}
       {bad && <Trouble bad={bad} />}
@@ -131,8 +133,8 @@ function OneApi({ a, provider, pricesAt, open, onOpen, reload }: { a: ModelApi; 
         <button type="button" className="capp-main" aria-expanded={open} aria-controls={id} onClick={onOpen}>
           <i className={`conn-dot ${a.error ? 'bad' : 'ok'}`} aria-hidden />
           <span className="capp-t">
-            <span className="capp-n"><b>{a.name}</b>{a.error ? <span className="chip bad">{tr('需要处理', 'Needs attention')}</span> : !a.tools && <span className="chip off">{tr('不支持调用工具', 'No tools')}</span>}</span>
-            <span className="capp-s">{a.model} · {tr('本月', 'this month')} {spent(a.month, local)}</span>
+            <span className="capp-n"><b>{a.name}</b>{a.error ? <span className="chip bad">{tr('common.needsAttention')}</span> : !a.tools && <span className="chip off">{tr('modelApis.noTools')}</span>}</span>
+            <span className="capp-s">{a.model} · {tr('modelApis.thisMonth')} {spent(a.month, local)}</span>
             {!open && a.error && <span className="capp-why bad">{a.error}</span>}
           </span>
         </button>
@@ -142,19 +144,19 @@ function OneApi({ a, provider, pricesAt, open, onOpen, reload }: { a: ModelApi; 
         <div className="capp-b" id={id}>
           {a.error && <p className="capp-full bad">{a.error}</p>}
           {a.detail && <pre className="capp-raw">{a.detail}</pre>}
-          {!a.error && !a.tools && <p className="toolwarn">{tr('测试时它有回应，但没有调用工具。任务需要依靠工具来完成，建议换一个模型。', 'It answered the test but did not call the tool. Tasks work through tools, so another model would do better.')}</p>}
+          {!a.error && !a.tools && <p className="toolwarn">{tr('modelApis.itAnsweredTheTest')}</p>}
           <dl className="capp-d">
-            <dt>{tr('模型', 'Model')}</dt><dd><Change label={tr('模型', 'model')} shown={<code>{a.model}</code>} value={a.model} list={all?.models} save={async (v) => { await api.setModelApi(a.id, { model: v }); await reload(); }} /></dd>
-            {(a.hasKey || !local) && <><dt>Key</dt><dd><Change isKey label="key" shown={<span className="dim">{a.hasKey ? tr('已存入钥匙串', 'in the Keychain') : tr('未填写', 'none')}</span>} save={async (v) => { await api.setModelApi(a.id, { key: v }); await reload(); }} /></dd></>}
-            <dt>{tr('地址', 'Address')}</dt><dd><code>{a.base}</code><span className="dim">{[site && L(site.title), formatName(a.format)].filter(Boolean).join(' · ')}</span></dd>
-            {left?.balance && <><dt>{tr('余额', 'Balance')}</dt><dd>{left.balance.map((b) => money(b.amount, b.currency)).join(' · ')}</dd></>}
-            <dt>{tr('用量', 'Usage')}</dt><dd><span>{tr('今天', 'Today')}{tr('：', ': ')}{spent(a.today, local)}</span><span>{tr('本月', 'This month')}{tr('：', ': ')}{spent(a.month, local)}</span>
-              {priced && <span className="dim small">{tr(`费用按 ${pricesAt} 的公开价格估算，以服务商的账单为准。`, `Estimated from public prices of ${pricesAt}; the provider's bill is what counts.`)}</span>}</dd>
+            <dt>{tr('common.model')}</dt><dd><Change label={tr('modelApis.model')} shown={<code>{a.model}</code>} value={a.model} list={all?.models} save={async (v) => { await api.setModelApi(a.id, { model: v }); await reload(); }} /></dd>
+            {(a.hasKey || !local) && <><dt>Key</dt><dd><Change isKey label="key" shown={<span className="dim">{a.hasKey ? tr('common.inTheKeychain') : tr('modelApis.none')}</span>} save={async (v) => { await api.setModelApi(a.id, { key: v }); await reload(); }} /></dd></>}
+            <dt>{tr('common.address')}</dt><dd><code>{a.base}</code><span className="dim">{[site && pick(site.title), formatName(a.format)].filter(Boolean).join(' · ')}</span></dd>
+            {left?.balance && <><dt>{tr('modelApis.balance')}</dt><dd>{left.balance.map((b) => money(b.amount, b.currency)).join(' · ')}</dd></>}
+            <dt>{tr('common.usage')}</dt><dd><span>{tr('common.today')}{tr('common.text')}{spent(a.today, local)}</span><span>{tr('modelApis.thisMonth2')}{tr('common.text')}{spent(a.month, local)}</span>
+              {priced && <span className="dim small">{tr('modelApis.estimatedFromPublicPrices', { pricesAt })}</span>}</dd>
           </dl>
-          {tested && !busy && !a.error && <p className="capp-test ok" role="status">{a.tools ? tr('可以使用，并且支持调用工具。', 'It works and can call tools.') : tr('有回应。', 'It answers.')}</p>}
+          {tested && !busy && !a.error && <p className="capp-test ok" role="status">{a.tools ? tr('modelApis.itWorksAndCan') : tr('modelApis.itAnswers')}</p>}
           <div className="capp-do">
-            <button type="button" className="btn sm" disabled={busy !== null} onClick={() => void run('test', async () => { setTested(false); await api.testModelApi(a.id); setTested(true); })}>{busy === 'test' ? tr('正在测试…', 'Testing…') : tr('测试', 'Test')}</button>
-            <button type="button" className="btn sm" disabled={busy !== null} onClick={() => { if (confirm(tr(`移除「${a.name}」？${a.hasKey ? '它的密钥也会从钥匙串中删除。' : ''}`, `Remove "${a.name}"?${a.hasKey ? ' Its key is deleted from the Keychain too.' : ''}`))) void run('remove', () => api.removeModelApi(a.id)); }}>{tr('移除', 'Remove')}</button>
+            <button type="button" className="btn sm" disabled={busy !== null} onClick={() => void run('test', async () => { setTested(false); await api.testModelApi(a.id); setTested(true); })}>{busy === 'test' ? tr('modelApis.testing') : tr('common.test2')}</button>
+            <button type="button" className="btn sm" disabled={busy !== null} onClick={async () => { if (await confirmed(tr('modelApis.removeYesOther', { name: a.name, hasHasKey: !!a.hasKey }), { yes: tr('common.remove'), bad: true })) void run('remove', () => api.removeModelApi(a.id)); }}>{tr('common.remove')}</button>
           </div>
         </div>
       )}
@@ -171,11 +173,11 @@ export function ModelApis() {
   const d = q.data;
   return (
     <section className="plug-group">
-      <h3 className="set-group-h apis-h">API<button type="button" className="btn sm" aria-expanded={adding} disabled={!d} onClick={() => setAdding(!adding)}>{adding ? tr('取消', 'Cancel') : `＋ ${tr('添加', 'Add')}`}</button></h3>
-      <p className="capps-intro">{tr('用自己的密钥接入模型，按用量向服务商付费。目前任务还不能使用它们，后续版本会支持。', 'Models you use with a key of your own and pay the provider for. Tasks cannot run on them yet; that comes next.')}</p>
-      {adding && d && <Add providers={d.providers} onAdded={(a) => { setAdding(false); setOpen(a.id); toast(tr(`已添加 ${a.name}`, `Added ${a.name}`)); void reload(); }} />}
+      <h3 className="set-group-h apis-h">API<button type="button" className="btn sm" aria-expanded={adding} disabled={!d} onClick={() => setAdding(!adding)}>{adding ? tr('common.cancel') : `＋ ${tr('common.add')}`}</button></h3>
+      <p className="capps-intro">{tr('modelApis.modelsYouUseWith')}</p>
+      {adding && d && <AddApi providers={d.providers} onAdded={(a) => { setAdding(false); setOpen(a.id); toast(tr('modelApis.added', { name: a.name })); void reload(); }} />}
       {d ? d.list.length > 0 && <div className="capps-list">{d.list.map((a) => <OneApi key={a.id} a={a} provider={d.providers.find((p) => p.id === a.provider)} pricesAt={d.pricesAt} open={open === a.id} onOpen={() => setOpen(open === a.id ? null : a.id)} reload={reload} />)}</div>
-        : <p className="empty-note">{q.error ? errorText(q.error) : tr('加载中…', 'Loading…')}</p>}
+        : <p className="empty-note">{q.error ? errorText(q.error) : tr('common.loading')}</p>}
     </section>
   );
 }

@@ -6,11 +6,15 @@ import type { ActionBrief } from '@ws/shared';
 import { config, ME, ROLE } from './config.ts';
 import { db } from './db.ts';
 import { changed } from './bus.ts';
-import { run } from './sh.ts';
-import { L, lang } from './i18n.ts';
+import { askAi } from './core/askAi.ts';
+import { tr, LANG } from './i18n.ts';
 import { names, warmSlackNames } from './slackNames.ts';
+import { siteOnCard } from './core/addedTools.ts';
+import { logger } from './core/log.ts';
 
-const tongue = () => (lang() === 'zh' ? 'Chinese' : 'English');
+const log = logger('brief');
+
+const tongue = LANG;
 
 /*
  * LazyWhale's remark on each action that waits for the user. The card itself is the session's (the situation, what approving
@@ -33,7 +37,7 @@ const schema = () => ({
   required: ['hint', 'recommend', 'reason'],
 });
 
-interface Row { id: string; task: string | null; class: string; adapter: string | null; target: string | null; summary: string; payload: string; command: string | null; confidence: number | null; claims: string | null; why: string | null; background: string | null; does: string | null }
+interface Row { id: string; tool: string; task: string | null; class: string; adapter: string | null; target: string | null; summary: string; payload: string; command: string | null; confidence: number | null; claims: string | null; why: string | null; background: string | null; does: string | null }
 
 const busy = new Set<string>();
 
@@ -42,7 +46,8 @@ export async function briefAction(id: string) {
   busy.add(id);
   try {
     const a = db.prepare('SELECT * FROM actions WHERE id = ?').get(id) as Row | undefined;
-    if (!a) return;
+    // A click or a text on a web site says all of it itself, and there are many.
+    if (!a || siteOnCard(a.tool, a.payload)) return;
     // Slack ids become names in what the brief reads, so it writes "#support-acme", not "C0SUPPORT1".
     await warmSlackNames(a.target, a.summary, a.payload, a.why).catch(() => undefined);
     a.target = names(a.target); a.summary = names(a.summary); a.payload = names(a.payload); a.why = names(a.why);
@@ -56,7 +61,7 @@ export async function briefAction(id: string) {
     const mem = await import('./memory.ts');
     const fromMemory = mem.forBrief({ id: a.id, class: a.class, target: a.target, summary: a.summary, payload: a.payload, why: a.why }, t?.goal ?? '');
     const claims = a.claims ? (JSON.parse(a.claims) as { claim: string; source: string }[]).map((c) => `- ${c.claim} (${c.source})`).join('\n') : '';
-    const prompt = `${ME} (${ROLE}) must approve or reject an outward action that an AI task session wants to take on their behalf. The session wrote the card's own lines (the situation, what approving does, the claims). You add one remark at its foot, and only when there is something they should know that the card does not already say; most cards need none. Recommend edit or reject only when the content itself is wrong or contradicts a note: never because another card has to go out first (LazyWhale holds the order). ${lang() === 'zh' ? 'Plain Chinese with Chinese punctuation (，。：)' : 'Plain English'}, short, no filler; keep code identifiers, PR numbers and ticket keys as they are.
+    const prompt = `${ME} (${ROLE}) must approve or reject an outward action that an AI task session wants to take on their behalf. The session wrote the card's own lines (the situation, what approving does, the claims). You add one remark at its foot, and only when there is something they should know that the card does not already say; most cards need none. Recommend edit or reject only when the content itself is wrong or contradicts a note: never because another card has to go out first (LazyWhale holds the order). ${tr('brief.plainEnglish')}, short, no filler; keep code identifiers, PR numbers and ticket keys as they are.
 
 Task: ${a.task ?? '-'} ${t ? `${t.title}\nTask goal: ${t.goal.slice(0, 1500)}` : ''}
 Action class: ${a.class}${a.adapter ? ` via ${a.adapter}` : ''} (${isPrClose(a) ? 'closes the pull request; the text after --comment, if any, is posted as its closing comment. The content below is the command itself' : ACTIONS[classOf(a.class)].label})
@@ -76,17 +81,13 @@ ${a.payload.slice(0, 12000)}
 Other cards from the same task waiting on ${ME} right now:
 ${others.join('\n') || '- none'}
 ${fromMemory.text ? `${fromMemory.text}\nA contradiction with a note ${ME} confirmed is a reason to recommend edit or reject, and goes in "conflicts". A note a session wrote and nobody confirmed is weaker: mention the contradiction, and say in the reason that the note is unconfirmed.` : ''}`;
-    const r = await run(config.claude, ['-p', '--model', config.judgeModel, '--output-format', 'json', '--tools', '', '--strict-mcp-config',
-      '--json-schema', JSON.stringify(schema()), prompt], { cwd, timeoutMs: 180_000 });
-    const out = JSON.parse(r.stdout) as { structured_output?: ActionBrief & { conflicts?: { note: string; text: string }[] } };
-    if (!out.structured_output) return;
-    const { conflicts, ...brief } = out.structured_output;
+    const { conflicts, ...brief } = await askAi<ActionBrief & { conflicts?: { note: string; text: string }[] }>({ prompt, schema: schema(), worth: 'judge', timeoutMs: 180_000 });
     const full: ActionBrief = fromMemory.notes.length ? { ...brief, ...mem.briefUsed(id, fromMemory.notes, conflicts ?? []) } : brief;
     db.prepare('UPDATE actions SET brief = ? WHERE id = ?').run(JSON.stringify(full), id);
     changed('actions');
     if (a.task && PR_CLASSES.includes(classOf(a.class))) void import('./reviewDigest.ts').then((m) => m.scheduleDigest(a.task!));
   } catch (e) {
-    console.warn(`brief for ${id} failed`, e);
+    log.warn(`for ${id} failed`, e);
   } finally { busy.delete(id); }
 }
 

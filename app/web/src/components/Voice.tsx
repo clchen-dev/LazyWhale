@@ -1,19 +1,53 @@
 // The mic button and the voice panel (recording with a live waveform → recognizing → cleaning up → insert). The same two
 // pieces sit on every text box and on the terminal tab; the logic is in lib/voice.ts.
 import { taskWords } from '../lib/taskWords';
-import { useEffect, useMemo, useRef, type TextareaHTMLAttributes } from 'react';
+import type { PhoneAccessState } from '@ws/shared';
+import { useEffect, useMemo, useRef, useState, type TextareaHTMLAttributes } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { api } from '../api';
+import { api, errorText } from '../api';
 import { usePluginState } from '../queries';
 import { tr } from '../lib/i18n';
 import { TALK_KEY, changedParts, insertAt, useVoice, useVoiceSnap, type VoiceController } from '../lib/voice';
-import { shortcuts, signs } from '../lib/shortcuts';
 
 const MicIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
     <rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0" /><path d="M12 18v3" />
   </svg>
 );
+
+/**
+ * The page is open over plain http (a phone, through Remote access), where no browser gives a microphone. This turns the
+ * https address on and moves there. Only one step is not LazyWhale's to do: the network's owner allows HTTPS once, on
+ * Tailscale's own page. Nothing is turned on before a press here, since the Mac's name becomes public with it.
+ */
+function SecureAddress({ onClose }: { onClose: () => void }) {
+  const [going, setGoing] = useState(false), [bad, setBad] = useState('');
+  const { data: s, isError } = useQuery({ queryKey: ['plugin', 'lazywhale.tailscale'], queryFn: api.phoneAccess, refetchInterval: 3000, retry: false });
+  const move = (x: PhoneAccessState) => {
+    if (x.https.on && x.address?.startsWith('https:')) window.location.assign(x.address.replace(/\/$/, '') + window.location.pathname + window.location.search);
+    else { setGoing(false); setBad(tr('voice.secureAddressDidNotStart')); }
+  };
+  const turnOn = () => { setBad(''); api.phoneHttps(true).then(move, (e) => { setGoing(false); setBad(errorText(e)); }); };
+  // Pressed before HTTPS was allowed: it goes on by itself once it is.
+  const able = !!s?.https.able, on = !!s?.https.on;
+  const started = useRef(false);
+  useEffect(() => {
+    if (!s || started.current) return;
+    if (on) { started.current = true; move(s); } else if (going && able) { started.current = true; turnOn(); }
+  }, [s, on, able, going]);
+  const close = <button type="button" className="btn sm quiet" onClick={onClose}>{tr('common.close')}</button>;
+  if (isError || (s && s.mac !== 'ready')) return <><span className="small">{tr('voice.theMicrophoneNeedsHttps')}</span><span className="grow" />{close}</>;
+  if (!s || on) return <><span className="dim small">{tr('voice.openingTheSecureAddress')}</span><span className="grow" />{close}</>;
+  return (
+    <>
+      <span className="small">{going && able ? tr('voice.openingTheSecureAddress') : able ? tr('voice.turnOnTheMicrophone', { device: s.device ?? '' }) : going ? tr('voice.waitingForHttps') : tr('voice.allowHttpsOnce', { device: s.device ?? '' })}</span>
+      {bad && <span className="bad small">{bad}</span>}
+      <span className="grow" />{close}
+      {able ? <button type="button" className="btn sm you" disabled={going} onClick={() => { started.current = true; setGoing(true); turnOn(); }}>{tr('voice.turnOn')}</button>
+        : <a className="btn sm you" href="https://console.tailscale.com/admin/dns" target="_blank" rel="noopener noreferrer" onClick={() => setGoing(true)}>{tr('phoneAccess.openTheAdminPage')}</a>}
+    </>
+  );
+}
 
 const useVoiceStatus = () => useQuery({ queryKey: ['plugin', 'lazywhale.voice', 'status'], queryFn: api.voiceStatus, staleTime: 5 * 60_000 }).data;
 
@@ -28,14 +62,14 @@ export function VoiceButton({ c, label = false }: { c: VoiceController; label?: 
   const live = s.state === 'recording' || s.state === 'starting';
   const busy = s.state === 'transcribing' || s.state === 'polishing';
   const talk = TALK_KEY();
-  const title = missing ? tr(`语音输入还缺少：${missing.join('；')}`, `Voice input is missing: ${missing.join('; ')}`)
-    : live ? (talk ? tr(`结束录音（松开${talk}，或点一下）`, `Stop recording (let go of ${talk}, or click)`) : tr('结束录音', 'Stop recording'))
-    : !talk ? tr('语音输入（点这个按钮开始和结束）', 'Voice input (click to start and to stop)')
-    : tr(`语音输入（按住${talk}说话、松开结束，或点这个按钮）`, `Voice input (hold ${talk} to talk and let go to stop, or click this button)`);
+  const title = missing ? tr('voice.voiceInputIsMissing', { missing: missing.join(tr('common.semicolon')) })
+    : live ? (s.held && talk ? tr('voice.releaseToStop', { talk }) : tr('voice.stopRecording'))
+    : !talk ? tr('voice.voiceInputClickTo')
+    : tr('voice.voiceInputHoldTo', { talk });
   return (
     <button type="button" className={`btn mic ${live ? 'rec' : ''} ${label ? 'labelled' : ''}`} title={title} aria-label={title} aria-pressed={live}
       disabled={!!missing || busy} onClick={() => c.toggle()}>
-      <MicIcon />{label && <span>{live ? tr('已结束', 'Stop') : tr('语音', 'Voice')}</span>}
+      <MicIcon />{label && <span>{live ? tr('voice.stop') : tr('voice.voice')}</span>}
     </button>
   );
 }
@@ -55,7 +89,7 @@ function Changed({ from, to }: { from: string; to: string }) {
 function EditBox({ c, value }: { c: VoiceController; value: string }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { const el = ref.current; if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, []);
-  return <textarea ref={ref} className="voice-edit" value={value} aria-label={tr('修改识别结果', 'Correct the recognized text')} spellCheck={false}
+  return <textarea ref={ref} className="voice-edit" value={value} aria-label={tr('voice.correctTheRecognizedText')} spellCheck={false}
     onChange={(e) => c.setEdited(e.target.value)} />;
 }
 
@@ -63,56 +97,59 @@ function EditBox({ c, value }: { c: VoiceController; value: string }) {
 export function VoicePanel({ c, overlay = false, hint }: { c: VoiceController; overlay?: boolean; hint?: string }) {
   const s = useVoiceSnap(c);
   if (s.state === 'idle') return null;
-  const cancel = <button type="button" className="btn sm quiet" onClick={() => c.cancel()}>{tr('取消', 'Cancel')}<kbd>Esc</kbd></button>;
+  const cancel = <button type="button" className="btn sm quiet" onClick={() => c.cancel()}>{tr('common.cancel')}<kbd>Esc</kbd></button>;
   // What the panel shows and Insert puts in, before any correction.
   const shown = s.state === 'ready' && s.useRaw ? s.raw : s.text;
   return (
     <div className={`voice-panel ${s.state} ${overlay ? 'overlay' : ''}`} role="status" aria-live="polite">
-      {s.state === 'starting' && <><span className="dim">{tr('正在打开麦克风…', 'Opening the microphone…')}</span><span className="grow" />{cancel}</>}
+      {s.state === 'starting' && <><span className="dim">{tr('voice.openingTheMicrophone')}</span><span className="grow" />{cancel}</>}
       {s.state === 'recording' && (
         <>
           <span className="rec-dot" aria-hidden />
           <span className="mono">{mmss(s.seconds)}</span>
           <span className="wave" aria-hidden>{s.levels.map((l, i) => <i key={i} style={{ height: `${Math.round(3 + l * 19)}px` }} />)}</span>
           <span className="grow" />
-          <button type="button" className="btn sm you" onClick={() => void c.stop()}>{tr('说完了', 'Done')}{signs(shortcuts().talk).length > 0 && <kbd>{signs(shortcuts().talk).join(' ')}</kbd>}</button>
+{s.held && TALK_KEY()
+            ? <span className="small">{tr('voice.releaseToStop', { talk: TALK_KEY() })}</span>
+            : <button type="button" className="btn sm you" onClick={() => void c.stop()}>{tr('voice.done')}</button>}
           {cancel}
         </>
       )}
-      {s.state === 'transcribing' && <><span className="spin" aria-hidden>◐</span><span>{tr('识别中…', 'Recognizing…')}</span><span className="grow" />{cancel}</>}
+      {s.state === 'transcribing' && <><span className="spin" aria-hidden>◐</span><span>{tr('common.recognizing')}</span><span className="grow" />{cancel}</>}
       {(s.state === 'polishing' || s.state === 'ready') && (
         <>
           {s.state === 'ready' && s.edited != null
             ? <EditBox c={c} value={s.edited} />
             : <div className={`voice-text ${s.state === 'polishing' ? 'dim' : 'editable'}`}
-                title={s.state === 'ready' ? tr('点击修改文字', 'Click to correct the words') : undefined}
+                title={s.state === 'ready' ? tr('voice.clickToCorrectThe') : undefined}
                 onClick={s.state === 'ready' ? () => c.setEdited(shown) : undefined}>
                 {s.state === 'ready' && !s.useRaw && s.text !== s.raw ? <Changed from={s.raw} to={s.text} /> : shown}
               </div>}
           <div className="voice-row">
-            {s.state === 'polishing' ? <span className="dim small"><span className="spin" aria-hidden>◐</span> {tr('Claude 正在优化…', 'Claude is cleaning it up…')}</span>
+            {s.state === 'polishing' ? <span className="dim small"><span className="spin" aria-hidden>◐</span> {tr('voice.claudeIsCleaningIt')}</span>
               : s.note ? <span className="small you-ink">{taskWords(s.note ?? '')}</span>
               : !s.polished ? null
-              : s.text === s.raw ? <span className="dim small">{tr('原文已经很清楚，无需修改', 'Clear as heard; nothing changed')}</span>
-              : <button type="button" className="plainbtn linky small" onClick={() => c.setUseRaw(!s.useRaw)}>{s.useRaw ? tr('使用优化后的文字', 'Use the cleaned-up text') : tr('查看原文', 'Show what was heard')}</button>}
+              : s.text === s.raw ? <span className="dim small">{tr('voice.clearAsHeardNothing')}</span>
+              : <button type="button" className="plainbtn linky small" onClick={() => c.setUseRaw(!s.useRaw)}>{s.useRaw ? tr('voice.useTheCleanedUp') : tr('voice.showWhatWasHeard')}</button>}
             <span className="grow" />
             {s.state === 'polishing'
-              ? <button type="button" className="btn sm" onClick={() => c.insert('raw')}>{tr('使用原文', 'Use as heard')}</button>
+              ? <button type="button" className="btn sm" onClick={() => c.insert('raw')}>{tr('voice.useAsHeard')}</button>
               : <>
-                  {s.edited == null && <button type="button" className="btn sm quiet" onClick={() => c.setEdited(shown)}>{tr('修改', 'Edit')}</button>}
-                  <button type="button" className="btn sm you" onClick={() => c.insert()}>{tr('插入', 'Insert')}<kbd>↵</kbd></button>
-                  <button type="button" className="btn sm quiet" onClick={() => c.redo()}>{tr('重录', 'Again')}</button>
+                  {s.edited == null && <button type="button" className="btn sm quiet" onClick={() => c.setEdited(shown)}>{tr('common.edit')}</button>}
+                  <button type="button" className="btn sm you" onClick={() => c.insert()}>{tr('voice.insert')}<kbd>↵</kbd></button>
+                  <button type="button" className="btn sm quiet" onClick={() => c.redo()}>{tr('voice.again')}</button>
                 </>}
             {cancel}
           </div>
-          {s.fallback && <div className="voice-hint dim small">{tr(`由 Whisper 识别：${s.fallback}`, `Whisper recognized this: ${s.fallback}`)}</div>}
+          {s.fallback && <div className="voice-hint dim small">{tr('voice.whisperRecognizedThis', { fallback: s.fallback })}</div>}
           {hint && s.state === 'ready' && <div className="voice-hint dim small">{hint}</div>}
         </>
       )}
+      {s.state === 'setup' && <SecureAddress onClose={() => c.cancel()} />}
       {s.state === 'error' && <>
         <span className="bad small">{taskWords(s.note ?? '')}</span><span className="grow" />
-        {s.canRetry && <button type="button" className="btn sm you" title={tr('重新识别同一段录音（录音保存在这台 Mac 上）', 'Recognize the same recording again (it is kept on this Mac)')} onClick={() => c.retry()}>{tr('重试', 'Retry')}</button>}
-        <button type="button" className="btn sm quiet" onClick={() => c.cancel()}>{tr('关闭', 'Close')}</button>
+        {s.canRetry && <button type="button" className="btn sm you" title={tr('voice.recognizeTheSameRecording')} onClick={() => c.retry()}>{tr('common.retry')}</button>}
+        <button type="button" className="btn sm quiet" onClick={() => c.cancel()}>{tr('common.close')}</button>
       </>}
     </div>
   );

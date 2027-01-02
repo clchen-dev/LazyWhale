@@ -47,7 +47,7 @@ Codex.
 
 <br>
 
-Download the `.dmg` from [Releases](https://github.com/clchen-dev/LazyWhale/releases) (`macos-arm64` for an Apple chip, `macos-x64` for Intel), open it and drag LazyWhale onto
+Download the `.dmg` of the release marked **Latest** from [Releases](https://github.com/clchen-dev/LazyWhale/releases) (`macos-arm64` for an Apple chip, `macos-x64` for Intel), open it and drag LazyWhale onto
 Applications. The app is not signed with an Apple developer account, so macOS stops it the first time: allow it in System
 Settings → Privacy & Security → **Open Anyway**. Claude Code or Codex still has to be installed and signed in. More:
 [docs/MAC-APP.md](docs/MAC-APP.md).
@@ -244,7 +244,7 @@ cd app
 npm install
 npm run dev              # server with reload on :8861, page with hot reload
 npm run typecheck        # before every commit
-npm test -- <name>       # one test from app/server/test, on throwaway data; without a name, all of them
+npm test -- <name>       # a test, an area or a plugin, on throwaway data; --all: every test
 ```
 
 - Read [AGENTS.md](AGENTS.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first. Together they cover:
@@ -260,7 +260,7 @@ Four folders: the app itself, and the three you may want to open on their own.
 
 ```
 app/                 LazyWhale itself
-  server/src/          the server (Fastify, SQLite)
+  app/server/src/          the server (Fastify, SQLite)
     index.ts             HTTP, WebSockets, timers
     gate.ts              the action gate
     tasks.ts             task states and teardown
@@ -269,9 +269,9 @@ app/                 LazyWhale itself
     signals/             readers for Slack, Jira, GitHub, Confluence
     plugins/             LazyWhale chat, message watchers, daily status
     …                    memory, inbox, UI styles, self-update
-  server/test/         one test script per feature
-  web/src/             the page (React 19, TanStack Router and Query, xterm.js)
-  shared/src/          types shared by server and page
+  app/server/test/         one test script per feature
+  app/web/src/             the page (React 19, TanStack Router and Query, xterm.js)
+  app/shared/src/          types shared by server and page
   packages/            the plugin SDK and the process plugins run in
   themes/              the built-in UI style (lazywhale)
   pets/                the built-in pet look, the logo's whale (lazywhale)

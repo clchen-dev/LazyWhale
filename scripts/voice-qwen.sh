@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs the default speech recognizer of voice input, Qwen3-ASR (docs/AFTER-INSTALL.md): a Python environment of its
+# Installs the default speech recognizer of voice input, Qwen3-ASR (docs/INSTALL.md step 7): a Python environment of its
 # own and the model, about 2.7 GB, all in LazyWhale's data folder. LazyWhale runs this by itself the first time you record; run it
 # by hand to have the model ready before that. Apple silicon only. Safe to run again: it fetches only what is missing.
 # To remove it, pick Whisper in Settings (or LazyWhale downloads it again), then delete the folders it names at the end.

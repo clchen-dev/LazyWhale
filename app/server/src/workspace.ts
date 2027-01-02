@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from './config.ts';
-import { L } from './i18n.ts';
+import { tr } from './i18n.ts';
 import { run } from './sh.ts';
 
 /*
@@ -40,16 +40,16 @@ let making: Promise<string | null> | null = null;
 
 async function look(): Promise<WorkspaceCheck> {
   const { repo, base } = config.workspace;
-  const fix = L('请在 ~/.config/lazywhale/lazywhale.json 中将 workspace.repo 设为你的工作区仓库，然后重启 LazyWhale', 'Set workspace.repo in ~/.config/lazywhale/lazywhale.json to your workspace checkout, then restart LazyWhale');
+  const fix = tr('workspace.setWorkspaceRepoIn');
   const res = (problem: string | null, warnings: string[] = []): WorkspaceCheck => ({ ok: !problem, repo, base, problem, warnings, at: Date.now() });
   if (config.workspace.own) return res(await (making ??= makeOwn().finally(() => { making = null; })));
-  if (!existsSync(repo)) return res(L(`找不到工作区仓库：${shown(repo)} 不存在。${fix}。`, `The workspace repo is missing: ${shown(repo)} does not exist. ${fix}.`));
-  if ((await git(['rev-parse', '--git-dir'])).code !== 0) return res(L(`${shown(repo)} 不是 git 仓库。${fix}。`, `${shown(repo)} is not a git checkout. ${fix}.`));
+  if (!existsSync(repo)) return res(tr('workspace.theWorkspaceRepoIs', { repo: shown(repo), fix }));
+  if ((await git(['rev-parse', '--git-dir'])).code !== 0) return res(tr('workspace.isNotAGit', { repo: shown(repo), fix }));
   if ((await git(['rev-parse', '--verify', '--quiet', `${base}^{commit}`])).code !== 0) {
-    return res(L(`${shown(repo)} 中没有 ${base}（任务的 worktree 从它切出）。请在那里运行 git fetch，或修改 workspace.base。`, `${shown(repo)} has no ${base} (task worktrees are cut from it). Run git fetch there, or change workspace.base.`));
+    return res(tr('workspace.hasNoTaskWorktrees', { repo: shown(repo), base }));
   }
   const warnings: string[] = [];
-  for (const n of NEEDS) if ((await git(['cat-file', '-e', `${base}:${n.path}`])).code !== 0) warnings.push(L(`${base} 中没有${n.what()}`, `${base} lacks ${n.what()}`));
+  for (const n of NEEDS) if ((await git(['cat-file', '-e', `${base}:${n.path}`])).code !== 0) warnings.push(tr('workspace.lacks', { base, what: n.what() }));
   return res(null, warnings);
 }
 

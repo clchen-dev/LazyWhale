@@ -1,4 +1,5 @@
-import { L } from './i18n.ts';
+import { tr } from './i18n.ts';
+import { pause, paced } from './core/pace.ts';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { Checkout, Orphan, Resource, ResourceKind } from '@ws/shared';
@@ -7,10 +8,11 @@ import { db, kv, now } from './db.ts';
 import { changed } from './bus.ts';
 import { ask as busAsk } from './core/bus.ts';
 import { keptWhole } from './core/conversations.ts';
+import { otherPorts } from './core/gateHarden.ts';
 import { openReports } from './core/reportHelper.ts';
 import { projectsDir } from './projects.ts';
-import { run } from './sh.ts';
-import { tmux } from './tmux.ts';
+import { remove, run } from './sh.ts';
+import { safeName, tmux } from './tmux.ts';
 
 /*
  * The resource ledger. Everything a task holds is a row here, written when it is taken and released when the task
@@ -63,7 +65,7 @@ const ownPath = (p: string) => {
 /**
  * Whether a folder a task holds may be deleted: its real path (links resolved) is the task's own folder or inside it.
  * Null when it is not there. A session registers folders with request_resource; one elsewhere (another task's folder,
- * LazyWhale's data folder, a path through a link to your home) is never deleted, only listed.
+ * LazyWhale's data folder, a path through a link to your home) is never deleted, only listed (docs/SECURITY-UPGRADE.md S11).
  */
 export function ownTaskDir(handle: string, task: string): boolean | null {
   const abs = real(handle);
@@ -74,25 +76,25 @@ export function ownTaskDir(handle: string, task: string): boolean | null {
 
 /**
  * A word of a command shown for you to copy and paste, single-quoted: a folder name a session made
- * (`WT__x;curl … | sh`) stays a name and never becomes a second command.
+ * (`WT__x;curl … | sh`) stays a name and never becomes a second command (docs/SECURITY-UPGRADE.md S22).
  */
 export const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /**
  * Why a session may not register this process or port (null: it may). Checked when it is registered and again before
- * teardown stops it: a pid of 1 would stop every app launchd started, and LazyWhale's own port would stop it.
+ * teardown stops it: a pid of 1 would stop every app launchd started, and LazyWhale's port would stop them.
  */
 export function resourceProblem(kind: string, handle: string): string | null {
   if (kind === 'process') {
-    if (!/^\d+$/.test(handle)) return L('进程请填写 pid（数字）', 'A process is its pid (a number)');
+    if (!/^\d+$/.test(handle)) return tr('ledger.aProcessIsIts');
     const pid = Number(handle);
-    if (pid <= 1 || pid === process.pid || pid === process.ppid) return L(`pid ${pid} 不是这个任务的进程`, `pid ${pid} is not a process of this task`);
+    if (pid <= 1 || pid === process.pid || pid === process.ppid) return tr('ledger.pidIsNotA', { pid });
   }
   if (kind === 'port') {
-    if (!/^\d+$/.test(handle)) return L('端口请填写数字', 'A port is a number');
+    if (!/^\d+$/.test(handle)) return tr('ledger.aPortIsA');
     const port = Number(handle);
-    if (port < 1024 || port > 65535) return L(`端口 ${port} 不在 1024–65535 之间`, `Port ${port} is outside 1024–65535`);
-    if (port === config.port) return L(`端口 ${port} 由 LazyWhale 自己使用`, `Port ${port} is LazyWhale's own`);
+    if (port < 1024 || port > 65535) return tr('ledger.portIsOutside1024', { port });
+    if (port === config.port || otherPorts.has(port)) return tr('ledger.portIsLazywhalesOr', { port });
   }
   return null;
 }
@@ -125,7 +127,7 @@ export async function notTasks(kind: string, handle: string, task: string, sessi
   if (kind !== 'process' && kind !== 'port') return null;
   const claude = session ? await claudePids(session) : [];
   for (const pid of kind === 'process' ? [handle] : await listeners(handle)) {
-    if (!(await taskOwns(pid, task, claude))) return L(`pid ${pid} 不在这个任务的目录中运行，也不是由它的会话启动的`, `pid ${pid} does not run in this task's folder and was not started by its session`);
+    if (!(await taskOwns(pid, task, claude))) return tr('ledger.pidDoesNotRun', { pid });
   }
   return null;
 }
@@ -177,7 +179,7 @@ async function killPids(pids: string[]) {
   // Children first (a dev server a session started), then the process itself.
   for (const pid of live) await run('pkill', ['-TERM', '-P', pid]);
   await run('kill', ['-TERM', ...live]);
-  await new Promise((r) => setTimeout(r, 2500));
+  await pause(2500);
   const still = (await run('ps', ['-o', 'pid=', '-p', live.join(',')])).stdout.split('\n').map((s) => s.trim()).filter(Boolean);
   if (still.length) await run('kill', ['-KILL', ...still]);
 }
@@ -198,6 +200,44 @@ export async function processesIn(dir: string): Promise<{ pid: string; command: 
   return out;
 }
 
+interface Here { pid: string; command: string }
+/**
+ * The processes running in a task's folder: `mine`, what the task started (below one of its sessions, its windows or a
+ * process it registered, started by LazyWhale, or left running on its own with nothing above it but the system), which
+ * cleanup ends; and `others`, what somebody runs there from a terminal or an app of their own (an editor, a shell),
+ * which LazyWhale never ends.
+ */
+export async function runningIn(dir: string, task: string): Promise<{ mine: Here[]; others: Here[] }> {
+  const at = real(dir), here = at ? await processesIn(at) : [];
+  if (!here.length) return { mine: [], others: [] };
+  const roots = new Set<string>([String(process.pid)]);
+  for (const s of db.prepare('SELECT id FROM sessions WHERE task = ?').all(task) as { id: string }[]) for (const p of await claudePids(s.id)) roots.add(p);
+  for (const p of await samePids(resourcesFor(task).filter((r) => r.kind === 'process' && r.state === 'held'))) roots.add(p);
+  for (const p of (await tmux(['list-panes', '-s', '-t', `=${safeName(task)}`, '-F', '#{pane_pid}'])).stdout.split('\n').filter((x) => /^\d+$/.test(x))) roots.add(p);
+  const all = new Map((await run('ps', ['-axo', 'pid=,ppid=,comm='])).stdout.split('\n').map((l) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter((m): m is RegExpExecArray => !!m).map((m) => [m[1]!, { up: m[2]!, name: m[3]! }] as const));
+  const inside = new Set(here.map((p) => p.pid));
+  const own = (pid: string): boolean | null => {
+    for (let p = pid, n = 0; n < 64; n++) {
+      if (roots.has(p)) return true;
+      const x = all.get(p);
+      if (!x) return n ? false : null; // ended since
+      // Started from outside the folder, or by something that holds other people's terminals or windows.
+      if (!inside.has(p) || /\.app\/|(^|\/)-?(tmux|screen|zellij|login|sshd|mosh-server|abduco|dtach)\b/.test(x.name)) return false;
+      if (x.up === '1' || x.up === '0') return true;
+      p = x.up;
+    }
+    return false;
+  };
+  const out = { mine: [] as Here[], others: [] as Here[] };
+  for (const p of here) { const o = own(p.pid); if (o !== null) out[o ? 'mine' : 'others'].push({ pid: p.pid, command: all.get(p.pid)!.name.split('/').pop()! }); }
+  return out;
+}
+/** The line that stops a cleanup while somebody's own program runs in the folder. */
+export async function inUse(dir: string | null, task: string): Promise<Blocker[]> {
+  const { others } = dir && existsSync(dir) ? await runningIn(dir, task) : { others: [] };
+  return others.length ? [{ path: dir!, reason: tr('ledger.openInProgramsOfYours', { list: others.slice(0, 6).map((p) => `${p.command} (${p.pid})`).join(tr('common.and')) }) }] : [];
+}
+
 /** Releases one ledger row. Never throws: a failure is written on the row. */
 export async function release(r: Resource): Promise<void> {
   if (r.state !== 'held') return;
@@ -213,41 +253,44 @@ export async function release(r: Resource): Promise<void> {
         // Only a listener that runs in the task's folder: a port forward or a server someone else started stays.
         const pids = await listeners(r.handle);
         const mine: string[] = [];
-        for (const pid of pids) if (await taskOwns(pid, r.taskId)) mine.push(pid);
+        const others = new Set((await runningIn(resolve(config.workspace.taskRoot, r.taskId), r.taskId)).others.map((p) => p.pid));
+        for (const pid of pids) if (!others.has(pid) && await taskOwns(pid, r.taskId)) mine.push(pid);
         await killPids(mine);
-        if (mine.length < pids.length) { mark(r.id, 'kept', L(`端口 ${r.handle} 上有不属于这个任务的进程，未停止`, `Port ${r.handle} is held by a process that is not this task's, so it was not stopped`)); return; }
+        if (mine.length < pids.length) { mark(r.id, 'kept', tr('ledger.portIsHeldBy', { handle: r.handle })); return; }
         break;
       }
       case 'worktree': {
         const repo = r.note ?? config.workspace.repo;
         if (existsSync(r.handle)) {
           const g = await run('git', ['-C', repo, 'worktree', 'remove', '--force', r.handle], { timeoutMs: 120_000 });
-          if (g.code !== 0 && existsSync(r.handle) && ownTaskDir(r.handle, r.taskId)) rmSync(realpathSync(r.handle), { recursive: true, force: true });
+          if (g.code !== 0 && existsSync(r.handle) && ownTaskDir(r.handle, r.taskId)) await remove(realpathSync(r.handle));
         }
         await run('git', ['-C', repo, 'worktree', 'prune']);
         break;
       }
       case 'branch': {
         const [repo, branch] = r.handle.split('|');
+        // What is on it and nowhere else stays reachable (`git branch <name> refs/lazywhale/ended/<branch>`), also when the user chose to discard it.
+        if (await ownCommits(repo!, [`refs/heads/${branch}`]) !== 0) await run('git', ['-C', repo!, 'update-ref', `refs/lazywhale/ended/${branch}`, `refs/heads/${branch}`]);
         await run('git', ['-C', repo!, 'branch', '-D', branch!]);
         break;
       }
       case 'dir': {
         // Only the task's own folder (its real path) is deleted; anything else a session registered stays, and the row says so.
         const own = ownTaskDir(r.handle, r.taskId);
-        if (own === false) { mark(r.id, 'kept', L('不在这个任务自己的目录中，未删除', "Not inside this task's own folder, so not deleted")); return; }
-        if (own) rmSync(realpathSync(r.handle), { recursive: true, force: true });
+        if (own === false) { mark(r.id, 'kept', tr('ledger.notInsideThisTasks')); return; }
+        if (own) await remove(realpathSync(r.handle));
         break;
       }
       case 'transcript': {
         if (r.releaseAfter && Date.parse(r.releaseAfter) > Date.now()) return; // kept until then
-        if (existsSync(r.handle) && !transcriptOk(r.handle)) { mark(r.id, 'kept', L('不是 Claude Code 的会话记录文件，未删除', 'Not a Claude Code transcript file, so not deleted')); return; }
+        if (existsSync(r.handle) && !transcriptOk(r.handle)) { mark(r.id, 'kept', tr('ledger.notAClaudeCode')); return; }
         // Never before all of it is in the kept copy (core/conversations.ts): it stays held, and the next round tries again.
         if (!keptWhole(r.handle, r.taskId)) return;
         if (existsSync(r.handle)) rmSync(r.handle, { force: true });
         const side = r.handle.replace(/\.jsonl$/, '');
         const sideReal = side !== r.handle ? real(side) : null;
-        if (sideReal && under(sideReal, config.claudeProjects)) rmSync(sideReal, { recursive: true, force: true });
+        if (sideReal && under(sideReal, config.claudeProjects)) await remove(sideReal);
         break;
       }
     }
@@ -291,48 +334,92 @@ export async function releaseDue() {
 
 // ---------- teardown check: work that would be lost ----------
 
-/** Every git checkout inside `dir` (the worktree itself, attached repos, WT__ sub-workspaces), up to 4 levels deep. */
-function checkoutsIn(dir: string, depth = 0, out: string[] = []): string[] {
-  if (depth > 4 || !existsSync(dir)) return out;
-  let entries: string[];
-  try { entries = readdirSync(dir); } catch { return out; }
-  if (entries.includes('.git')) out.push(dir);
-  for (const e of entries) {
-    if (e === '.git' || e === 'node_modules' || e === 'target' || e.startsWith('.')) continue;
-    const p = join(dir, e);
-    try { if (statSync(p).isDirectory()) checkoutsIn(p, depth + 1, out); } catch { /* vanished */ }
-  }
-  return out;
+/**
+ * Every git checkout inside `dir` (the folder itself, attached repos, clones), at any depth and in hidden folders too.
+ * Links are not followed: what they point at is not in the folder. null: the folder could not be read to the end.
+ */
+async function checkoutsIn(dir: string): Promise<string[] | null> {
+  const root = real(dir);
+  if (!root) return [];
+  const r = await run('find', [root, '-name', 'node_modules', '-prune', '-o', '-name', '.git', '-prune', '-print0'], { timeoutMs: 60_000 });
+  const out = r.stdout.split('\0').filter((p) => p.endsWith('/.git')).map((p) => p.slice(0, -5));
+  return r.code === 0 ? out : null;
 }
 
 export interface Blocker { path: string; reason: string }
 
+/** How many commits `revs` of a repo hold that are on no remote and not on the base; null when git cannot say. */
+async function ownCommits(dir: string, revs: string[]): Promise<number | null> {
+  // The base only counts in a checkout that has it (a repo attached inside the task's folder has other branches).
+  const base = (await run('git', ['-C', dir, 'rev-parse', '--verify', '--quiet', `${config.workspace.base}^{commit}`])).code === 0 ? [config.workspace.base] : [];
+  const r = await run('git', ['-C', dir, 'rev-list', '--count', ...revs, '--not', '--remotes', ...base], { timeoutMs: 60_000 });
+  return r.code === 0 && /^\d+$/.test(r.stdout.trim()) ? Number(r.stdout.trim()) : null;
+}
+
 /**
- * What teardown would lose: tracked changes not committed, and commits of the task's own that are on no remote.
- * Untracked files are scratch. Commits the task started from are not its work: with `workspace.base` set to a local
+ * What teardown would lose: changes not committed, and commits of the task's own that are on no remote: those checked out,
+ * those on the task's branch (deleted with it), and in a whole clone those on any branch or in a stash. A git that does
+ * not answer stops it too: nothing is deleted on a guess.
+ * Files never added are scratch in the task's own folder, where sessions keep their notes; in a code checkout inside it
+ * they count. Commits the task started from are not its work: with `workspace.base` set to a local
  * branch (a harness under development), every task's branch begins some commits ahead of every remote, and each of
  * them was stopped at cleanup for "1 commit not pushed" that it never made (11-21). Those live on the base branch.
  */
 export async function teardownBlockers(workdir: string | null): Promise<Blocker[]> {
-  if (!workdir || !existsSync(workdir)) return [];
+  const root = workdir ? real(workdir) : null;
+  if (!workdir || !root) return [];
   const out: Blocker[] = [];
-  const nested = new Map((await nestedWorktrees(workdir)).map((w) => [w.path, w.repo]));
-  const checkouts = [...new Set([...checkoutsIn(workdir).map((c) => real(c) ?? c), ...nested.keys()])];
+  const unsure = (path: string) => out.push({ path, reason: tr('ledger.couldNotCheck') });
+  const [found, worktrees] = [await checkoutsIn(root), await nestedWorktrees(workdir)];
+  if (!found) unsure(root);
+  const nested = new Map(worktrees.map((w) => [w.path, w.repo]));
+  const checkouts = [...new Set([...(found ?? []), ...nested.keys()])];
+  const branches = (db.prepare("SELECT r.handle FROM resources r JOIN tasks t ON t.id = r.task WHERE r.kind = 'branch' AND r.state = 'held' AND t.workdir = ?").all(workdir) as { handle: string }[]).map((r) => r.handle.split('|') as [string, string]);
   for (const c of checkouts) {
-    const st = await run('git', ['-C', c, 'status', '--porcelain', '--untracked-files=no']);
-    const dirty = st.stdout.split('\n').filter(Boolean).length;
-    if (dirty) out.push({ path: c, reason: L(`${dirty} 个文件有改动未提交`, `${dirty} changed file(s) not committed`) });
+    const git = (...args: string[]) => run('git', ['-C', c, ...args], { timeoutMs: 60_000 });
+    const st = await git('-c', 'core.quotePath=false', 'status', '--porcelain', `--untracked-files=${c === root ? 'no' : 'normal'}`);
+    if (st.code !== 0) { unsure(c); continue; }
+    const lines = st.stdout.split('\n').filter(Boolean);
+    const dirty = lines.filter((l) => !l.startsWith('??')).length;
+    // A folder that is only there for a checkout inside it is that checkout's to answer for.
+    const added = lines.filter((l) => l.startsWith('??')).filter((l) => !checkouts.some((o) => o !== c && `${o}/`.startsWith(join(c, l.slice(3).replace(/^"|"$/g, ''), '/')))).length;
+    if (dirty) out.push({ path: c, reason: tr('ledger.changedFileSNot', { dirty }) });
+    if (added) out.push({ path: c, reason: tr('ledger.newFileSNot', { n: added }) });
+    const head = await git('rev-parse', '--verify', '--quiet', 'HEAD');
+    // A whole clone goes with the folder, and so does a submodule's: every branch and stash of it, not only what is checked out.
+    const own = ownRepo(c);
+    if (own) {
+      const stash = await git('stash', 'list');
+      if (stash.code !== 0) { unsure(c); continue; }
+      const n = stash.stdout.split('\n').filter(Boolean).length;
+      if (n) out.push({ path: c, reason: tr('ledger.stashS', { n }) });
+    }
     // A project that is only on this Mac has nowhere to push to: what is committed on a branch stays in the project.
-    if (nested.has(c) && !(await run('git', ['-C', c, 'remote'])).stdout.trim() && (await run('git', ['-C', c, 'symbolic-ref', '--quiet', 'HEAD'])).code === 0) continue;
-    // The base only counts in a checkout that has it (a repo attached inside the task's folder has other branches).
-    const base = (await run('git', ['-C', c, 'rev-parse', '--verify', '--quiet', `${config.workspace.base}^{commit}`])).code === 0 ? [config.workspace.base] : [];
-    const ahead = await run('git', ['-C', c, 'rev-list', '--count', 'HEAD', '--not', '--remotes', ...base]);
-    const n = Number(ahead.stdout.trim() || 0);
-    if (ahead.code === 0 && n > 0) out.push({ path: c, reason: L(`${n} 个提交未推送`, `${n} commit(s) not pushed`) });
+    if (nested.has(c) && !own && !(await git('remote')).stdout.trim() && (await git('symbolic-ref', '--quiet', 'HEAD')).code === 0) continue;
+    const revs = [...(head.code === 0 ? ['HEAD'] : []), ...(own ? ['--branches'] : [])];
+    const n = revs.length ? await ownCommits(c, revs) : 0;
+    if (n === null) unsure(c);
+    else if (n > 0) out.push({ path: c, reason: tr('ledger.commitSNotPushed', { n }) });
   }
-  // What a plugin knows that git does not: something still runs from this folder, or the task holds a lock.
+  // The task's branch is deleted with the task, also when something else is checked out at the end.
+  for (const [repo, branch] of branches) {
+    const ref = `refs/heads/${branch}`, there = await run('git', ['-C', repo, 'show-ref', '--verify', '--quiet', ref]);
+    if (there.code === 1 || !existsSync(repo)) continue;
+    const on = await run('git', ['-C', root, 'symbolic-ref', '--quiet', 'HEAD']);
+    if (on.stdout.trim() === ref) continue; // counted above
+    const n = there.code === 0 ? await ownCommits(repo, [ref]) : null;
+    if (n === null) unsure(root);
+    else if (n > 0) out.push({ path: root, reason: tr('ledger.commitSOnBranch', { n, branch }) });
+  }
+  // What a plugin knows that git does not: something it runs still uses this folder.
   out.push(...(busAsk<Blocker[]>('teardown.blockers', workdir) ?? []));
   return out;
+}
+
+/** Whether a checkout holds its repo itself (a clone), or is a submodule: then its branches go with the folder. */
+function ownRepo(c: string): boolean {
+  const g = join(c, '.git');
+  try { return lstatSync(g).isDirectory() || /^gitdir:.*\/modules\//m.test(readFileSync(g, 'utf8')); } catch { return false; }
 }
 
 /** The repo clones of the main checkout (its top-level folders that are git repos): what a session attaches worktrees of. */
@@ -350,7 +437,7 @@ function scratchRoots(dir: string): string[] {
 let listed: { at: number; rows: { path: string; repo: string }[] } | null = null;
 /** Every worktree git knows of the repo clones, with its real path. Kept for 5 seconds: a cleanup asks several times. */
 async function allWorktrees(): Promise<{ path: string; repo: string }[]> {
-  if (listed && Date.now() - listed.at < 5000) return listed.rows;
+  if (listed && Date.now() - listed.at < paced(5000)) return listed.rows;
   const rows: { path: string; repo: string }[] = [];
   await Promise.all(codeRepos().map(async (repo) => {
     const wl = await run('git', ['-C', repo, 'worktree', 'list', '--porcelain'], { timeoutMs: 30_000 });
@@ -368,19 +455,18 @@ async function allWorktrees(): Promise<{ path: string; repo: string }[]> {
  * WT__ sub-workspaces): removed before `dir`, and checked for unsaved work. Two sources, joined:
  * - what git itself lists for each repo clone of the main checkout, wherever the folder sits inside `dir` (a hidden
  *   folder like .task/wt, any depth), and in the scratch folder of the sessions that ran in `dir`. Until 12-01 only
- *   the folder scan below existed, and it skips hidden folders: 13 checkouts of live tasks were invisible to cleanup,
+ *   the folder scan below existed, and it skipped hidden folders then: 13 checkouts of live tasks were invisible to cleanup,
  *   so uncommitted work in them raised nothing and their records and branches stayed behind in the repo clones.
- * - a scan of `dir` (4 levels, no hidden folders): worktrees of a repo that is not a clone of the main checkout.
+ * - a scan of `dir` that follows no links: worktrees of a repo that is not a clone of the main checkout.
  */
 export async function nestedWorktrees(dir: string): Promise<{ path: string; repo: string }[]> {
   const root = real(dir);
   if (!root) return [];
   const homes = [root, ...scratchRoots(dir)];
   const out = (await allWorktrees()).filter((w) => homes.some((h) => w.path.startsWith(h + '/')));
-  for (const c of checkoutsIn(dir)) {
-    const path = real(c);
-    if (!path || path === root || out.some((w) => w.path === path)) continue;
-    const g = join(c, '.git');
+  for (const path of await checkoutsIn(root) ?? []) {
+    if (path === root || out.some((w) => w.path === path)) continue;
+    const g = join(path, '.git');
     try {
       if (!statSync(g).isFile()) continue;
       const m = /^gitdir:\s*(.+?)\/\.git\/worktrees\//m.exec(readFileSync(g, 'utf8'));
@@ -409,9 +495,8 @@ export async function checkoutsOf(workdir: string | null): Promise<Checkout[]> {
   const out: Checkout[] = [];
   // Worktrees of the repo clones, and whole clones a session made inside the folder (found by the scan).
   const found = await nestedWorktrees(root);
-  for (const c of checkoutsIn(root)) {
-    const path = real(c);
-    if (path && path !== root && !found.some((w) => w.path === path)) found.push({ path, repo: path });
+  for (const path of await checkoutsIn(root) ?? []) {
+    if (path !== root && !found.some((w) => w.path === path)) found.push({ path, repo: path });
   }
   for (const w of found) {
     const git = async (...args: string[]) => (await run('git', ['-C', w.path, ...args], { timeoutMs: 20_000 })).stdout.trim();
@@ -460,7 +545,7 @@ export async function sweep(liveWorkdirs: Set<string>, liveSessions: Set<string>
     const busy = used(path);
     out.push({
       id: `wt:${path}`, kind: 'worktree', path, removable: mine && !busy,
-      detail: (mine ? L('LazyWhale 任务留下的 worktree，任务已不存在', 'Worktree left by a LazyWhale task that is gone') : orca ? L('Orca 工作区（不是 LazyWhale 创建的）', 'Orca workspace (not made by LazyWhale)') : path.includes('/claude-501/') ? L('会话的临时 worktree', 'Temporary worktree of a session') : L('workspace repo 的 worktree', 'Worktree of workspace repo')) + (busy ? L('；有 Claude 会话正在使用，请先不要删除', '; a Claude session is using it, leave it for now') : ''),
+      detail: (mine ? tr('ledger.worktreeLeftByA') : orca ? tr('ledger.orcaWorkspaceNotMade') : path.includes('/claude-501/') ? tr('ledger.temporaryWorktreeOfA') : tr('ledger.worktreeOfDvWorkspace')) + (busy ? tr('ledger.aClaudeSessionIs') : ''),
       command: busy || mine ? null : orca ? `orca worktree rm --worktree ${sq(path)} --run-hooks` : `git -C ${sq(repo)} worktree remove ${sq(path)}`,
       sizeMb: await sizeMb(path), ageDays: ageDays(path),
     });
@@ -474,13 +559,13 @@ export async function sweep(liveWorkdirs: Set<string>, liveSessions: Set<string>
       const path = m[1]!;
       if (resolve(path) === resolve(code)) continue;
       if (!existsSync(path)) {
-        out.push({ id: `wtgone:${code}:${path}`, kind: 'worktree', path, removable: false, detail: L(`${code.split('/').pop()} 的 worktree 记录，目录已不存在`, `Worktree record of ${code.split('/').pop()} whose folder is gone`), command: `git -C ${sq(code)} worktree prune`, sizeMb: null, ageDays: null });
+        out.push({ id: `wtgone:${code}:${path}`, kind: 'worktree', path, removable: false, detail: tr('ledger.worktreeRecordOfWhose', { code: code.split('/').pop() }), command: `git -C ${sq(code)} worktree prune`, sizeMb: null, ageDays: null });
         continue;
       }
       const key = /\/claude-\d+\/([^/]+)\//.exec(path)?.[1];
       if (!key || liveKeys.has(key)) continue;
       const busy = used(path);
-      out.push({ id: `wtscratch:${path}`, kind: 'worktree', path, removable: false, detail: L(`${code.split('/').pop()} 的 worktree，位于一个已结束会话的临时目录中`, `Worktree of ${code.split('/').pop()} in the scratch folder of a session that is gone`) + (busy ? L('；有 Claude 会话正在使用，请先不要删除', '; a Claude session is using it, leave it for now') : ''), command: busy ? null : `git -C ${sq(code)} worktree remove ${sq(path)}`, sizeMb: await sizeMb(path), ageDays: ageDays(path) });
+      out.push({ id: `wtscratch:${path}`, kind: 'worktree', path, removable: false, detail: tr('ledger.worktreeOfInThe', { code: code.split('/').pop() }) + (busy ? tr('ledger.aClaudeSessionIs') : ''), command: busy ? null : `git -C ${sq(code)} worktree remove ${sq(path)}`, sizeMb: await sizeMb(path), ageDays: ageDays(path) });
     }
   }
   // Classic sub-workspaces in the main checkout.
@@ -489,7 +574,7 @@ export async function sweep(liveWorkdirs: Set<string>, liveSessions: Set<string>
       if (!e.startsWith('WT__')) continue;
       const path = join(repo, e);
       const busy = used(path);
-      out.push({ id: `wtdir:${path}`, kind: 'wt-dir', path, removable: false, detail: busy ? L('旧的 WT__ 子工作区；有 Claude 会话正在使用', 'Old WT__ child workspace; a Claude session is using it') : L('旧的 WT__ 子工作区', 'Old WT__ child workspace'), command: busy ? null : `cd ${sq(repo)} && ./worktree clean ${sq(e.slice(4))}`, sizeMb: await sizeMb(path), ageDays: ageDays(path) });
+      out.push({ id: `wtdir:${path}`, kind: 'wt-dir', path, removable: false, detail: busy ? tr('ledger.oldWtChildWorkspace') : tr('ledger.oldWtChildWorkspace2'), command: busy ? null : `cd ${sq(repo)} && ./worktree clean ${sq(e.slice(4))}`, sizeMb: await sizeMb(path), ageDays: ageDays(path) });
     }
   } catch { /* no checkout */ }
   // Task folders with no live task.
@@ -497,14 +582,14 @@ export async function sweep(liveWorkdirs: Set<string>, liveSessions: Set<string>
     for (const e of readdirSync(config.workspace.taskRoot)) {
       const path = join(config.workspace.taskRoot, e);
       if (liveWorkdirs.has(path) || out.some((o) => o.path === path)) continue;
-      out.push({ id: `task:${path}`, kind: 'task-dir', path, removable: true, detail: L('LazyWhale 任务目录，任务已不存在', 'LazyWhale task directory, the task is gone'), command: null, sizeMb: await sizeMb(path), ageDays: ageDays(path) });
+      out.push({ id: `task:${path}`, kind: 'task-dir', path, removable: true, detail: tr('ledger.lazywhaleTaskDirectoryThe'), command: null, sizeMb: await sizeMb(path), ageDays: ageDays(path) });
     }
   } catch { /* none yet */ }
   // LazyWhale tmux windows with no live session.
   const tw = await tmux(['list-windows', '-a', '-F', '#{session_name}:#{window_name}']);
   for (const t of tw.stdout.split('\n').filter(Boolean)) {
     if (liveTargets.has(t) || openReports.has(t.split(':')[0]!)) continue;
-    out.push({ id: `tmux:${t}`, kind: 'tmux', path: t, removable: true, detail: L('LazyWhale 的 tmux 窗口，没有任务在使用', 'LazyWhale tmux window, no task is using it'), command: null, sizeMb: null, ageDays: null });
+    out.push({ id: `tmux:${t}`, kind: 'tmux', path: t, removable: true, detail: tr('ledger.lazywhaleTmuxWindowNo'), command: null, sizeMb: null, ageDays: null });
   }
   // Claude session processes older than two days that LazyWhale doesn't own.
   const ps = await run('ps', ['-axo', 'pid=,etime=,command=']);
@@ -516,7 +601,7 @@ export async function sweep(liveWorkdirs: Set<string>, liveSessions: Set<string>
     if (sid && liveSessions.has(sid)) continue;
     if (!days || Number(days) < 2) continue;
     const cwd = (await run('lsof', ['-a', '-p', m[1]!, '-d', 'cwd', '-Fn'])).stdout.split('\n').find((l) => l.startsWith('n'))?.slice(1) ?? '?';
-    out.push({ id: `claude:${m[1]}`, kind: 'claude', path: cwd, removable: false, detail: L(`Claude 会话进程 pid ${m[1]}，已运行 ${days} 天`, `Claude session process pid ${m[1]}, open for ${days} day(s)`), command: `kill ${m[1]}`, sizeMb: null, ageDays: Number(days) });
+    out.push({ id: `claude:${m[1]}`, kind: 'claude', path: cwd, removable: false, detail: tr('ledger.claudeSessionProcessPid', { n: m[1], days }), command: `kill ${m[1]}`, sizeMb: null, ageDays: Number(days) });
   }
   kv.set('orphans', out);
   changed('orphans');
@@ -525,19 +610,36 @@ export async function sweep(liveWorkdirs: Set<string>, liveSessions: Set<string>
 
 export const getOrphans = (): Orphan[] => kv.get<Orphan[]>('orphans') ?? [];
 
-/** Removes one of LazyWhale's own leftovers from the list (worktree, task folder, tmux window). Others only show a command. */
-export async function removeOrphan(id: string): Promise<{ ok: boolean; error?: string }> {
+/**
+ * Removes one of LazyWhale's own leftovers from the list (worktree, task folder, tmux window). Others only show a command.
+ * `live`: what is in use now. The list can be half an hour old, and a task in it may have been opened again since.
+ */
+export async function removeOrphan(id: string, live: () => { workdirs: Set<string>; targets: Set<string> }): Promise<{ ok: boolean; error?: string }> {
   const o = getOrphans().find((x) => x.id === id);
-  if (!o) return { ok: false, error: L('已不在清单中', 'No longer on the list') };
-  if (!o.removable) return { ok: false, error: L('这一项不是 LazyWhale 创建的，请用给出的命令自行处理', 'LazyWhale did not make this one; handle it yourself with the command given') };
+  if (!o) return { ok: false, error: tr('ledger.noLongerOnThe') };
+  if (!o.removable) return { ok: false, error: tr('ledger.lazywhaleDidNotMake') };
+  const back = () => {
+    const l = live();
+    if (o.kind === 'tmux' ? !l.targets.has(o.path) && !openReports.has(o.path.split(':')[0]!) : !l.workdirs.has(o.path)) return null;
+    kv.set('orphans', getOrphans().filter((x) => x.id !== id));
+    changed('orphans');
+    return { ok: false, error: tr('ledger.inUseAgain') };
+  };
+  const now0 = back();
+  if (now0) return now0;
   if (o.kind === 'tmux') await tmux(['kill-window', '-t', o.path]);
   else if (o.kind === 'worktree' || o.kind === 'task-dir') {
     const blockers = await teardownBlockers(o.path);
-    if (blockers.length) return { ok: false, error: L(`有未保存的工作：${blockers.map((b) => `${b.path} ${b.reason}`).join('；')}`, `There is unsaved work: ${blockers.map((b) => `${b.path} ${b.reason}`).join('; ')}`) };
-    for (const p of await processesIn(o.path)) await killPids([p.pid]);
+    if (blockers.length) return { ok: false, error: tr('ledger.thereIsUnsavedWork', { blockers: blockers.map((b) => `${b.path} ${b.reason}`).join(tr('common.semicolon')) }) };
+    const { mine, others } = existsSync(o.path) ? await runningIn(o.path, o.path.split('/').pop()!) : { mine: [], others: [] };
+    if (others.length) return { ok: false, error: tr('ledger.openInProgramsOfYours', { list: others.slice(0, 6).map((p) => `${p.command} (${p.pid})`).join(tr('common.and')) }) };
+    // The checks take a while: looked at once more right before anything goes.
+    const now1 = back();
+    if (now1) return now1;
+    await killPids(mine.map((p) => p.pid));
     for (const n of await nestedWorktrees(o.path)) { await run('git', ['-C', n.repo, 'worktree', 'remove', '--force', n.path]); await run('git', ['-C', n.repo, 'worktree', 'prune']); }
     await run('git', ['-C', config.workspace.repo, 'worktree', 'remove', '--force', o.path], { timeoutMs: 120_000 });
-    if (existsSync(o.path) && ownPath(o.path)) rmSync(o.path, { recursive: true, force: true });
+    if (existsSync(o.path) && ownPath(o.path)) await remove(o.path);
     await run('git', ['-C', config.workspace.repo, 'worktree', 'prune']);
   }
   kv.set('orphans', getOrphans().filter((x) => x.id !== id));

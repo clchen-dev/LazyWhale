@@ -9,7 +9,7 @@ import * as bus from './bus.ts';
  * The plugin host (docs/PLUGINS.md). LazyWhale is a core (tasks, sessions, the gate, the inbox, memory, the page) plus
  * plugins in app/server/src/plugins/<id>/. A plugin gets a context and talks only through it: the bus (topics and
  * requests), its own HTTP routes, its own timers and its own data folder. It may use the core's modules; it never
- * imports another plugin, and the core never imports a plugin (app/server/test/plugins.mts checks both). Only
+ * imports another plugin, and the core never imports a plugin (app/packages/plugin-host/test/plugins.mts checks both). Only
  * app/server/src/plugins/index.ts, the list of built-in plugins, names them all, and only the entry point reads that list.
  *
  * These are parts of LazyWhale (`core`) or on their way out (`retiring`); the plugins a user turns on and off run in
@@ -18,7 +18,9 @@ import * as bus from './bus.ts';
  * reject with NoHandler, and whoever asks keeps working with a default.
  */
 
-export interface Text { en: string; zh: string }
+import type { Text } from '@lazywhale/language';
+import { logger } from './log.ts';
+export type { Text } from '@lazywhale/language';
 type Handler = (req: FastifyRequest, reply: FastifyReply) => unknown;
 
 export interface PluginContext {
@@ -90,7 +92,6 @@ interface Entry {
 const entries = new Map<string, Entry>();
 let app: FastifyInstance | null = null;
 let listening = false;
-const logger = () => app?.log ?? { info: console.log, warn: console.warn, error: console.error };
 
 export const enabled = (p: Plugin) => p.core || config.plugins[p.id] !== false;
 
@@ -105,7 +106,6 @@ function heldBack(p: Plugin): string | null {
 
 function context(e: Entry): PluginContext {
   const id = e.plugin.id;
-  const log = logger();
   const route = (method: 'GET' | 'POST', path: string, h: Handler) => {
     if (!path.startsWith('/api/')) throw new Error(`plugin ${id}: route ${path} must start with /api/`);
     e.routes.push(`${method} ${path}`);
@@ -128,7 +128,7 @@ function context(e: Entry): PluginContext {
     cards: (f) => { cardSources.set(id, f); e.undo.push(() => { cardSources.delete(id); }); },
     get: (path, h) => route('GET', path, h),
     post: (path, h) => route('POST', path, h),
-    log: { info: (m) => log.info(`[${id}] ${m}`), warn: (m) => log.warn(`[${id}] ${m}`), error: (m) => log.error(m) },
+    log: logger(id),
   };
 }
 
@@ -140,7 +140,7 @@ const cardSources = new Map<string, () => import('@ws/shared').QueueItem[]>();
 /** The waiting-list cards of the running plugins. One that throws is logged and gives none. */
 export function pluginCards(): import('@ws/shared').QueueItem[] {
   const out: import('@ws/shared').QueueItem[] = [];
-  for (const [id, f] of cardSources) { try { out.push(...f()); } catch (err) { logger().error(`plugin ${id}: its cards failed: ${(err as Error).message}`); } }
+  for (const [id, f] of cardSources) { try { out.push(...f()); } catch (err) { logger(id).error('its cards failed', err); } }
   out.push(...(extensions?.cards() ?? []));
   return out;
 }
@@ -165,7 +165,7 @@ function arm(e: Entry, t: Entry['timers'][number]) {
   const tick = async () => {
     if (busy || e.state !== 'running') return;
     busy = true;
-    try { await t.f(); } catch (err) { logger().error(`plugin ${e.plugin.id}: a timer failed: ${(err as Error)?.stack ?? err}`); } finally { busy = false; }
+    try { await t.f(); } catch (err) { logger(e.plugin.id).error('a timer failed', err); } finally { busy = false; }
   };
   e.running.push(setTimeout(() => {
     void tick();
@@ -194,7 +194,7 @@ export async function startPlugins(list: Plugin[], server?: FastifyInstance) {
     entries.set(plugin.id, e);
     if (!enabled(plugin)) continue;
     const why = heldBack(plugin);
-    if (why) { e.error = why; logger().warn(`plugin ${plugin.id}: off (${why})`); continue; }
+    if (why) { e.error = why; logger(plugin.id).warn(`off: ${why}`); continue; }
     e.state = 'running';
     try {
       await plugin.start(context(e));
@@ -202,7 +202,7 @@ export async function startPlugins(list: Plugin[], server?: FastifyInstance) {
       unwind(e);
       e.state = 'failed';
       e.error = (err as Error).message ?? String(err);
-      logger().error(`plugin ${plugin.id} failed to start: ${e.error}`);
+      logger(plugin.id).error(`failed to start: ${e.error}`);
     }
   }
 }
@@ -216,7 +216,7 @@ export function runPlugins() {
 /** Stops every plugin (the tests; LazyWhale's own shutdown just exits). */
 export async function stopPlugins() {
   for (const e of [...entries.values()].reverse()) {
-    if (e.state === 'running') { try { await e.plugin.stop?.(); } catch (err) { logger().error(err); } }
+    if (e.state === 'running') { try { await e.plugin.stop?.(); } catch (err) { logger(e.plugin.id).error('it did not stop cleanly', err); } }
     unwind(e);
     e.state = 'off';
   }

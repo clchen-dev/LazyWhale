@@ -2,6 +2,8 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { ApiDraft } from '@ws/shared';
 import { body } from './core/http.ts';
 import * as apis from './core/modelApis.ts';
+import { chosen } from './core/inUse.ts';
+import { tr } from './i18n.ts';
 
 /** Settings → Models: the model APIs the user adds (core/modelApis.ts). Sessions cannot reach these: guardWhale. */
 export function modelApiRoutes(app: FastifyInstance) {
@@ -15,5 +17,8 @@ export function modelApiRoutes(app: FastifyInstance) {
   app.get('/api/model-apis/:id/balance', (req, reply) => answer(reply, async () => ({ balance: await apis.balanceOf(id(req)) })));
   app.post('/api/model-apis/:id', (req, reply) => answer(reply, () => apis.setApi(id(req), body(req) as Parameters<typeof apis.setApi>[1])));
   app.post('/api/model-apis/:id/test', (req, reply) => answer(reply, () => apis.testApi(id(req))));
-  app.post('/api/model-apis/:id/remove', (req, reply) => answer(reply, async () => { await apis.removeApi(id(req)); return { ok: true }; }));
+  app.post('/api/model-apis/:id/remove', (req, reply) => answer(reply, async () => {
+    if (chosen() === `api:${id(req)}`) throw new Error(tr('inUse.chooseAnotherFirst'));
+    await apis.removeApi(id(req)); return { ok: true };
+  }));
 }

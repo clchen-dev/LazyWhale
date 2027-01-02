@@ -2,7 +2,7 @@
 
 Everything that is yours lives on your Mac, outside every repo, in one folder: your **config home**,
 `~/.config/lazywhale/` (or the folder in `LAZYWHALE_HOME`). LazyWhale's own state (the database, transcripts, recordings) is
-elsewhere, in its data folder `~/.local/state/lazywhale/`.
+elsewhere, in its data folder `~/.local/state/lazywhale/` (or `LAZYWHALE_DATA`). `scripts/service.sh install` passes both on when they are set.
 
 ```
 ~/.config/lazywhale/                 mode 700
@@ -21,6 +21,9 @@ elsewhere, in its data folder `~/.local/state/lazywhale/`.
 | `lazywhale.json` | The general sections: `me`, `workspace`, `claude`, `limits`, `tagsByTemplate`, `gate`, `service`, `allowedHosts`, and `plugins` (which plugins are off). |
 | `plugins/<id>.json` | One plugin's section, without the section name around it. `plugins/signals.json` holds `{ "notify": true, "cadence": { … } }`, the same keys `signals` has in `app/lazywhale.config.example.json`. |
 | `secrets/<name>` | One token, nothing else, mode 600. LazyWhale reads the file when it needs the token. |
+
+`claude.skipPermissions` (`true`: Claude Code works without asking; `false`: it asks each time) is where an install starts.
+A level chosen on the page (Settings → Autopilot) goes before it.
 
 **Why split it.** A plugin's settings are in a file of their own, so changing one plugin never touches another, and
 a new plugin is a new file. A file in `plugins/` wins over the same section in `lazywhale.json`, and replaces that whole
@@ -44,7 +47,7 @@ a random-looking value given to a name like `password` or `api_key`, and the exa
 
 ## Setting it up
 
-`scripts/setup.sh` writes a short one for you (docs/INSTALL.md). By hand, with every key in it:
+A new install:
 
 ```sh
 mkdir -p ~/.config/lazywhale/plugins ~/.config/lazywhale/secrets && chmod 700 ~/.config/lazywhale ~/.config/lazywhale/secrets
@@ -68,4 +71,4 @@ folder. A read-only value on the Settings page says which file and key to change
 ## For tests
 
 `LAZYWHALE_CONFIG=<file>` makes LazyWhale read that one file as its general settings, with no plugin files, unless `LAZYWHALE_HOME`
-is set too. Tests use it with a throwaway file. `app/server/test/config.mts` covers the layout and the migration.
+is set too. Tests use it with a throwaway file. `app/server/test/system/config.mts` covers the layout and the migration.

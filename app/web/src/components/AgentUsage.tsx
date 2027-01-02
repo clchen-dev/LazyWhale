@@ -4,27 +4,26 @@ import { useEffect, useRef, useState } from 'react';
 import type { ExecutorUsage } from '@ws/shared';
 import { errorText } from '../api';
 import { useExecutorUsage, useNow } from '../queries';
-import { lang, tr } from '../lib/i18n';
+import { lang, tr, locale } from '../lib/i18n';
 import { Limit, usedPct } from './UsageLimit';
 
 type L = NonNullable<ExecutorUsage['limits']>[number];
 type Day = { date: string; tokens: number };
-const locale = () => (lang() === 'zh' ? 'zh-CN' : 'en-US');
 const plan = (p: string) => p[0]!.toUpperCase() + p.slice(1);
 /** 1.2M, 123万. */
 export const compact = (n: number) => new Intl.NumberFormat(locale(), { notation: 'compact', maximumFractionDigits: 1 }).format(n);
 const full = (n: number) => n.toLocaleString(locale());
 
 function windowName({ name, minutes: m }: L): string {
-  const w = m === null ? tr('额度', 'Limit') : m === 10080 ? tr('本周', 'This week') : m % 1440 === 0 ? tr(`${m / 1440} 天窗口`, `${m / 1440}-day window`)
-    : m % 60 === 0 ? tr(`${m / 60} 小时窗口`, `${m / 60}-hour window`) : tr(`${m} 分钟窗口`, `${m}-minute window`);
+  const w = m === null ? tr('agentUsage.limit') : m === 10080 ? tr('common.thisWeek') : m % 1440 === 0 ? tr('agentUsage.dayWindow', { days: m / 1440 })
+    : m % 60 === 0 ? tr('agentUsage.hourWindow', { hours: m / 60 }) : tr('agentUsage.minuteWindow', { minutes: m });
   return name ? `${name} · ${w}` : w;
 }
 function startsOver(l: L, now: number): string {
   const at = l.resetsAt ? Date.parse(l.resetsAt) : 0;
   if (at <= now) return '';
   const t = new Date(at).toLocaleString(locale(), { ...(at - now > 7 * 864e5 ? { month: 'short', day: 'numeric' } : at - now > 864e5 ? { weekday: 'short' } : {}), hour: '2-digit', minute: '2-digit' });
-  return tr(`，${t} 重置`, `, starts over ${t}`);
+  return tr('agentUsage.startsOver', { time: t });
 }
 
 /** On the Models page, under "Ready": the plan and how far each limit is used. Nothing while it cannot be read. */
@@ -33,31 +32,31 @@ export function UsageLine({ id }: { id: string }) {
   const now = useNow(60_000);
   const own = u?.limits?.filter((l) => !l.name) ?? [];
   if (!u || (!u.plan && !own.length)) return null;
-  return <><br /><span>{[u.plan && plan(u.plan), ...own.map((l) => tr(`${windowName(l)}已用 ${Math.round(usedPct(l, now))}%`, `${windowName(l)} ${Math.round(usedPct(l, now))}% used`) + startsOver(l, now))].filter(Boolean).join(' · ')}</span></>;
+  return <><br /><span>{[u.plan && plan(u.plan), ...own.map((l) => tr('agentUsage.used', { label: windowName(l), percent: Math.round(usedPct(l, now)) }) + startsOver(l, now))].filter(Boolean).join(' · ')}</span></>;
 }
 
 export function AgentUsage({ id }: { id: string }) {
   const { data: u, error, isFetching, refetch } = useExecutorUsage(id);
   const now = useNow(60_000);
   if (u === null) return null;
-  const again = <button type="button" className="btn sm" disabled={isFetching} onClick={() => void refetch()}>{tr('重新读取', 'Read again')}</button>;
-  if (!u) return <div className="set-card"><div className="set-row"><div className="set-l"><div className="set-label">{tr('用量', 'Usage')}</div><div className="set-hint">{error && !isFetching ? errorText(error) : tr('读取中…', 'Loading…')}</div></div>{error && <div className="set-c">{again}</div>}</div></div>;
+  const again = <button type="button" className="btn sm" disabled={isFetching} onClick={() => void refetch()}>{tr('common.readAgain')}</button>;
+  if (!u) return <div className="set-card"><div className="set-row"><div className="set-l"><div className="set-label">{tr('common.usage')}</div><div className="set-hint">{error && !isFetching ? errorText(error) : tr('common.loading2')}</div></div>{error && <div className="set-c">{again}</div>}</div></div>;
   const t = u.tokens;
   const tiles = t ? ([
-    [tr('累计 token 用量', 'Tokens in all'), t.total, compact], [tr('单日最高', 'Busiest day'), t.peakDay, compact],
-    [tr('连续使用', 'Days in a row'), t.streak, (n) => tr(`${n} 天`, `${n}`)], [tr('最长连续使用', 'Longest run of days'), t.longestStreak, (n) => tr(`${n} 天`, `${n}`)],
+    [tr('agentUsage.tokensInAll'), t.total, compact], [tr('agentUsage.busiestDay'), t.peakDay, compact],
+    [tr('agentUsage.daysInARow'), t.streak, (n) => tr('agentUsage.text', { n })], [tr('agentUsage.longestRunOfDays'), t.longestStreak, (n) => tr('agentUsage.text', { n })],
   ] as [string, number | null, (n: number) => string][]).filter((x): x is [string, number, (n: number) => string] => x[1] !== null) : [];
   return (
     <div className="set-card">
       <div className="set-row stacked">
-        <div className="set-label">{tr('用量', 'Usage')} {u.plan && <span className="chip off">{plan(u.plan)}</span>}</div>
+        <div className="set-label">{tr('common.usage')} {u.plan && <span className="chip off">{plan(u.plan)}</span>}</div>
         {u.limits?.length ? <div className="acct-limits">{u.limits.map((l, i) => <Limit key={i} name={windowName(l)} l={l} now={now} />)}</div>
-          : <div className="set-hint">{u.limits ? tr('这个账号没有额度限制的数据。', 'This account has no limits to show.') : tr('暂时无法读取额度。', 'The limits cannot be read now.')}</div>}
+          : <div className="set-hint">{u.limits ? tr('agentUsage.thisAccountHasNo') : tr('agentUsage.theLimitsCannotBe')}</div>}
       </div>
       <div className="set-row stacked">
-        {!t ? <div className="set-hint">{tr('暂时无法读取 token 用量。', 'The token usage cannot be read now.')}</div> : <>
+        {!t ? <div className="set-hint">{tr('agentUsage.theTokenUsageCannot')}</div> : <>
           {tiles.length > 0 && <dl className="use-tiles">{tiles.map(([k, v, f]) => <div key={k}><dt>{k}</dt><dd title={full(v)}>{f(v)}</dd></div>)}</dl>}
-          {t.days ? <Year days={t.days} now={now} /> : <div className="set-hint">{tr('没有按天统计的数据。', 'There are no figures by day.')}</div>}
+          {t.days ? <Year days={t.days} now={now} /> : <div className="set-hint">{tr('agentUsage.thereAreNoFigures')}</div>}
         </>}
       </div>
     </div>
@@ -90,10 +89,10 @@ function Year({ days, now }: { days: Day[]; now: number }) {
   const sum = used.reduce((n, c) => n + c.tokens, 0);
   const w = LEFT + 53 * CELL, on = at === null ? null : cells[at]!;
   const move = (d: number) => setAt((v) => Math.max(0, Math.min(cells.length - 1, (v ?? cells.length - 1) + d)));
-  const about = tr(`过去 12 个月共使用 ${compact(sum)} token，其中 ${used.length} 天有使用记录。`, `${compact(sum)} tokens in the last 12 months, on ${used.length} day${used.length === 1 ? '' : 's'}.`);
+  const about = tr('agentUsage.tokensInTheLast', { sum: compact(sum), n: used.length });
   return (
     <div className="use-year">
-      <div className="use-year-h"><span className="set-label">{tr('每日用量', 'Use by day')}</span><span className="set-hint">{about}</span></div>
+      <div className="use-year-h"><span className="set-label">{tr('agentUsage.useByDay')}</span><span className="set-hint">{about}</span></div>
       <div className="use-scroll" ref={box}>
         <div className="use-plot" style={{ width: w }}>
           <svg width={w} height={TOP + 7 * CELL} role="img" tabIndex={0} aria-label={`${about}${on ? ` ${say(on.date, LONG)}: ${full(on.tokens)}` : ''}`}
@@ -107,14 +106,14 @@ function Year({ days, now }: { days: Day[]; now: number }) {
             {[0, 2, 4].map((d) => <text key={d} x={0} y={TOP + d * CELL + 10}>{say(cells[d]!.date, { weekday: 'short' })}</text>)}
             {cells.map((c, i) => <rect key={c.date} {...xy(i)} width={CELL - 2} height={CELL - 2} rx={2.5} className={`use-${step(c.tokens)}${i === at ? ' on' : ''}`} />)}
           </svg>
-          {on && <div className={`use-tip ${xy(at!).x > w / 2 ? 'left' : ''}`} style={{ left: xy(at!).x + (xy(at!).x > w / 2 ? -6 : CELL + 4), top: xy(at!).y - 8 }}><b>{on.tokens ? `${full(on.tokens)} token${lang() === 'en' && on.tokens !== 1 ? 's' : ''}` : tr('未使用', 'Not used')}</b><span>{say(on.date, LONG)}</span></div>}
+          {on && <div className={`use-tip ${xy(at!).x > w / 2 ? 'left' : ''}`} style={{ left: xy(at!).x + (xy(at!).x > w / 2 ? -6 : CELL + 4), top: xy(at!).y - 8 }}><b>{on.tokens ? `${full(on.tokens)} token${lang() === 'en' && on.tokens !== 1 ? 's' : ''}` : tr('agentUsage.notUsed')}</b><span>{say(on.date, LONG)}</span></div>}
         </div>
       </div>
-      <div className="use-key" aria-hidden><span>{tr('少', 'Less')}</span>{[0, 1, 2, 3, 4].map((n) => <i key={n} className={`use-${n}`} />)}<span>{tr('多', 'More')}</span></div>
+      <div className="use-key" aria-hidden><span>{tr('agentUsage.less')}</span>{[0, 1, 2, 3, 4].map((n) => <i key={n} className={`use-${n}`} />)}<span>{tr('agentUsage.more')}</span></div>
       {used.length > 0 && (
         <details className="use-table">
-          <summary>{tr('查看每日明细', 'Show the figures')}</summary>
-          <div><table><thead><tr><th>{tr('日期', 'Date')}</th><th>Token</th></tr></thead><tbody>{[...used].reverse().map((c) => <tr key={c.date}><td>{say(c.date, LONG)}</td><td>{full(c.tokens)}</td></tr>)}</tbody></table></div>
+          <summary>{tr('agentUsage.showTheFigures')}</summary>
+          <div><table><thead><tr><th>{tr('agentUsage.date')}</th><th>Token</th></tr></thead><tbody>{[...used].reverse().map((c) => <tr key={c.date}><td>{say(c.date, LONG)}</td><td>{full(c.tokens)}</td></tr>)}</tbody></table></div>
         </details>
       )}
     </div>

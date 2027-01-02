@@ -1,4 +1,4 @@
-import { L } from './i18n.ts';
+import { tr } from './i18n.ts';
 import { taskOfWords, type SearchHit } from '@ws/shared';
 import { db } from './db.ts';
 
@@ -10,11 +10,11 @@ import { db } from './db.ts';
 
 // The label is a function: the language is read when a search runs, not at import. The first source is the task itself.
 const SOURCES: [() => string, string][] = [
-  [() => L('任务', 'task'), "SELECT id AS task, id || ' ' || title || ' ' || goal || ' ' || coalesce(summary,'') || ' ' || coalesce(source_url,'') || ' ' || tags || ' ' || coalesce(workdir,'') AS t FROM tasks"],
+  [() => tr('search.task'), "SELECT id AS task, id || ' ' || title || ' ' || goal || ' ' || coalesce(summary,'') || ' ' || coalesce(source_url,'') || ' ' || tags || ' ' || coalesce(workdir,'') AS t FROM tasks"],
   [() => 'session', "SELECT task, id || ' ' || title || ' ' || cwd || ' ' || coalesce(target,'') AS t FROM sessions WHERE task IS NOT NULL"],
-  [() => L('操作', 'actions'), "SELECT task, id || ' ' || coalesce(target,'') || ' ' || summary || ' ' || coalesce(command,'') AS t FROM actions WHERE task IS NOT NULL"],
-  [() => L('资源', 'resources'), "SELECT task, handle || ' ' || coalesce(note,'') AS t FROM resources"],
-  [() => L('时间线', 'timeline'), "SELECT task, title || ' ' || coalesce(text,'') || ' ' || coalesce(url,'') AS t FROM events"],
+  [() => tr('search.actions'), "SELECT task, id || ' ' || coalesce(target,'') || ' ' || summary || ' ' || coalesce(command,'') AS t FROM actions WHERE task IS NOT NULL"],
+  [() => tr('search.resources'), "SELECT task, handle || ' ' || coalesce(note,'') AS t FROM resources"],
+  [() => tr('search.timeline'), "SELECT task, title || ' ' || coalesce(text,'') || ' ' || coalesce(url,'') AS t FROM events"],
 ];
 
 /** A GitHub PR link becomes its repo and number (actions name a PR as "3178" with "-R owner/repo"); a Slack link its
@@ -35,7 +35,7 @@ export function search(q: string, limit = 30): SearchHit[] {
   if (no) {
     const t = db.prepare('SELECT id, title, state, updated_at FROM tasks WHERE id = ?').get(no) as { id: string; title: string; state: string; updated_at: string } | undefined;
     const rest = byWords(no.slice(2), limit).filter((h) => h.id !== no);
-    return t ? [{ id: t.id, title: t.title, state: t.state as SearchHit['state'], updatedAt: t.updated_at, where: L('编号', 'number'), snippet: t.id }, ...rest].slice(0, limit) : rest;
+    return t ? [{ id: t.id, title: t.title, state: t.state as SearchHit['state'], updatedAt: t.updated_at, where: tr('search.number'), snippet: t.id }, ...rest].slice(0, limit) : rest;
   }
   return byWords(q, limit);
 }
@@ -51,16 +51,20 @@ function byWords(q: string, limit: number): SearchHit[] {
     for (const [label, sql] of SOURCES) {
       const src = label();
       const main = sql === SOURCES[0][1];
-      for (const r of db.prepare(`SELECT task, t FROM (${sql}) WHERE t LIKE ? ESCAPE '\\' LIMIT 500`).all(esc(w)) as { task: string; t: string }[]) {
+      // One row per task and no limit on them; from the second word on, only the tasks that had the words before it.
+      const rows = ids
+        ? db.prepare(`SELECT task, t FROM (${sql}) WHERE task IN (SELECT value FROM json_each(?)) AND t LIKE ? ESCAPE '\\' GROUP BY task`).all(JSON.stringify([...ids]), esc(w))
+        : db.prepare(`SELECT task, t FROM (${sql}) WHERE t LIKE ? ESCAPE '\\' GROUP BY task`).all(esc(w));
+      for (const r of rows as { task: string; t: string }[]) {
         hit.add(r.task);
         if (!where.has(r.task) || (!where.get(r.task)!.main && main)) where.set(r.task, { src, text: r.t, word: w, main });
       }
     }
-    ids = ids ? new Set([...ids].filter((x) => hit.has(x))) : hit;
+    ids = hit;
     if (!ids.size) return [];
   }
-  const rows = db.prepare(`SELECT id, title, state, updated_at FROM tasks WHERE id IN (${[...ids!].map(() => '?').join(',')}) ORDER BY updated_at DESC LIMIT ?`)
-    .all(...ids!, limit) as { id: string; title: string; state: string; updated_at: string }[];
+  const rows = db.prepare(`SELECT id, title, state, updated_at FROM tasks WHERE id IN (SELECT value FROM json_each(?)) ORDER BY updated_at DESC LIMIT ?`)
+    .all(JSON.stringify([...ids!]), limit) as { id: string; title: string; state: string; updated_at: string }[];
   return rows.map((r) => {
     const w = where.get(r.id)!;
     const i = w.text.toLowerCase().indexOf(w.word.toLowerCase());

@@ -1,13 +1,13 @@
-import { L } from '../i18n.ts';
 import { deployWords, isDeployHost, isRetry } from '../core/deployHost.ts';
+import { tr } from '../i18n.ts';
 import type { ActionAdapter } from '../core/classify.ts';
 
 const writes = (cmd: string) => /\bcurl\b/.test(cmd) && /(-X\s*(POST|PUT|PATCH|DELETE)|--data|\s-d\s)/i.test(cmd);
 const hostOf = (cmd: string) => /https?:\/\/([^/\s'"]+)/.exec(cmd)?.[1] ?? '';
 
 /** A CI or deploy service driven with curl (start or retry a job). Driven in a browser it is held by the session's proposal. */
-export const dapp: ActionAdapter = {
-  id: 'dapp',
+export const deploy: ActionAdapter = {
+  id: 'deploy',
   classify(c) {
     if (c.kind !== 'shell' || !writes(c.command)) return null;
     const host = hostOf(c.command);
@@ -15,8 +15,8 @@ export const dapp: ActionAdapter = {
     return { cls: isRetry(c.command) ? 'ci.retry' : 'ci.land', target: host, summary: deployWords(host), payload: c.command };
   },
   fixtures: [
-    { tool: 'Bash', input: { command: 'curl -X POST https://dapp.example.com/api/job -d @job.json' }, expect: 'ci.land' },
-    { tool: 'Bash', input: { command: 'curl -X POST https://dapp.example.com/api/job/42/retry' }, expect: 'ci.retry' },
+    { tool: 'Bash', input: { command: 'curl -X POST https://deploy.example.com/api/job -d @job.json' }, expect: 'ci.land' },
+    { tool: 'Bash', input: { command: 'curl -X POST https://deploy.example.com/api/job/42/retry' }, expect: 'ci.retry' },
   ],
 };
 
@@ -34,11 +34,11 @@ export const http: ActionAdapter = {
     if (hosts.length && hosts.every((h) => /^loki[\w-]*\./i.test(h))
       && !/\/(loki\/api\/v1|api\/prom)\/(push|delete)\b|\/compactor\/|-X\s*(PUT|PATCH|DELETE)\b/i.test(cmd)) return 'allow';
     const host = hostOf(cmd);
-    if (/atlassian|slack|github|google/i.test(host)) return { cls: 'api.write', target: host, summary: L(`API 写入操作 ${host}`, `API write ${host}`), payload: cmd };
+    if (/atlassian|slack|github|google/i.test(host)) return { cls: 'api.write', target: host, summary: tr('common.apiWrite', { host }), payload: cmd };
     return null;
   },
   fixtures: [
     { tool: 'Bash', input: { command: 'curl -X POST https://slack.com/api/chat.postMessage -d text=x' }, expect: 'api.write' },
-    { tool: 'Bash', input: { command: "curl -G https://loki-prod.example.com/loki/api/v1/query_range --data-urlencode 'query={app=\"fp\"}'" }, expect: 'allow' },
+    { tool: 'Bash', input: { command: "curl -G https://loki-prod.example.com/loki/api/v1/query_range --data-urlencode 'query={app=\"web\"}'" }, expect: 'allow' },
   ],
 };

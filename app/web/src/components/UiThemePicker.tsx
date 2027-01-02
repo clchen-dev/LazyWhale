@@ -18,9 +18,9 @@ function Preview({ p, dark }: { p: Record<string, string>; dark: boolean }) {
     </span>
   );
   return (
-    <span className="ui-preview" style={{ background: p['--board-bg'] && p['--board-bg'] !== 'transparent' ? p['--board-bg'] : p['--bg'], color: p['--fg'] }} aria-label={dark ? tr('深色', 'Dark') : tr('浅色', 'Light')}>
-      {row(p['--work'] ?? '#2f6fd6', '62%', 'running')}
-      {row(p['--you'] ?? '#b26b00', '48%', 'waiting on you')}
+    <span className="ui-preview" style={{ background: p['--board-bg'] && p['--board-bg'] !== 'transparent' ? p['--board-bg'] : p['--bg'], color: p['--fg'] }} aria-label={dark ? tr('common.dark') : tr('common.light')}>
+      {row(p['--work'] ?? '#2f6fd6', '62%', tr('common.running'))}
+      {row(p['--you'] ?? '#b26b00', '48%', tr('chat.waitingForYou'))}
       <span className="uip-chips">
         {[p['--work-bg'], p['--you-bg'], p['--panel2']].map((c, i) => <i key={i} style={{ background: c, borderRadius: p['--r-chip'] }} />)}
       </span>
@@ -32,20 +32,20 @@ export function UiThemePicker() {
   const q = useUiThemes();
   const [busy, setBusy] = useState(false);
   const v = q.data;
-  if (!v) return <span className="dim small">{q.error ? errorText(q.error) : tr('读取中…', 'Loading…')}</span>;
+  if (!v) return <span className="dim small">{q.error ? errorText(q.error) : tr('common.loading2')}</span>;
   const pick = async (t: UiThemeInfo) => {
     setBusy(true);
     try { await api.setSettings({ uiTheme: t.id }); void q.refetch(); } catch (e) { toast(errorText(e), true); } finally { setBusy(false); }
   };
   return (
-    <div className="theme-cards ui-cards" role="radiogroup" aria-label={tr('界面风格', 'UI style')}>
+    <div className="theme-cards ui-cards" role="radiogroup" aria-label={tr('common.uiStyle')}>
       {v.themes.map((t) => {
         const on = v.current === t.id;
         return (
-          <button key={t.id} type="button" role="radio" aria-checked={on} disabled={busy || !!t.problem} className={`theme-card ${on ? 'on' : ''}`} onClick={() => void pick(t)} title={t.problem ?? t.description}>
+          <button key={t.id} type="button" role="radio" aria-checked={on} disabled={busy || !!t.problem} className={`theme-card ${on ? 'on' : ''}`} onClick={() => void pick(t)} title={t.problem ?? (t.id === 'lazywhale' ? tr('uiThemePicker.lazywhaleStyle') : t.description)}>
             <span className="theme-previews"><Preview p={t.preview.light} dark={false} /><Preview p={t.preview.dark} dark /></span>
-            <span className="theme-name">{t.name}{on ? <span className="chip work">{tr('使用中', 'In use')}</span> : t.source === 'yours' ? <span className="chip off">{tr('自定义', 'Yours')}</span> : null}</span>
-            <span className={`ui-desc small ${t.problem ? 'bad' : 'dim'}`}>{t.problem ? tr(`无法使用：${t.problem}`, `Cannot be used: ${t.problem}`) : t.description}</span>
+            <span className="theme-name">{t.name}{on ? <span className="chip work">{tr('common.inUse')}</span> : t.source === 'yours' ? <span className="chip off">{tr('common.yours')}</span> : null}</span>
+            <span className={`ui-desc small ${t.problem ? 'bad' : 'dim'}`}>{t.problem ? tr('common.cannotBeUsed', { problem: t.problem }) : t.id === 'lazywhale' ? tr('uiThemePicker.lazywhaleStyle') : t.description}</span>
           </button>
         );
       })}

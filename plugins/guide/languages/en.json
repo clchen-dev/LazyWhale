@@ -1,0 +1,9 @@
+{
+  "$language": {
+    "name": "English",
+    "english": "English",
+    "locale": "en-US"
+  },
+  "manifest.description": "Leads you through connecting a coding agent or a model API when LazyWhale is new. Open it again any time from Settings. Off: it does not show by itself and its button is gone; everything stays as you set it up.",
+  "manifest.displayName": "Setup guide"
+}

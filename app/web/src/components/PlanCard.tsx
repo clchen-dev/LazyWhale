@@ -12,7 +12,7 @@ import { useNow } from '../queries';
 import { Markdown } from './Markdown';
 
 const FOLD = 5;
-const TIER_TITLE = { T1: () => tr('机械步骤', 'Mechanical steps'), T2: () => tr('给人看的文字', 'Text people read'), T3: () => tr('代表你表态', 'Speaks for you') } as const;
+const TIER_TITLE = { T1: () => tr('planCard.mechanicalSteps'), T2: () => tr('planCard.textPeopleRead'), T3: () => tr('planCard.speaksForYou') } as const;
 const line = (i: PlanItemView) => `${i.target ?? i.summary}${i.to ? ` → ${i.to}` : ''}`;
 
 export function PlanCard({ item, showTask = true }: { item: QueueItem; showTask?: boolean }) {
@@ -46,19 +46,19 @@ export function PlanCard({ item, showTask = true }: { item: QueueItem; showTask?
     <article className="card you plan" aria-label={p.title}>
       <header className="card-h">
         {showTask && <TaskLink id={p.task} />}
-        <span className="chip">{p.paused ? tr('计划 · 已暂停', 'Plan · paused') : tr('计划', 'Plan')}</span>
+        <span className="chip">{p.paused ? tr('planCard.planPaused') : tr('common.plan')}</span>
         <span className="title">{p.title}</span>
         <span className="grow" />
         <span className="card-when">{fmtAgo(p.createdAt, now)} · <span className="mono">{p.id}</span></span>
       </header>
       <p className="small">
-        <b>{tr(`${live.length} 项`, `${live.length} item${live.length === 1 ? '' : 's'}`)}</b>
+        <b>{tr('planCard.itemOneOther', { n: live.length })}</b>
         {p.counts.map((c) => ` · ${c.title} × ${c.n}`).join('')}
-        {p.paused && <span className="you-ink"> {tr(`· 剩余 ${p.left} 项未发送`, `· ${p.left} still to go`)}</span>}
+        {p.paused && <span className="you-ink"> {tr('planCard.stillToGo', { left: p.left })}</span>}
       </p>
       {p.news && (
         <div className="plan-news">
-          <b>{p.paused ? tr('批准后任务收到了新消息，计划已暂停：', 'A new message reached the task after your approval, so the plan is on hold: ') : tr('任务收到了新消息：', 'A new message reached the task: ')}</b>
+          <b>{p.paused ? tr('planCard.aNewMessageReached') : tr('planCard.aNewMessageReachedThe')}</b>
           <span>{p.news.author ? `${p.news.author}: ` : ''}{p.news.title}</span>
           {p.news.text && <div className="small dim plan-news-text">{p.news.text}</div>}
         </div>
@@ -76,43 +76,43 @@ export function PlanCard({ item, showTask = true }: { item: QueueItem; showTask?
               <b>{g.title}{g.items[0]?.to && g.items.every((i) => i.to === g.items[0]!.to) ? ` → ${g.items[0].to}` : ''}</b>
               <span className="dim small">× {g.items.length}</span>
               <span className="grow" />
-              {!p.paused && p.state === 'pending' && <button type="button" className="btn quiet small" onClick={() => flip(ids)}>{gone ? tr('放回', 'Put back') : tr(g.items.length === 1 ? '移除这一项' : '移除这一组', g.items.length === 1 ? 'Take it out' : 'Take the group out')}</button>}
+              {!p.paused && p.state === 'pending' && <button type="button" className="btn quiet small" onClick={() => flip(ids)}>{gone ? tr('planCard.putBack') : tr('planCard.oneOther', { n: g.items.length })}</button>}
             </header>
             {g.text && <pre className="payload">{g.text}</pre>}
             <ul className="plan-items">
               {shown.map((i) => (
                 <li key={i.idx} className={out.has(i.idx) ? 'gone' : i.state !== 'listed' ? 'sent' : ''}>
-                  {!p.paused && p.state === 'pending' && <input type="checkbox" checked={!out.has(i.idx)} onChange={() => flip([i.idx])} aria-label={tr(`第 ${i.idx} 项`, `Item ${i.idx}`)} />}
+                  {!p.paused && p.state === 'pending' && <input type="checkbox" checked={!out.has(i.idx)} onChange={() => flip([i.idx])} aria-label={tr('planCard.item', { number: i.idx })} />}
                   <span className="mono dim">{i.idx}</span>
                   <span>{line(i)}</span>
-                  {i.after.length > 0 && <span className="dim small">{tr(`在第 ${i.after.join('、')} 项之后`, `after item${i.after.length === 1 ? '' : 's'} ${i.after.join(', ')}`)}</span>}
-                  {i.state !== 'listed' && <span className="chip ok">{i.state === 'used' ? tr('已发送', 'Sent') : tr('单独批准', 'Its own card')}{i.action ? ` ${i.action}` : ''}</span>}
+                  {i.after.length > 0 && <span className="dim small">{tr('planCard.afterItemOneOther', { n: i.after.length, after: i.after.join(tr('common.and')) })}</span>}
+                  {i.state !== 'listed' && <span className="chip ok">{i.state === 'used' ? tr('common.sent2') : tr('planCard.itsOwnCard')}{i.action ? ` ${i.action}` : ''}</span>}
                   {g.tier === 'T1' && i.command && <code className="plan-cmd">{i.command}</code>}
                 </li>
               ))}
             </ul>
-            {shown.length < g.items.length && <button type="button" className="btn quiet small" onClick={() => setOpen((s) => new Set(s).add(g.key))}>{tr(`显示全部 ${g.items.length} 项`, `Show all ${g.items.length}`)}</button>}
+            {shown.length < g.items.length && <button type="button" className="btn quiet small" onClick={() => setOpen((s) => new Set(s).add(g.key))}>{tr('planCard.showAll', { n: g.items.length })}</button>}
           </section>
         );
       })}
       <p className="small dim plan-hint">
         {p.runs
-          ? tr(`批准后：保留的 ${kept.length} 项由 Agent 逐个发送，不再逐张请你批准。与计划不一致的调用仍需单独批准。${p.hours} 小时内有效，任务收到新消息时会暂停并等你确认。`, `Once approved: the session makes the ${kept.length} call${kept.length === 1 ? '' : 's'} that are left, with no card each. A call that differs from its item still waits for you on its own. Good for ${p.hours} hours; it stops and waits for you when a new message reaches the task.`)
-          : <>{tr(`批准后：保留的 ${kept.length} 项仍会各自生成一张卡片，逐张等你批准。`, `Once approved: the ${kept.length} item${kept.length === 1 ? '' : 's'} that are left each still make a card, for you to approve. `)}</>}
+          ? tr('planCard.onceApprovedTheSession', { n: kept.length, hours: p.hours })
+          : <>{tr('planCard.onceApprovedTheItem', { n: kept.length })}</>}
       </p>
       <div className="btns">
         {p.paused ? (
           <>
-            <button type="button" className="btn you" disabled={busy} onClick={() => void go('continue', tr(`已继续 ${p.id}`, `${p.id} goes on`))}>{tr(`新消息不影响，继续发送剩余的 ${p.left} 项`, `The message changes nothing: send the ${p.left} left`)}</button>
-            <button type="button" className="btn" disabled={busy} onClick={() => void go('cancel', tr(`已取消 ${p.id} 的剩余部分`, `What was left of ${p.id} is cancelled`))}>{tr('取消剩余部分', 'Cancel what is left')}</button>
+            <button type="button" className="btn you" disabled={busy} onClick={() => void go('continue', tr('planCard.goesOn', { id: p.id }))}>{tr('planCard.theMessageChangesNothing', { left: p.left })}</button>
+            <button type="button" className="btn" disabled={busy} onClick={() => void go('cancel', tr('planCard.whatWasLeftOf', { id: p.id }))}>{tr('planCard.cancelWhatIsLeft')}</button>
           </>
         ) : (
           <>
-            <button type="button" className="btn you" disabled={busy || kept.length === 0} onClick={() => void go('approve', tr(`已批准 ${p.id}`, `${p.id} approved`))}>{out.size ? tr(`批准保留的 ${kept.length} 项`, `Approve the ${kept.length} left`) : tr(`批准全部 ${live.length} 项`, `Approve all ${live.length}`)}</button>
-            <button type="button" className="btn" disabled={busy} onClick={() => void go('reject', tr(`已拒绝 ${p.id}`, `${p.id} rejected`))}>{tr('拒绝', 'Reject')}</button>
+            <button type="button" className="btn you" disabled={busy || kept.length === 0} onClick={() => void go('approve', tr('planCard.approved', { id: p.id }))}>{out.size ? tr('planCard.approveTheLeft', { n: kept.length }) : tr('planCard.approveAll', { n: live.length })}</button>
+            <button type="button" className="btn" disabled={busy} onClick={() => void go('reject', tr('common.rejected2', { id: p.id }))}>{tr('common.reject')}</button>
           </>
         )}
-        <input className="plan-why" value={why} onChange={(e) => setWhy(e.target.value)} placeholder={p.paused ? tr('取消的原因（可不填），会转告 Agent', 'Why cancel (optional); the session is told') : tr('拒绝的原因（可不填），会转告 Agent', 'Why reject (optional); the session is told')} />
+        <input className="plan-why" value={why} onChange={(e) => setWhy(e.target.value)} placeholder={p.paused ? tr('planCard.whyCancelOptionalThe') : tr('planCard.whyRejectOptionalThe')} />
       </div>
     </article>
   );

@@ -8,6 +8,7 @@ import { api, errorText } from '../api';
 import { withBase } from '../lib/base';
 import { getDraftFiles, setDraftFiles } from '../lib/drafts';
 import { tr } from '../lib/i18n';
+import { openPictures, Thumb } from './Pictures';
 
 const MAX_IMAGE = 10 * 1024 * 1024;
 const MAX_FILE = 50 * 1024 * 1024;
@@ -48,8 +49,8 @@ export function useAttachments(draft?: string) {
       const id = ++seq;
       const image = isImage(f);
       const item: Item = { id, preview: image ? URL.createObjectURL(f) : null, name: f.name || (image ? 'image' : 'file'), size: f.size, kind: image ? 'image' : 'file' };
-      if (f.size > (image ? MAX_IMAGE : MAX_FILE)) item.error = image ? tr('图片超过 10 MB', 'The image is over 10 MB') : tr('文件超过 50 MB', 'The file is over 50 MB');
-      else if (!f.size) item.error = tr('文件是空的', 'The file is empty');
+      if (f.size > (image ? MAX_IMAGE : MAX_FILE)) item.error = image ? tr('common.theImageIsOver') : tr('common.theFileIsOver');
+      else if (!f.size) item.error = tr('attach.theFileIsEmpty');
       setItems((xs) => [...xs, item]);
       if (!item.error) api.uploadFile(f).then((r) => patch(id, { path: r.path, kind: r.kind }), (e) => patch(id, { error: errorText(e) }));
     }
@@ -99,7 +100,7 @@ const FileIcon = () => (
 /** The paperclip beside the mic: picks files of any kind; its tooltip says pasting and dropping work too. */
 export function AttachButton({ a }: { a: Attachments }) {
   const input = useRef<HTMLInputElement>(null);
-  const title = tr('添加附件：图片、日志、PDF、表格等（也可以用 ⌘V 粘贴，或直接拖入）', 'Attach files: images, logs, PDFs, spreadsheets… (or paste with ⌘V, or drop them in)');
+  const title = tr('attach.attachFilesImagesLogs');
   return (
     <>
       <button type="button" className="btn mic attach-btn" title={title} aria-label={title} onClick={() => input.current?.click()}>
@@ -114,21 +115,21 @@ export function AttachButton({ a }: { a: Attachments }) {
 export function AttachRow({ a }: { a: Attachments }) {
   if (!a.items.length) return null;
   return (
-    <div className="attach-row" aria-label={tr('随消息发送的文件', 'Files to send')}>
+    <div className="attach-row" aria-label={tr('attach.filesToSend')}>
       {a.items.map((x) => {
-        const title = x.error ? tr(`上传失败：${x.error}。点 × 移除后再发送。`, `Not uploaded: ${x.error}. Remove it with × to send.`) : x.path ? tr(`${x.name}，将随消息一起发送`, `${x.name}, goes with the message`) : tr('上传中…', 'Uploading…');
+        const title = x.error ? tr('attach.notUploadedRemoveIt', { error: x.error }) : x.path ? tr('attach.goesWithTheMessage', { name: x.name }) : tr('attach.uploading');
         return x.kind === 'image' && x.preview ? (
           <figure key={x.id} className={`attach ${x.error ? 'bad' : x.path ? '' : 'busy'}`} title={title}>
-            <img src={x.preview} alt={x.name} />
+            <button type="button" className="attach-see" aria-label={tr('pictures.enlarge', { name: x.name })} onClick={() => openPictures([x.preview!])}><img src={x.preview} alt="" /></button>
             {!x.path && !x.error && <span className="attach-spin" aria-hidden />}
-            <button type="button" className="attach-x" aria-label={tr(`移除 ${x.name}`, `Remove ${x.name}`)} onClick={() => a.remove(x.id)}>×</button>
+            <button type="button" className="attach-x" aria-label={tr('attach.remove', { name: x.name })} onClick={() => a.remove(x.id)}>×</button>
           </figure>
         ) : (
           <span key={x.id} className={`attach-file ${x.error ? 'bad' : x.path ? '' : 'busy'}`} title={title}>
             <FileIcon />
             <span className="attach-name">{x.name}</span>
-            <span className="dim">{x.error ? tr('失败', 'failed') : x.path ? fmtSize(x.size) : tr('上传中…', 'uploading…')}</span>
-            <button type="button" className="attach-x" aria-label={tr(`移除 ${x.name}`, `Remove ${x.name}`)} onClick={() => a.remove(x.id)}>×</button>
+            <span className="dim">{x.error ? tr('attach.failed') : x.path ? fmtSize(x.size) : tr('attach.uploading2')}</span>
+            <button type="button" className="attach-x" aria-label={tr('attach.remove', { name: x.name })} onClick={() => a.remove(x.id)}>×</button>
           </span>
         );
       })}
@@ -138,6 +139,9 @@ export function AttachRow({ a }: { a: Attachments }) {
 
 const IMAGE_LINE = /^\[Image: (.+?\/uploads\/(\d{4}-\d{2}-\d{2})\/([0-9a-f]{12}\.(?:png|jpg|gif|webp)))\]$/;
 const FILE_LINE = /^\[File: (.+?\/uploads\/(\d{4}-\d{2}-\d{2})\/([0-9a-f]{12}-([A-Za-z0-9._-]+)))\]$/;
+
+/** The uploaded images named in a line of a terminal: where each stands in it, and its address. */
+export const IMAGE_IN_LINE = /\[Image: [^\]]*?\/uploads\/(\d{4}-\d{2}-\d{2})\/([0-9a-f]{12}\.(?:png|jpg|gif|webp))\]/g;
 
 /** A sent message split into its text, the images and the files it carried (by their lines). */
 export function splitImages(text: string): { text: string; images: string[]; files: { url: string; name: string }[] } {
@@ -153,12 +157,12 @@ export function splitImages(text: string): { text: string; images: string[]; fil
   return { text: rest.join('\n').trim(), images, files };
 }
 
-/** The images of a sent message, small, then its files as chips; a click opens or downloads one. */
+/** The images of a sent message, small, then its files as chips. A click enlarges an image over the page and downloads a file. */
 export function SentImages({ urls, files = [] }: { urls: string[]; files?: { url: string; name: string }[] }) {
   if (!urls.length && !files.length) return null;
   return (
     <span className="sent-imgs">
-      {urls.map((u, i) => <a key={u} href={u} target="_blank" rel="noreferrer"><img src={u} alt={tr(`图片 ${i + 1}`, `Image ${i + 1}`)} loading="lazy" /></a>)}
+      {urls.map((u, i) => <Thumb key={u} urls={urls} i={i} />)}
       {files.map((f) => <a key={f.url} className="attach-file sent" href={f.url} target="_blank" rel="noreferrer" download={f.name}><FileIcon /><span className="attach-name">{f.name}</span></a>)}
     </span>
   );

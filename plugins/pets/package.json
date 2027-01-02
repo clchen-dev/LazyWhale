@@ -5,7 +5,7 @@
   "type": "module",
   "main": "src/index.ts",
   "engines": {
-    "lazywhale": "^0.1.2"
+    "lazywhale": "^0.1.7"
   },
   "dependencies": {
     "@lazywhale/plugin-sdk": "*",
@@ -13,14 +13,8 @@
   },
   "lazywhale": {
     "id": "lazywhale.pets",
-    "displayName": {
-      "en": "Pets",
-      "zh": "宠物"
-    },
-    "description": {
-      "en": "LazyWhale as a small character in the page or on the desktop; serves the looks and runs the desktop window.",
-      "zh": "LazyWhale 的小宠物，可以显示在页面或桌面上。"
-    },
+    "displayName": "%manifest.displayName%",
+    "description": "%manifest.description%",
     "enabledByDefault": false,
     "activationEvents": [
       "onStartup"

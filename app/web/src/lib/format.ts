@@ -1,21 +1,21 @@
 import type { TaskState } from '@ws/shared';
-import { byLang, tr } from './i18n';
+import { tr, byLanguage } from './i18n';
 
 export function fmtAgo(iso: string | null | undefined, now = Date.now()): string {
   if (!iso) return '';
   const s = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
-  if (s < 60) return tr('刚刚', 'just now');
-  if (s < 3600) return tr(`${Math.floor(s / 60)} 分钟前`, `${Math.floor(s / 60)}m ago`);
-  if (s < 86400) return tr(`${Math.floor(s / 3600)} 小时前`, `${Math.floor(s / 3600)}h ago`);
-  return tr(`${Math.floor(s / 86400)} 天前`, `${Math.floor(s / 86400)}d ago`);
+  if (s < 60) return tr('format.justNow');
+  if (s < 3600) return tr('format.mAgo', { s: Math.floor(s / 60) });
+  if (s < 86400) return tr('format.hAgo', { s: Math.floor(s / 3600) });
+  return tr('format.dAgo', { s: Math.floor(s / 86400) });
 }
 
 export function fmtIn(iso: string | null | undefined, now = Date.now()): string {
   if (!iso) return '';
   const s = Math.round((Date.parse(iso) - now) / 1000);
-  if (s <= 0) return tr('马上', 'now');
-  if (s < 60) return tr(`${s} 秒后`, `in ${s}s`);
-  return tr(`${Math.ceil(s / 60)} 分钟后`, `in ${Math.ceil(s / 60)}m`);
+  if (s <= 0) return tr('common.now2');
+  if (s < 60) return tr('format.inS', { s });
+  return tr('format.inM', { s: Math.ceil(s / 60) });
 }
 
 export function fmtTime(iso: string | null | undefined): string {
@@ -26,13 +26,17 @@ export function fmtTime(iso: string | null | undefined): string {
   return today ? `${p(d.getHours())}:${p(d.getMinutes())}` : `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-export const STATE_LABEL: Record<TaskState, string> = byLang<Record<TaskState, string>>({
-  proposed: '建议', ready: '排队', running: '运行中', waiting: '待处理', sleeping: '休眠',
-  done: '完成', dropped: '取消', blocked: '受阻', archived: '已清理',
-}, {
-  proposed: 'Suggested', ready: 'Queued', running: 'Running', waiting: 'Needs you', sleeping: 'Asleep',
-  done: 'Done', dropped: 'Dropped', blocked: 'Blocked', archived: 'Cleaned up',
-});
+export const STATE_LABEL: Record<TaskState, string> = byLanguage<Record<TaskState, string>>(() => ({
+  proposed: tr('format.suggested'),
+  ready: tr('common.queued'),
+  running: tr('common.running'),
+  waiting: tr('format.needsYou'),
+  sleeping: tr('common.asleep'),
+  done: tr('common.done'),
+  dropped: tr('format.dropped'),
+  blocked: tr('format.blocked'),
+  archived: tr('format.cleanedUp'),
+}));
 
 /** Colour family for a state: you = amber (needs you), work = blue, ok = green, off = grey, bad = red. */
 export const STATE_TONE: Record<TaskState, 'you' | 'work' | 'ok' | 'off' | 'bad'> = {

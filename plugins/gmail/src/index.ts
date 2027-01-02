@@ -5,7 +5,7 @@ import { definePlugin, type Handled, type LookResult, type Message, type PluginC
  * Each look is one read (ctx.apps.ask): LazyWhale runs it with the Gmail tools that search and read, and nothing else; it
  * never sends, drafts, labels or trashes mail itself, and a session that tries is held by the gate (mail.* classes).
  * A look finds:
- *   1. inbox mail of the last two days (promotions, social and forums left out), with each new message's text;
+ *   1. inbox mail of the last two days, or since the last look when that is longer ago (promotions, social and forums left out), with each new message's text;
  *   2. the user's own sent mail of the last three days: the threads he takes part in, and what he already answered.
  * The rules here, not the model's labels, decide what counts: a message from a person (not in signals.gmailIgnoreFrom:
  * notifications, no-reply, Jira, GitHub, Slack mail), with the user in To ("mail") or Cc ("cc"), or a new message in a
@@ -15,7 +15,7 @@ import { definePlugin, type Handled, type LookResult, type Message, type PluginC
 
 /** Where the last look ended. `threads`: the threads the user wrote in, and when he last did (ms); kept 7 days. */
 export interface State { cursor: string; threads: { [thread: string]: number } }
-type L = PluginContext['l'];
+type L = PluginContext['tr'];
 const KEEP_MS = 7 * 864e5;
 /** Overlap with the last look: a message up to this much older than the cursor still counts (its id decides). */
 const OVERLAP_MS = 15 * 60_000;
@@ -43,11 +43,15 @@ export function timeOf(m: { date?: string; internalDate?: string | number | null
 }
 const viewUrl = (u: string | null | undefined, thread: string) => (u && /^https:\/\/mail\.google\.com\//.test(u) ? u : `https://mail.google.com/mail/u/0/#all/${thread}`);
 
-function prompt(me: string, sinceIso: string) {
+/** Seconds since 1970 for Gmail's `after:`: two days back, or before the last look when that is longer ago (at most 30 days). */
+const searchFrom = (since: number, days: number, now = Date.now()) => Math.floor(Math.max(now - 30 * 864e5, Math.min(now - days * 864e5, since)) / 1000);
+
+export function prompt(me: string, since: number) {
+  const sinceIso = new Date(since).toISOString();
   return `The Gmail connector may take a few seconds to connect; if its tools aren't listed yet, load them with ToolSearch and try again. Read only: never send, draft, label, trash or change anything.
 I am ${me}. Use the Gmail tools:
-1) search_threads, query "in:inbox newer_than:2d -category:promotions -category:social -category:forums", pageSize 30, view THREAD_VIEW_MINIMAL.
-2) search_threads, query "in:sent newer_than:3d", pageSize 30, view THREAD_VIEW_METADATA_ONLY.
+1) search_threads, query "in:inbox after:${searchFrom(since, 2)} -category:promotions -category:social -category:forums", pageSize 50, view THREAD_VIEW_MINIMAL. While the answer has a next page token, get that page too, at most 5 pages.
+2) search_threads, query "in:sent after:${searchFrom(since, 3)}", pageSize 50, view THREAD_VIEW_METADATA_ONLY.
 3) For the threads of search 1 that have a message newer than ${sinceIso} from a person (not from me, not from an address with noreply, no-reply, notification, jira, github, slack or calendar in it), at most 8, newest first: get_thread (messageFormat PLAIN_TEXT) and take each such message's own new text, without the quoted earlier mail and the signature.
 Reply with ONLY this JSON, no prose:
 {"messages": [the messages of search 1's threads that are newer than ${sinceIso}, oldest first, at most ${MAX_MESSAGES} (leave out older ones: they were read before): {"threadId": "…", "id": "the message id", "from": "the sender address", "fromName": "the sender's display name or null", "to": ["addresses"], "cc": ["addresses"], "subject": "…", "date": "ISO time", "internalDate": "the internalDate exactly", "labels": ["labelIds"], "text": "the text from step 3 (at most 800 characters), else the snippet", "url": "the message's viewUrl"}],
@@ -59,8 +63,8 @@ Copy ids, addresses and times exactly. Empty lists when nothing matches.`;
  * Turns one look's rows into messages and what the user already answered. `threads`: the threads he wrote in before
  * this look; `since`: messages older than this (ms) are left alone (they were judged by an earlier look).
  */
-export function toMessages(raw: Raw, opts: { l: L; me: string; threads: Record<string, number>; since: number | null; ignore: RegExp[]; now?: number }): { messages: Message[]; handled: Handled[]; threads: Record<string, number> } {
-  const me = opts.me.toLowerCase(), { l, ignore } = opts;
+export function toMessages(raw: Raw, opts: { tr: PluginContext['tr']; me: string; threads: Record<string, number>; since: number | null; ignore: RegExp[]; now?: number }): { messages: Message[]; handled: Handled[]; threads: Record<string, number> } {
+  const me = opts.me.toLowerCase(), { tr, ignore } = opts;
   const threads: Record<string, number> = { ...opts.threads };
   const handled: Handled[] = [];
   const mine = (m: { threadId: string; id: string; date?: string; internalDate?: string | number | null }) => {
@@ -91,12 +95,12 @@ export function toMessages(raw: Raw, opts: { l: L; me: string; threads: Record<s
     if (!kind) continue;
     seen.add(m.id);
     const who = String(m.fromName ?? '').replace(/\s*\(.*\)\s*$/, '').trim() || from;
-    const subject = String(m.subject ?? '').trim() || l('（无主题）', '(no subject)');
+    const subject = String(m.subject ?? '').trim() || tr('noSubject');
     out.push({
       id: `gmail:${m.id}`, kind,
-      title: kind === 'mail' ? l(`${who} 给你发了邮件：${subject}`, `${who} emailed you: ${subject}`)
-        : kind === 'cc' ? l(`${who} 的邮件抄送了你：${subject}`, `${who} copied you on: ${subject}`)
-          : l(`${who} 在你参与的邮件中回复：${subject}`, `${who} replied in an email thread you are in: ${subject}`),
+      title: kind === 'mail' ? tr('emailedYou', { who, subject })
+        : kind === 'cc' ? tr('copiedYouOn', { who, subject })
+          : tr('repliedInAnEmail', { who, subject }),
       text: String(m.text ?? '').replace(/\r/g, '').trim().slice(0, 1500), url: viewUrl(m.url, m.threadId), author: who,
       at: new Date(at).toISOString(), sourceKey: `gmail:${m.threadId}`,
     });
@@ -107,12 +111,12 @@ export function toMessages(raw: Raw, opts: { l: L; me: string; threads: Record<s
 
 export async function look(ctx: PluginContext, last: State | null, signal?: AbortSignal): Promise<LookResult> {
   const me = ctx.config.get<string>('me.email');
-  if (!me) throw new Error(ctx.l('Gmail 需要知道你的邮箱：请在 lazywhale.json 中设置 me.email', 'Gmail needs your address: set me.email in lazywhale.json'));
+  if (!me) throw new Error(ctx.tr('gmailNeedsYourAddress'));
   const started = new Date().toISOString();
   const since = last ? Date.parse(last.cursor) - OVERLAP_MS : null;
-  const raw = await ctx.apps.ask<Raw>('gmail', prompt(me, new Date(since ?? Date.now() - 864e5).toISOString()), signal);
+  const raw = await ctx.apps.ask<Raw>('gmail', prompt(me, since ?? Date.now() - 864e5), signal);
   const ignore = ctx.config.get<string[]>('signals.gmailIgnoreFrom').map((x) => new RegExp(x, 'i'));
-  const got = toMessages(raw, { l: ctx.l, me, threads: last?.threads ?? {}, since, ignore });
+  const got = toMessages(raw, { tr: ctx.tr, me, threads: last?.threads ?? {}, since, ignore });
   return {
     messages: got.messages, baseline: !last, handled: got.handled,
     // Mail you sent since the last look: a reply may follow soon.

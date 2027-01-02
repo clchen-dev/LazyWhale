@@ -5,15 +5,15 @@
 // - A finished day: what got done, written every morning for the day before, grouped by area.
 // Every day folds. The first 7 days load; older ones load only when you scroll to the end. The calendar marks the days
 // that have one and jumps to any of them.
+import { DailyStatus } from '../components/SettingsControls';
 import { TaskLink } from '../components/TaskLink';
 import { taskWords } from '../lib/taskWords';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link } from '@tanstack/react-router';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { DAILY_OWNERS, urgentPriority, type DailyArea, type DailyItem, type DailyLink, type DailyLinkKind, type DailyOwner, type DailyStatusDay, type DailyStatusIndexDay } from '@ws/shared';
 import { api, errorText } from '../api';
 import { toast } from '../store';
-import { tr } from '../lib/i18n';
+import { tr, locale } from '../lib/i18n';
 import { safeHref } from '../lib/safeHref';
 
 // ---------- local days (the same as the server's: this Mac's calendar) ----------
@@ -28,8 +28,8 @@ function dayLabel(date: string, today: string): { rel: string; full: string } {
   const d = dateOf(date);
   const sameYear = d.getFullYear() === dateOf(today).getFullYear();
   const full = d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
-  if (date === today) return { rel: tr('今天', 'Today'), full };
-  if (date === addDays(today, -1)) return { rel: tr('昨天', 'Yesterday'), full };
+  if (date === today) return { rel: tr('common.today'), full };
+  if (date === addDays(today, -1)) return { rel: tr('common.yesterday'), full };
   return { rel: d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), full: d.toLocaleDateString(undefined, { weekday: 'long', ...(sameYear ? {} : { year: 'numeric' }) }) };
 }
 
@@ -63,15 +63,15 @@ const REFRESH_ICON = svg(<><polyline points="23 4 23 10 17 10" /><path d="M20.49
 const CARET = (open: boolean) => <span className={`tl-caret ${open ? 'up' : ''}`} aria-hidden>{svg(<polyline points="6 9 12 15 18 9" />, 16)}</span>;
 
 const OWNER_LABEL: Record<DailyOwner, () => string> = {
-  you: () => tr('待处理', 'Waiting on you'),
-  claude: () => tr('Claude 处理中', 'Claude is on it'),
-  others: () => tr('等待他人', 'Waiting on others'),
+  you: () => tr('common.waitingOnYou'),
+  claude: () => tr('status.claudeIsOnIt'),
+  others: () => tr('status.waitingOnOthers'),
 };
-const OWNER_SHORT: Record<DailyOwner, () => string> = { you: () => tr('你', 'You'), claude: () => 'Claude', others: () => tr('等待他人', 'Others') };
+const OWNER_SHORT: Record<DailyOwner, () => string> = { you: () => tr('status.you'), claude: () => 'Claude', others: () => tr('status.others') };
 const OWNER_STAT: Record<DailyOwner, (n: number) => string> = {
-  you: (n) => tr(`${n} 件待处理`, `${n} waiting on you`),
-  claude: (n) => tr(`${n} 件 Claude 处理中`, `${n} with Claude`),
-  others: (n) => tr(`${n} 件等待他人`, `${n} waiting on others`),
+  you: (n) => tr('status.waitingOnYou', { n }),
+  claude: (n) => tr('status.withClaude', { n }),
+  others: (n) => tr('status.waitingOnOthers2', { n }),
 };
 
 const ownerOf = (i: DailyItem): DailyOwner => i.owner ?? 'claude';
@@ -119,17 +119,17 @@ export function StatusPane() {
   useEffect(() => { if (anchor) top.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }); }, [anchor]);
 
   const head = q.data?.pages[0];
-  if (!head) return <p className="dim small">{q.error ? errorText(q.error) : tr('读取中…', 'Loading…')}</p>;
+  if (!head) return <p className="dim small">{q.error ? errorText(q.error) : tr('common.loading2')}</p>;
   const { today, writing, enabled, hour, areas } = head;
   const days = q.data?.pages.flatMap((p) => p.days) ?? [];
   const refresh = async () => {
-    try { const r = await api.dailyStatusToday(true); if (!r.started) toast(tr('正在撰写另一份，请稍候', 'Another one is being written; try again in a moment'), true); void qc.invalidateQueries({ queryKey: ['daily-status'] }); }
+    try { const r = await api.dailyStatusToday(true); if (!r.started) toast(tr('status.anotherOneIsBeing'), true); void qc.invalidateQueries({ queryKey: ['daily-status'] }); }
     catch (e) { toast(errorText(e), true); }
   };
   const write = async (date: string) => {
     try {
       const r = await api.dailyStatusWrite(date);
-      toast(tr(`正在撰写 ${r.date}，需要一两分钟`, `Writing ${r.date}; a minute or two`));
+      toast(tr('status.writingAMinuteOr', { date: r.date }));
       setAnchor(r.date === today ? null : r.date);
       void qc.invalidateQueries({ queryKey: ['daily-status'] });
     } catch (e) { toast(errorText(e), true); }
@@ -141,21 +141,21 @@ export function StatusPane() {
     <div className="ds" ref={top}>
       <header className="ds-head">
         <div className="ds-title">
-          <h2>{tr('每日状态', 'Daily status')}</h2>
+          <h2>{tr('common.dailyStatus')}</h2>
           <p className="dim small">
-            {tr('今天：正在做什么、在等谁。工作时间内最多每小时更新一次，打开这个标签页时也会更新。', 'Today: what is open and whose move it is, updated at most once an hour in work hours, and when you open this tab. ')}
+            {tr('status.todayWhatIsOpen')}
             {enabled
-              ? tr(`过去的每一天：完成了什么。每天 ${hh} 撰写前一天的。`, `Each past day: what got done, written at ${hh} the next morning.`)
-              : tr('定时撰写已关闭，可以手动刷新。', 'The schedule is off; you can still refresh by hand.')}
-            {' '}{tr('按领域分组，优先级高的在前。', 'Grouped by area, highest priority first.')}
-            {' '}<Link to="/settings/$section" params={{ section: 'autopilot' }} className="linky">{tr('设置', 'Settings')}</Link>
+              ? tr('status.eachPastDayWhat', { time: hh })
+              : tr('status.theScheduleIsOff')}
+            {' '}{tr('status.groupedByAreaHighest')}
           </p>
         </div>
         <div className="ds-tools">
+          <DailyStatus on={enabled} hour={hour} />
           <CalendarButton today={today} selected={anchor} writing={writing} onPick={setAnchor} onWrite={(d) => void write(d)} />
         </div>
       </header>
-      {anchor && <button type="button" className="ds-back" onClick={() => setAnchor(null)}>↑ {tr('返回今天', 'Back to today')}</button>}
+      {anchor && <button type="button" className="ds-back" onClick={() => setAnchor(null)}>↑ {tr('status.backToToday')}</button>}
       <ol className="tl">
         {!anchor && !shown.has(today) && <TodayStub today={today} writing={writing === today} onRefresh={() => void refresh()} busy={!!writing} />}
         {writing && writing !== today && !shown.has(writing) && (!anchor || writing <= anchor) && <WritingStub date={writing} today={today} />}
@@ -163,11 +163,11 @@ export function StatusPane() {
           ? <DoneDay key={d.date} day={d} today={today} areas={areas} writing={writing === d.date} defaultOpen={d.date === addDays(today, -1) || d.date === anchor} onRewrite={() => void write(d.date)} busy={!!writing} />
           : <OpenDay key={d.date} day={d} today={today} areas={areas} hour={hh} grouping={grouping} onGrouping={regroup} writing={writing === d.date} onRefresh={() => void refresh()} busy={!!writing} />)}
       </ol>
-      {!days.length && !writing && <p className="dim empty-note">{tr('暂无记录。', 'Nothing yet.')}</p>}
+      {!days.length && !writing && <p className="dim empty-note">{tr('common.nothingYet')}</p>}
       <div ref={end} className="tl-end dim small">
-        {isFetchingNextPage ? tr('正在读取更早的记录…', 'Loading earlier days…')
-          : hasNextPage ? <button type="button" className="btn sm" onClick={() => void fetchNextPage()}>{tr('更早的 7 天', 'Earlier days')}</button>
-          : days.length > 1 ? tr('最早的一天', 'The first day') : ''}
+        {isFetchingNextPage ? tr('status.loadingEarlierDays')
+          : hasNextPage ? <button type="button" className="btn sm" onClick={() => void fetchNextPage()}>{tr('status.earlierDays')}</button>
+          : days.length > 1 ? tr('status.theFirstDay') : ''}
       </div>
     </div>
   );
@@ -195,12 +195,12 @@ function OpenDay({ day, today, areas, hour, grouping, onGrouping, writing, onRef
               <span className="tl-rel">{rel}</span>
               <span className="tl-full">{full}</span>
             </button>
-            {isToday ? <span className="tl-flag live">{tr('实时', 'Live')}</span> : <span className="tl-flag">{tr(`${hour} 定稿`, `Final at ${hour}`)}</span>}
+            {isToday ? <span className="tl-flag live">{tr('status.live')}</span> : <span className="tl-flag">{tr('status.finalAt', { hour })}</span>}
             <span className="grow" />
             <span className="tl-upd">
-              <span className="tl-updated">{writing ? tr('正在更新…', 'Updating…') : tr(`${clock(day.generatedAt)} 更新`, `Updated ${clock(day.generatedAt)}`)}</span>
-              {isToday && <button type="button" className={`tl-refresh ${writing ? 'turning' : ''}`} disabled={busy} onClick={onRefresh} aria-label={tr('刷新', 'Refresh')} title={tr('刷新', 'Refresh')}>{REFRESH_ICON}</button>}
-              <button type="button" className="tl-refresh" aria-expanded={open} aria-label={open ? tr('收起', 'Fold') : tr('展开', 'Unfold')} onClick={() => setOpen((v) => !v)}>{CARET(open)}</button>
+              <span className="tl-updated">{writing ? tr('common.updating') : tr('status.updated', { generatedAt: clock(day.generatedAt) })}</span>
+              {isToday && <button type="button" className={`tl-refresh ${writing ? 'turning' : ''}`} disabled={busy} onClick={onRefresh} aria-label={tr('common.refresh')} title={tr('common.refresh')}>{REFRESH_ICON}</button>}
+              <button type="button" className="tl-refresh" aria-expanded={open} aria-label={open ? tr('status.fold') : tr('status.unfold')} onClick={() => setOpen((v) => !v)}>{CARET(open)}</button>
             </span>
           </span>
           <span className="tl-headline">{day.headline}</span>
@@ -208,10 +208,10 @@ function OpenDay({ day, today, areas, hour, grouping, onGrouping, writing, onRef
         </div>
         {open && items.length > 0 && (
           <div className="tl-body">
-            <div className="tl-groupby" role="group" aria-label={tr('分组', 'Group by')}>
-              <span className="dim small">{tr('分组', 'Group by')}</span>
-              <button type="button" className={grouping === 'area' ? 'on' : ''} aria-pressed={grouping === 'area'} onClick={() => onGrouping('area')}>{tr('领域', 'Area')}</button>
-              <button type="button" className={grouping === 'owner' ? 'on' : ''} aria-pressed={grouping === 'owner'} onClick={() => onGrouping('owner')}>{tr('负责人', 'Whose move')}</button>
+            <div className="tl-groupby" role="group" aria-label={tr('status.groupBy')}>
+              <span className="dim small">{tr('status.groupBy')}</span>
+              <button type="button" className={grouping === 'area' ? 'on' : ''} aria-pressed={grouping === 'area'} onClick={() => onGrouping('area')}>{tr('status.area')}</button>
+              <button type="button" className={grouping === 'owner' ? 'on' : ''} aria-pressed={grouping === 'owner'} onClick={() => onGrouping('owner')}>{tr('status.whoseMove')}</button>
             </div>
             {groups.map((g) => (
               <section key={g.key} className={`tl-sec ${grouping === 'owner' ? g.key : `area ${g.key}`}`}>
@@ -219,7 +219,7 @@ function OpenDay({ day, today, areas, hour, grouping, onGrouping, writing, onRef
                 <ul className="tl-items">{g.items.map((it, i) => <Item key={i} item={it} showOwner={grouping === 'area'} />)}</ul>
               </section>
             ))}
-            <footer className="tl-meta"><span>{tr(`根据 ${day.records} 条记录撰写`, `From ${day.records} records`)}</span></footer>
+            <footer className="tl-meta"><span>{tr('status.fromRecords', { records: day.records })}</span></footer>
           </div>
         )}
       </article>
@@ -245,7 +245,7 @@ function DoneDay({ day, today, areas, writing, defaultOpen, onRewrite, busy }: {
             <span className="tl-rel">{rel}</span>
             <span className="tl-full">{full}</span>
             <span className="grow" />
-            {done.length > 0 && <span className="tl-stat done">{DONE_ICON}{tr(`完成 ${done.length} 件`, `${done.length} done`)}</span>}
+            {done.length > 0 && <span className="tl-stat done">{DONE_ICON}{tr('status.done', { n: done.length })}</span>}
             {canOpen && CARET(open)}
           </span>
           <span className={`tl-headline ${done.length ? '' : 'dim'}`}>{day.headline}</span>
@@ -260,8 +260,8 @@ function DoneDay({ day, today, areas, writing, defaultOpen, onRewrite, busy }: {
               </section>
             ))}
             <footer className="tl-meta">
-              <span>{tr(`${day.records} 条记录 · ${written} 撰写`, `${day.records} records · written ${written}`)}{day.by === 'you' ? tr(' · 应你的要求撰写', ' · on request') : ''}</span>
-              <button type="button" className="linky tl-rewrite" disabled={busy} onClick={onRewrite}>{tr('重新撰写', 'Write again')}</button>
+              <span>{tr('status.recordsWritten', { records: day.records, written })}{day.by === 'you' ? tr('status.onRequest') : ''}</span>
+              <button type="button" className="linky tl-rewrite" disabled={busy} onClick={onRewrite}>{tr('status.writeAgain')}</button>
             </footer>
           </div>
         )}
@@ -277,7 +277,7 @@ function Item({ item, showOwner }: { item: DailyItem; showOwner: boolean }) {
       <div className="tl-item-h">
         {item.task && <TaskLink id={item.task} className="tl-task" />}
         <span className="tl-title">{taskWords(item.title ?? '')}</span>
-        {hot && <span className="tl-pri" title={tr('Jira 优先级', 'Jira priority')}>{item.priority}</span>}
+        {hot && <span className="tl-pri" title={tr('status.jiraPriority')}>{item.priority}</span>}
         {showOwner && item.section === 'open' && <span className={`tl-owner ${ownerOf(item)}`}>{OWNER_ICON[ownerOf(item)]}{OWNER_SHORT[ownerOf(item)]()}</span>}
       </div>
       {item.text && <p className="tl-text">{taskWords(item.text ?? '')}</p>}
@@ -317,8 +317,8 @@ function Links({ links }: { links: DailyLink[] }) {
             {(all ? c.prs : c.prs.slice(0, PR_SHOW)).map((p) => <a key={p.url} href={safeHref(p.url)} target="_blank" rel="noreferrer" title={p.url}>#{p.n}</a>)}
           </span>
         ))}
-      {hidden > 0 && <button type="button" className="lchip more" onClick={() => setAll(true)} title={tr('显示全部链接', 'Show all links')}>+{hidden}</button>}
-      {all && <button type="button" className="lchip more" onClick={() => setAll(false)}>{tr('收起', 'Less')}</button>}
+      {hidden > 0 && <button type="button" className="lchip more" onClick={() => setAll(true)} title={tr('status.showAllLinks')}>+{hidden}</button>}
+      {all && <button type="button" className="lchip more" onClick={() => setAll(false)}>{tr('status.less')}</button>}
     </div>
   );
 }
@@ -330,11 +330,11 @@ function TodayStub({ today, writing, onRefresh, busy }: { today: string; writing
       <span className={`tl-dot ${writing ? 'writing' : 'today'}`} aria-hidden />
       <article className="tl-card">
         <div className="tl-day-h static">
-          <span className="tl-date"><span className="tl-rel">{rel}</span><span className="tl-full">{full}</span><span className="tl-flag live">{tr('实时', 'Live')}</span></span>
+          <span className="tl-date"><span className="tl-rel">{rel}</span><span className="tl-full">{full}</span><span className="tl-flag live">{tr('status.live')}</span></span>
           <span className="tl-headline dim">
-            {writing ? <><span className="spin" aria-hidden>◐</span> {tr('正在查看当前的进展…', 'Looking at what is open right now…')}</> : tr('今天的还没有写。', "Today isn't written yet.")}
+            {writing ? <><span className="spin" aria-hidden>◐</span> {tr('status.lookingAtWhatIs')}</> : tr('status.todayIsntWrittenYet')}
           </span>
-          {!writing && <span><button type="button" className="btn sm" disabled={busy} onClick={onRefresh}>{tr('立即撰写', 'Write it now')}</button></span>}
+          {!writing && <span><button type="button" className="btn sm" disabled={busy} onClick={onRefresh}>{tr('status.writeItNow')}</button></span>}
         </div>
       </article>
     </li>
@@ -349,7 +349,7 @@ function WritingStub({ date, today }: { date: string; today: string }) {
       <article className="tl-card">
         <div className="tl-day-h static">
           <span className="tl-date"><span className="tl-rel">{rel}</span><span className="tl-full">{full}</span></span>
-          <span className="tl-headline dim"><span className="spin" aria-hidden>◐</span> {tr('正在整理这一天完成的工作…', 'Writing what got done that day…')}</span>
+          <span className="tl-headline dim"><span className="spin" aria-hidden>◐</span> {tr('status.writingWhatGotDone')}</span>
         </div>
       </article>
     </li>
@@ -372,7 +372,7 @@ function CalendarButton({ today, selected, writing, onPick, onWrite }: { today: 
   return (
     <div className="cal-wrap" ref={box}>
       <button type="button" className={`btn sm cal-btn ${open ? 'on' : ''}`} aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen((v) => !v)}>
-        {CAL_ICON}<span>{selected ? dateOf(selected).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : tr('日历', 'Calendar')}</span>
+        {CAL_ICON}<span>{selected ? dateOf(selected).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : tr('status.calendar')}</span>
       </button>
       {open && <Calendar today={today} selected={selected} writing={writing} onPick={(d) => { onPick(d); setOpen(false); }} onWrite={(d) => { onWrite(d); setOpen(false); }} />}
     </div>
@@ -394,14 +394,14 @@ function Calendar({ today, selected, writing, onPick, onWrite }: { today: string
   const weekdays = Array.from({ length: 7 }, (_, i) => new Date(2026, 10, 1 + i).toLocaleDateString(undefined, { weekday: 'narrow' })); // Nov 1, 2026 is a Sunday
   const withStatus = cells.filter((c) => c && byDate.get(c)?.complete).length;
   return (
-    <div className="cal-pop" role="dialog" aria-label={tr('选择日期', 'Pick a day')}>
+    <div className="cal-pop" role="dialog" aria-label={tr('status.pickADay')}>
       <div className="cal-h">
-        <button type="button" className="cal-nav" aria-label={tr('上个月', 'Previous month')} onClick={() => move(-1)}>{svg(<polyline points="15 18 9 12 15 6" />, 16)}</button>
+        <button type="button" className="cal-nav" aria-label={tr('status.previousMonth')} onClick={() => move(-1)}>{svg(<polyline points="15 18 9 12 15 6" />, 16)}</button>
         <div className="cal-month">
           <strong>{month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</strong>
-          <span className="dim small">{tr(`${withStatus} 天有记录`, `${withStatus} ${withStatus === 1 ? 'day' : 'days'} written`)}</span>
+          <span className="dim small">{tr('status.oneOtherWritten', { withStatus })}</span>
         </div>
-        <button type="button" className="cal-nav" aria-label={tr('下个月', 'Next month')} disabled={atLatest} onClick={() => move(1)}>{svg(<polyline points="9 18 15 12 9 6" />, 16)}</button>
+        <button type="button" className="cal-nav" aria-label={tr('status.nextMonth')} disabled={atLatest} onClick={() => move(1)}>{svg(<polyline points="9 18 15 12 9 6" />, 16)}</button>
       </div>
       <div className="cal-grid">
         {weekdays.map((w, i) => <span key={`w${i}`} className="cal-wd">{w}</span>)}
@@ -410,7 +410,7 @@ function Calendar({ today, selected, writing, onPick, onWrite }: { today: string
           const d = byDate.get(c);
           const lv = !d ? '' : !d.complete ? 'partial' : !d.done ? 'lv0' : d.done < 4 ? 'lv1' : d.done < 10 ? 'lv2' : 'lv3';
           const cls = ['cal-day', d ? 'has' : '', lv, c === today ? 'today' : '', c === selected ? 'sel' : '', c === pending ? 'pending' : '', c === writing ? 'writing' : ''].filter(Boolean).join(' ');
-          const title = d ? (d.complete ? tr(`完成 ${d.done} 件：${d.headline}`, `${d.done} done: ${d.headline}`) : d.headline) : c > today ? '' : tr('这一天没有记录', 'Not written');
+          const title = d ? (d.complete ? tr('status.done2', { done: d.done, headline: d.headline }) : d.headline) : c > today ? '' : tr('status.notWritten');
           return (
             <button key={c} type="button" className={cls} disabled={c > today} title={title} onClick={() => (d ? onPick(c === today ? null : c) : setPending(c))}>
               {dateOf(c).getDate()}
@@ -421,15 +421,15 @@ function Calendar({ today, selected, writing, onPick, onWrite }: { today: string
       <div className="cal-foot">
         {pending ? (
           <>
-            <span className="small">{tr(`${dateOf(pending).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} 的还没有写。`, `${dateOf(pending).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} is not written.`)}</span>
-            <button type="button" className="btn sm" disabled={!!writing} onClick={() => onWrite(pending)}>{tr('撰写这一天', 'Write it')}</button>
+            <span className="small">{tr('status.isNotWritten', { date: dateOf(pending).toLocaleDateString(locale(), { month: 'short', day: 'numeric' }) })}</span>
+            <button type="button" className="btn sm" disabled={!!writing} onClick={() => onWrite(pending)}>{tr('status.writeIt')}</button>
           </>
         ) : (
           <>
-            <span className="cal-legend"><i className="cal-key" />{tr('已完成', 'Done')}</span>
-            <span className="cal-legend"><i className="cal-key partial" />{tr('今天', 'Today')}</span>
+            <span className="cal-legend"><i className="cal-key" />{tr('common.done')}</span>
+            <span className="cal-legend"><i className="cal-key partial" />{tr('common.today')}</span>
             <span className="grow" />
-            {selected && <button type="button" className="linky small" onClick={() => onPick(null)}>{tr('返回今天', 'Today')}</button>}
+            {selected && <button type="button" className="linky small" onClick={() => onPick(null)}>{tr('status.today')}</button>}
           </>
         )}
       </div>

@@ -1,9 +1,10 @@
-import { join } from 'node:path';
 import { RELEASE_LINE } from '@ws/shared';
+import { join } from 'node:path';
 import { config, ME } from '../config.ts';
 import { run } from '../sh.ts';
 import { simpleCommands, SUBSTITUTION } from './shellParts.ts';
 import { commandAt, tokens } from './gateHarden.ts';
+import { ghCall } from './ghWords.ts';
 
 /*
  * An outward write names its target in the command itself.
@@ -38,7 +39,7 @@ const noRedirects = (t: string[]): string[] => {
 const home = (d: string) => d.replace(/^~(?=\/|$)/, process.env.HOME ?? '~');
 const at = (dir: string | null, cwd?: string) => (!dir ? cwd ?? null : hidden(dir) ? null : dir.startsWith('/') || dir.startsWith('~') ? home(dir) : cwd ? join(cwd, dir) : null);
 
-interface Push { dir: string | null; remote: string | null; specs: string[]; all: boolean }
+interface Push { dir: string | null; remote: string | null; specs: string[]; all: boolean; /** Settings given for this one command that say where a remote is (`-c remote.origin.pushurl=…`); null when they cannot be read here. */ config: string[] | null }
 /** Options of `git` itself and of `git push` that take the next word as their value. */
 const GIT_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env']);
 const PUSH_VALUE = new Set(['-o', '--push-option', '--repo', '--receive-pack', '--exec']);
@@ -48,9 +49,12 @@ export function readPush(words: string[]): Push | null {
   const i0 = commandAt(t);
   if (i0 < 0 || t[i0]!.split('/').pop() !== 'git') return null;
   let dir: string | null = null;
+  let config: string[] | null = [];
   let i = i0 + 1;
   for (; i < t.length && t[i]!.startsWith('-'); i++) {
     if (t[i] === '-C') dir = t[i + 1] ?? null;
+    if (/^--config-env\b/.test(t[i]!)) config = null;
+    if (t[i] === '-c' && /^(?:remote|url|include|includeif)\./i.test(t[i + 1] ?? '')) { if (hidden(t[i + 1]!) || /^include/i.test(t[i + 1]!)) config = null; else config?.push(t[i + 1]!); }
     if (GIT_VALUE.has(t[i]!)) i++;
   }
   if (t[i] !== 'push') return null;
@@ -63,7 +67,7 @@ export function readPush(words: string[]): Push | null {
     if (w.startsWith('-')) continue;
     pos.push(w);
   }
-  return { dir, remote: pos[0] ?? null, specs: pos.slice(1), all };
+  return { dir, remote: pos[0] ?? null, specs: pos.slice(1), all, config };
 }
 /** The branch a refspec writes to; '' when it names none (HEAD, @). */
 const dstOf = (spec: string) => {
@@ -112,15 +116,17 @@ export interface GhGap { what: string; missing: string[]; form: (slug: string, b
 export function ghGap(words: string[]): GhGap | null {
   const t = noRedirects(words);
   const i0 = commandAt(t);
-  if (i0 < 0 || t[i0]!.split('/').pop() !== 'gh') return null;
-  const [sub, verb, ...args] = t.slice(i0 + 1);
-  if (!sub) return null;
+  const call = ghCall(t, i0);
+  if (!call) return null;
+  // The options may stand before the command words too (`gh -R o/r pr review 1`); the number comes right after them.
+  const { group: sub, sub: verb } = call;
+  const args = [...call.args, ...call.early];
   const miss: string[] = [];
   const repo = named(opt(args, '-R', '--repo'));
   const needRepo = () => { if (!repo) miss.push('the repository (-R <owner>/<repo>)'); };
   const body = () => { if (!named(opt(args, '-b', '--body')) && opt(args, '-b', '--body') !== '' && !named(opt(args, '-F', '--body-file'))) miss.push('the body (--body-file <file> or --body)'); };
   const numbered = (kind: 'pull' | 'issues', label: string) => {
-    const ref = args[0] ?? '';
+    const ref = call.args[0] ?? '';
     const url = new RegExp(`^https?://[^/]+/[^/]+/[^/]+/${kind}/\\d+`).test(ref);
     if (!url && !/^\d+$/.test(ref)) miss.push(`the ${label} number, right after \`gh ${sub} ${verb}\``);
     if (!url) needRepo();
@@ -147,7 +153,7 @@ export function ghGap(words: string[]): GhGap | null {
   } else if (verb && REPO_WRITES[sub]?.has(verb)) {
     needRepo();
   } else if (sub === 'api') {
-    const text = [verb ?? '', ...args].join(' ');
+    const text = args.join(' ');
     const write = /(^|\s)(-X|--method)[ =]?(POST|PATCH|PUT|DELETE)\b/i.test(text) || /(^|\s)(-f|-F|--field|--raw-field|--input)(\s|=)/.test(text);
     if (write && /\{(owner|repo|branch)\}|(^|[\s/]):(owner|repo|branch)\b/.test(text)) miss.push('the repository, written out in the path (not {owner}/{repo}, which gh fills in from the folder)');
     form = (slug) => `gh api … repos/${slug}/…`;
@@ -166,13 +172,22 @@ const lineOf = (branch: string) => /^(.+)\.[A-Z][A-Z0-9]+-\d+$/.exec(branch)?.[1
 /** A branch that work is merged into, not pushed to: master, main, or a release line (REL.…) that is not a ticket's head branch. */
 const isLine = (branch: string) => /^(master|main)$/.test(branch) || (RELEASE_LINE.test(branch) && !lineOf(branch));
 
-interface Here { top: string | null; branch: string | null; slug: string | null }
+interface Here { top: string | null; branch: string | null; slug: string | null; /** Every address a push to the remote goes to. */ goes: { slug: string; url: string }[] }
+/**
+ * Where a push to a remote goes, as git says: its push addresses, which may differ from the address it is fetched from,
+ * and of which there may be several. An address is given without a password in it.
+ */
+const pushesTo = async (dir: string, remote: string, config: string[]): Promise<Here['goes']> =>
+  ((await git(dir, ...config.flatMap((c) => ['-c', c]), 'remote', 'get-url', '--push', '--all', remote)) ?? '').split('\n').map((u) => u.trim()).filter(Boolean)
+    .map((u) => u.replace(/\/\/[^/@]*@/, '//')).map((url) => ({ url, slug: slugOf(url) ?? url }));
 /** The repository and branch of a folder, as git says (each null when it cannot). */
-async function here(dir: string | null, remote = 'origin'): Promise<Here> {
-  if (!dir) return { top: null, branch: null, slug: null };
+async function here(dir: string | null, remote = 'origin', config: string[] = []): Promise<Here> {
+  const none: Here = { top: null, branch: null, slug: null, goes: [] };
+  if (!dir) return none;
   const top = await git(dir, 'rev-parse', '--show-toplevel');
-  if (!top) return { top: null, branch: null, slug: null };
-  return { top, branch: await git(dir, 'branch', '--show-current'), slug: slugOf(await git(dir, 'remote', 'get-url', /^[\w.-]+$/.test(remote) ? remote : 'origin')) };
+  if (!top) return none;
+  const goes = await pushesTo(dir, /^[\w.-]+$/.test(remote) ? remote : 'origin', config);
+  return { top, branch: await git(dir, 'branch', '--show-current'), slug: goes[0]?.slug ?? null, goes };
 }
 
 /** A command's simple commands as words, each with the folder a `cd` before it moved to. */
@@ -239,7 +254,8 @@ export async function pushFacts(shell: string, cwd?: string): Promise<PushFacts 
     const src = spec.includes(':') ? spec.slice(0, spec.indexOf(':')) : spec;
     const dst = dstOf(spec);
     if (!/^[\w./@+-]+$/.test(src) || !/^[\w./+-]+$/.test(dst)) return null;
-    const h = await here(at(push.dir ?? cd, cwd), push.remote);
+    if (!push.config) return null;
+    const h = await here(at(push.dir ?? cd, cwd), push.remote, push.config);
     if (!h.top || !h.slug) return null;
     const has = async (ref: string) => (await git(h.top!, 'rev-parse', '--verify', '-q', ref)) !== null;
     const remoteRef = `refs/remotes/${push.remote}/${dst}`;
@@ -247,11 +263,15 @@ export async function pushFacts(shell: string, cwd?: string): Promise<PushFacts 
     const lineRef = line ? `refs/remotes/${push.remote}/${line}` : null;
     const known = await has(remoteRef);
     const since = known ? remoteRef : lineRef && (await has(lineRef)) ? lineRef : null;
-    const head = [`Repository: ${h.slug}`, `Branch: ${dst}${known ? '' : ` (new on ${push.remote})`}${isLine(dst) ? '  ← a release line itself, not a head branch' : ''}`];
+    // A remote may push to several repositories at once: the target and the card name every one of them.
+    const slug = [...new Set(h.goes.map((g) => g.slug))].join(' + ');
+    // The name alone does not say which server: an address that is not GitHub's is shown as well.
+    const elsewhere = h.goes.filter((g) => !/^(?:(?:https?|ssh|git):\/\/|[\w.-]+@)?(?:www\.|ssh\.)?github\.com[:/]/.test(g.url));
+    const head = [`${h.goes.length > 1 ? 'Repositories (this one push goes to each of them)' : 'Repository'}: ${slug}`, ...elsewhere.map((g) => `Address: ${g.url}`), `Branch: ${dst}${known ? '' : ` (new on ${push.remote})`}${isLine(dst) ? '  ← a release line itself, not a head branch' : ''}`];
     if (!since) {
       const last = await git(h.top, 'log', '--format=%h %s', '-n', '5', src);
       if (last === null) return null;
-      return { slug: h.slug, top: h.top, remote: push.remote, dst, count: null, text: [...head, 'Commits (the last five; LazyWhale has no remote branch to compare with):', ...last.split('\n').filter(Boolean).map((l) => `  ${l}`)].join('\n') };
+      return { slug, top: h.top, remote: push.remote, dst, count: null, text: [...head, 'Commits (the last five; LazyWhale has no remote branch to compare with):', ...last.split('\n').filter(Boolean).map((l) => `  ${l}`)].join('\n') };
     }
     // Commits the line already has (it was merged into the branch) go up too, but they are not this branch's work:
     // they are counted, not listed.
@@ -267,7 +287,7 @@ export async function pushFacts(shell: string, cwd?: string): Promise<PushFacts 
     // The remote branch has commits this one lacks (it was rebased, or someone else pushed): a plain push is refused.
     const behind = known ? Number(await git(h.top, 'rev-list', '--count', `${src}..${since}`)) : 0;
     const apart = behind > 0 ? [`${push.remote}/${dst} has ${behind} commit${behind === 1 ? '' : 's'} this branch does not (rebased, or pushed by someone else): a plain push will be refused, and a force push would drop them.`] : [];
-    return { slug: h.slug, top: h.top, remote: push.remote, dst, count: list.length, text: [...head, `Commits to push: ${n} (not on ${against})`, ...body, ...merged, ...apart].join('\n') };
+    return { slug, top: h.top, remote: push.remote, dst, count: list.length, text: [...head, `Commits to push: ${n} (not on ${against})`, ...body, ...merged, ...apart].join('\n') };
   }
   return null;
 }

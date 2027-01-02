@@ -1,8 +1,14 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { lstat, open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { config } from './config.ts';
+import { findSecrets, type Finding } from './core/secretText.ts';
+import { addedLines } from './core/diff.ts';
+import { addStage, commitStage, gitCalls, hiddenWord, joined, pathIn, placed, STAGED, type GitCall, type Stage } from './core/gitCalls.ts';
+import { besideAllowed, sendsFiles } from './core/sentFiles.ts';
+import { options, simpleCommands, type Heredoc } from './core/shellParts.ts';
 import { childEnv } from './sh.ts';
 
 /*
@@ -16,128 +22,13 @@ import { childEnv } from './sh.ts';
  * where it is, never the value: the value is shown as its first four characters and its length.
  */
 
-export interface Finding { kind: string; where: string; sample: string }
 /**
  * What the check found: the secrets, and what it could not read (git failed, timed out, or had too much to show). An
  * unread commit or push is not let through as clean: the gate holds it as a card that says why (gate.ts).
  */
 export interface ScanResult { findings: Finding[]; unscanned: string[] }
 
-const PATTERNS: [string, RegExp][] = [
-  ['Slack token', /\bxox[abposr]-[A-Za-z0-9-]{10,}/g],
-  ['Slack webhook', /https:\/\/hooks\.slack\.com\/services\/[A-Z0-9]+\/[A-Z0-9]+\/[A-Za-z0-9]+/g],
-  ['GitHub token', /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\b/g],
-  ['GitHub fine-grained token', /\bgithub_pat_[A-Za-z0-9_]{40,}\b/g],
-  ['Atlassian API token', /\bATATT3[A-Za-z0-9_\-=]{30,}/g],
-  ['AWS access key', /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g],
-  ['Anthropic API key', /\bsk-ant-[A-Za-z0-9_-]{20,}/g],
-  ['OpenAI API key', /\bsk-(?:proj-)?[A-Za-z0-9]{32,}\b/g],
-  ['Google API key', /\bAIza[0-9A-Za-z_-]{35}\b/g],
-  ['Private key', /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY( BLOCK)?-----/g],
-  ['JWT', /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g],
-];
-/**
- * name = "value" where the name says it is secret and the value looks random (not a placeholder). The name's parts
- * around the secret word are bounded: unbounded, a 12 KB line of `.token.token…` took 26 s on the server's only
- * thread. Lines over ASSIGNED_MAX characters skip this pass (minified files, data);
- * the token shapes above still run on them.
- */
-const ASSIGNED = /\b([A-Za-z0-9_.-]{0,64}(?:password|passwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|client[_-]?secret)[A-Za-z0-9_.-]{0,64})["']?\s*[:=]\s*["']([^"'\s]{16,512})["']/gi;
-const ASSIGNED_MAX = 4096;
-const PLACEHOLDER = /^(\$\{?|<|\{\{|xxx|your|example|changeme|dummy|test|fake|redacted|\*+)/i;
-
-/** Bits per character: a random token is near 4 or more; words and paths are well below. */
-function entropy(s: string): number {
-  const n = new Map<string, number>();
-  for (const c of s) n.set(c, (n.get(c) ?? 0) + 1);
-  let e = 0;
-  for (const k of n.values()) { const p = k / s.length; e -= p * Math.log2(p); }
-  return e;
-}
-
-/**
- * Files in the secrets folder the check cannot match: one value per file is matched exactly, a file of several lines
- * (notes with a few passwords in them) is not. Named in the doctor report with the advice to split it.
- */
-export function unmatchedSecretFiles(): string[] {
-  try {
-    if (!existsSync(config.secretsDir)) return [];
-    return execFileSync('find', [config.secretsDir, '-maxdepth', '3', '-type', 'f'], { encoding: 'utf8', timeout: 3000 }).split('\n').filter(Boolean)
-      .filter((f) => { try { return readFileSync(f, 'utf8').trim().includes('\n'); } catch { return false; } });
-  } catch { return []; }
-}
-
-/** For a test: read the secrets folder again. */
-export const _forgetOwn = () => { ownCache = null; };
-
-/** Whether the value of such an assignment looks random: no placeholder, no word. */
-const looksSecret = (v: string) => !(PLACEHOLDER.test(v) || /^[a-z]+$/i.test(v) || entropy(v) < 3.5 || !/\d/.test(v) || !/[A-Za-z]/.test(v));
-
-export const mask = (v: string) => `${v.slice(0, 4)}… (${v.length} characters)`;
-
-/**
- * The user's own secret values: every file in the secrets folder, and the Jira token file. Kept in memory a minute
- * (every tool call of every session passes here), never written anywhere.
- */
-let ownCache: { at: number; values: string[] } | null = null;
-function ownSecrets(): string[] {
-  if (ownCache && Date.now() - ownCache.at < 60_000) return ownCache.values;
-  const out: string[] = [];
-  const add = (f: string) => { try { const v = readFileSync(f, 'utf8').trim(); if (v.length >= 12 && !v.includes('\n')) out.push(v); } catch { /* not there */ } };
-  add(config.signals.jiraTokenFile);
-  // LazyWhale's own hook secret: with it, a process can call the hook and MCP routes as a session.
-  add(join(config.dataDir, 'hook-secret'));
-  try {
-    if (existsSync(config.secretsDir)) for (const f of execFileSync('find', [config.secretsDir, '-maxdepth', '3', '-type', 'f'], { encoding: 'utf8', timeout: 3000 }).split('\n').filter(Boolean)) add(f);
-  } catch { /* unreadable */ }
-  ownCache = { at: Date.now(), values: out };
-  return out;
-}
-
-/** Secrets in a text. `where` names the text (a file, "the commit", "the PR body"). */
-export function findSecrets(text: string, where: string, own = ownSecrets()): Finding[] {
-  if (!text) return [];
-  const out: Finding[] = [];
-  const seen = new Set<string>();
-  const add = (kind: string, v: string) => { if (seen.has(v)) return; seen.add(v); out.push({ kind, where, sample: mask(v) }); };
-  for (const [kind, re] of PATTERNS) for (const m of text.matchAll(re)) add(kind, m[0]);
-  const short = text.length <= ASSIGNED_MAX ? text : text.split('\n').filter((l) => l.length <= ASSIGNED_MAX).join('\n');
-  for (const m of short.matchAll(ASSIGNED)) {
-    const v = m[2]!;
-    if (!looksSecret(v)) continue;
-    add(`a value for ${m[1]}`, v);
-  }
-  for (const v of own) if (text.includes(v)) add('one of your own tokens', v);
-  return out;
-}
-
-/** A private key from its first line to its last, or to the end of the text. */
-const WHOLE_KEY = /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z]+ )?PRIVATE KEY(?: BLOCK)?-----|$)/g;
-
-/** The text with everything findSecrets would report replaced by `mark` (a private key as a whole), and how many places that were. */
-export function maskSecrets(text: string, mark: string, own = ownSecrets()): { text: string; n: number } {
-  if (text.length < 12) return { text, n: 0 };
-  let n = 0;
-  const hide = () => { n++; return mark; };
-  let t = text;
-  for (const v of own) if (t.includes(v)) { const parts = t.split(v); n += parts.length - 1; t = parts.join(mark); }
-  t = t.replace(WHOLE_KEY, hide);
-  for (const [, re] of PATTERNS) t = t.replace(re, hide);
-  if (/passw|secret|token|key/i.test(t)) {
-    const assigned = (s: string) => s.replace(ASSIGNED, (all: string, _name: string, v: string) => (v !== mark && looksSecret(v) ? `${all.slice(0, -1 - v.length)}${hide()}${all.slice(-1)}` : all));
-    if (t.length <= ASSIGNED_MAX) t = assigned(t);
-    else {
-      // As in findSecrets, a very long line skips this pass; the lines around it do not.
-      const out: string[] = [];
-      let short: string[] = [];
-      const flush = () => { if (short.length) out.push(assigned(short.join('\n'))); short = []; };
-      for (const l of t.split('\n')) if (l.length > ASSIGNED_MAX) { flush(); out.push(l); } else short.push(l);
-      flush();
-      t = out.join('\n');
-    }
-  }
-  return { text: t, n };
-}
+export { _forgetOwn, findSecrets, mask, maskSecrets, unmatchedSecretFiles, type Finding } from './core/secretText.ts';
 
 /** Folders where a secret may be written: your secrets folder, LazyWhale's data folder, ~/.ssh. Nothing inside a repo. */
 export function secretPlaceOk(path: string): boolean {
@@ -149,139 +40,236 @@ export function secretPlaceOk(path: string): boolean {
 const GIT_MS = 4000;
 const SCAN_MS = 9000;
 const GIT_MAX = 16 * 1024 * 1024;
+/** What one scan reads from files at most; what is over it is reported as not read. */
+const FILES_MAX = 16 * 1024 * 1024;
 /** One git read, off the event loop. Null when it failed, timed out or overflowed: the caller says what it could not read. */
 const git = (cwd: string, args: string[], left = GIT_MS) => new Promise<string | null>((done) => {
+  if (left <= 0) return done(null);
   execFile('git', args, { cwd, encoding: 'utf8', timeout: Math.max(500, Math.min(GIT_MS, left)), maxBuffer: GIT_MAX, env: childEnv() },
     (err, out) => done(err ? null : out));
 });
-/** Only the lines a diff adds: a secret being removed is fine. */
-const added = (diff: string) => diff.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++')).map((l) => l.slice(1)).join('\n');
+const DIFF = ['--no-color', '--no-ext-diff', '--no-textconv'];
+/** What was read, and whether that is all of it. */
+export interface Read { text: string; whole: boolean }
+/** How a scan reads: the options that name the repository, and the time it has left. */
+interface How { repo?: string[]; left?: () => number }
 
 /**
- * What a `git commit` could record: the staged change; with -a / --all, or when the same command stages everything first
- * (`git add -A && git commit`), every change in the working tree, new files included (the hook runs before the add);
- * when it stages named paths (`git add a.ts b.ts && git commit`), the staged change plus those paths. Null when git
- * could not show it.
+ * The text of files, all of them or said otherwise. A file with a NUL byte near its start (a picture, an archive) is
+ * taken as read: the check looks for text. `gone`: a file that is not there counts as read (the command makes it).
  */
-export async function commitDiff(cwd: string, all: boolean | string[]): Promise<string | null> {
+async function readAll(files: string[], left: () => number, gone = true): Promise<Read> {
+  const texts: string[] = [];
+  let bytes = 0, whole = true;
+  for (const f of files) {
+    if (left() <= 0) { whole = false; break; }
+    let h;
+    try {
+      const st = await lstat(f);
+      if (st.isSymbolicLink() && gone) continue;
+      h = await open(f, 'r');
+      const real = await h.stat();
+      if (!real.isFile()) { if (!gone) whole = false; continue; }
+      const head = Buffer.alloc(Math.min(8192, real.size));
+      await h.read(head, 0, head.length, 0);
+      if (head.includes(0)) continue;
+      if (bytes + real.size > FILES_MAX) { whole = false; continue; }
+      bytes += real.size;
+      texts.push(await h.readFile('utf8'));
+    } catch (e) { if (!gone || (e as NodeJS.ErrnoException).code !== 'ENOENT') whole = false; } finally { await h?.close(); }
+  }
+  return { text: texts.join('\n'), whole };
+}
+
+/** The tree with nothing in it, which git knows in every repository: what a first commit is compared with. */
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+
+/**
+ * What a `git commit` could record: the staged change, and what `stage` adds from the working tree (the hook runs
+ * before a `git add` in the same command). Anything else in the working tree (a test's data folder, a local tool's
+ * state) is not part of this commit.
+ */
+export async function commitDiff(cwd: string, stage: Stage = STAGED, { repo = [], left = () => GIT_MS }: How = {}): Promise<Read> {
+  const read = (...args: string[]) => git(cwd, [...repo, ...args], left());
   // A merge being concluded: against HEAD the staged change is everything the other side brings (a release line
   // merged into a branch is more than git shows in time, so the commit was held as unread, 11-25 M-192). That side is
   // commits that exist already. What this commit can add is in the difference to it: our side and the resolutions.
-  const merging = (await git(cwd, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']))?.trim();
-  const staged = await git(cwd, ['diff', '--no-color', '--no-ext-diff', '--cached', ...(merging ? [merging] : [])]);
-  if (staged === null) return null;
-  if (all === false) return added(staged);
-  // `git add <paths> && git commit`: what is staged already, plus those paths' changes and new files. Anything else
-  // in the working tree (a test's data folder, a local tool's state) is not part of this commit.
-  const only = Array.isArray(all) ? ['--', ...all] : [];
-  const head = await git(cwd, ['diff', '--no-color', '--no-ext-diff', 'HEAD', ...only]);
-  const tracked = added(head ?? staged) + (only.length ? '\n' + added(staged) : '');
-  const root = (await git(cwd, ['rev-parse', '--show-toplevel']))?.trim();
-  const others = await git(cwd, ['ls-files', '--others', '--exclude-standard', ...only]);
-  if (others === null) return null;
-  const fresh = others.split('\n').filter(Boolean).slice(0, 300);
-  const texts = root ? fresh.map((f) => { try { const b = readFileSync(resolve(cwd, f)); return b.length > 1024 * 1024 || b.includes(0) ? '' : b.toString('utf8'); } catch { return ''; } }) : [];
-  return [tracked, ...texts].join('\n');
-}
-
-/**
- * What a `git add` / `git stage` in the same command stages: false when there is none, the named paths when it names
- * them, or true (everything) for -A, --all, -u, `.`, a glob, or when it cannot be told.
- */
-export function addScope(cmd: string): boolean | string[] {
-  const adds = [...cmd.matchAll(/\bgit\b(?:\s+-C\s+\S+)?\s+(?:add|stage)\b([^\n;&|]*)/g)].map((m) => m[1]!.trim().split(/\s+/).filter(Boolean));
-  if (!adds.length) return false;
-  const paths: string[] = [];
-  for (const args of adds) {
-    const named = args.filter((a) => !a.startsWith('-'));
-    if (!named.length || args.some((a) => /^(-A|--all|-u|--update|--no-ignore-removal)$/.test(a)) || named.some((a) => a === '.' || a === '*' || /[*?[]/.test(a) || /[$`]/.test(a))) return true;
-    paths.push(...named.map((a) => a.replace(/^["']|["']$/g, '')));
+  const merging = (await read('rev-parse', '-q', '--verify', 'MERGE_HEAD'))?.trim();
+  const staged = await read('diff', ...DIFF, '--cached', ...(merging ? [merging] : []));
+  if (staged === null) return { text: '', whole: false };
+  const texts = [addedLines(staged)];
+  if (!stage.tracked && !stage.all && !stage.paths.length) return { text: texts[0]!, whole: true };
+  let whole = true;
+  const base = merging || ((await read('rev-parse', '-q', '--verify', 'HEAD')) ? 'HEAD' : EMPTY_TREE);
+  const only = stage.tracked || stage.all ? [] : ['--', ...stage.paths];
+  const changed = await read('diff', ...DIFF, base, ...only);
+  if (changed === null) whole = false; else texts.push(addedLines(changed));
+  if (stage.all || stage.paths.length) {
+    const root = (await read('rev-parse', '--show-toplevel'))?.trim() || cwd;
+    const others = await git(root, [...repo, 'ls-files', '-z', '--others', ...(stage.force ? [] : ['--exclude-standard']), ...(stage.all ? [] : ['--', ...stage.paths])], left());
+    if (others === null) whole = false;
+    else {
+      const fresh = await readAll(others.split('\0').filter((f) => f && !f.endsWith('/')).map((f) => resolve(root, f)), left);
+      texts.push(fresh.text);
+      whole &&= fresh.whole;
+    }
   }
-  return paths;
+  return { text: texts.join('\n'), whole };
 }
 
-/** The folder a git command in `cmd` runs in: its `-C <dir>`, else the last `cd <dir>` before it, else cwd. */
-export function gitDir(cmd: string, cwd: string, verb: 'commit' | 'push'): string {
-  const at = new RegExp(`\\bgit\\b[^\\n;&|]*\\s${verb}\\b`).exec(cmd);
-  const before = at ? cmd.slice(0, at.index) : cmd;
-  const c = new RegExp(`\\bgit\\s+-C\\s+["']?([^\\s"']+)[^\\n;&|]*\\s${verb}\\b`).exec(cmd)?.[1];
-  const cds = [...before.matchAll(/(?:^|[;&|(]\s*)cd\s+["']?([^\s"';&|]+)/g)].map((m) => m[1]!);
-  const dir = c ?? cds.at(-1);
-  return dir ? resolve(cwd, dir.replace(/^~(?=\/|$)/, homedir())) : cwd;
+/** The folder the commit in `cmd` is made in. */
+export function gitDir(cmd: string, cwd: string): string {
+  for (const { words, at, prog, dir } of placed(cmd, cwd)) {
+    if (prog !== 'git' || !words.includes('commit', at)) continue;
+    const to = words.slice(at, words.indexOf('commit', at)).flatMap((w, i, all) => (all[i - 1] === '-C' ? [w] : []));
+    return to.reduce((d, w) => pathIn(d, w), dir);
+  }
+  return placed(cmd, cwd).at(-1)?.dir ?? cwd;
 }
 
+const PUSH_VALUES = new Set(['push-option', 'repo', 'receive-pack', 'exec']);
 /**
- * What a push sends: the commits of the pushed source (its refspec's left side, else HEAD) that no remote branch has
- * yet, their messages included. A key added in one commit and removed in the next is still in the history that goes
- * out. Null when git could not show it; '' when nothing goes out (a delete).
+ * What a push sends: the commits of everything it pushes (each refspec's left side, `--all`, `--tags`, else HEAD) that
+ * no remote branch has yet, a merge's own changes and the messages included. A key added in one commit and removed in
+ * the next is still in the history that goes out. `made`: branches the same command makes before, which are HEAD now.
  */
-export async function pushDiff(cwd: string, cmd = ''): Promise<string | null> {
-  const words = /\bgit\b[^\n;&|]*?\spush\b([^\n;&|]*)/.exec(cmd)?.[1]?.trim().split(/\s+/).filter((w) => w && !w.startsWith('-')) ?? [];
-  const spec = words[1] ?? 'HEAD';
-  if (spec.startsWith(':')) return '';
-  const src = spec.replace(/^\+/, '').split(':')[0] || 'HEAD';
-  const range = [src, '--not', '--remotes'];
-  const diff = await git(cwd, ['log', '-p', '--no-color', '--no-ext-diff', '--format=', ...range]);
-  const messages = await git(cwd, ['log', '--format=%B', ...range]);
-  if (diff === null || messages === null) return null;
-  return `${added(diff)}\n${messages}`;
+export async function pushDiff(cwd: string, args: string[] = [], { repo = [], left = () => GIT_MS }: How = {}, made = new Set<string>()): Promise<Read> {
+  const read = (...a: string[]) => git(cwd, [...repo, ...a], left());
+  const o = options(args, { d: 'delete', o: 'push-option', f: 'force', n: 'dry-run', u: 'set-upstream' }, PUSH_VALUES).filter(([n, v]) => n || !/^\d*[<>]/.test(v));
+  const has = (...names: string[]) => o.some(([n]) => names.includes(n));
+  const named = o.filter(([n]) => n === '').map(([, v]) => v);
+  const remote = o.find(([n]) => n === 'repo')?.[1] ?? named[0];
+  let specs = named.slice(1);
+  if (has('delete')) return { text: '', whole: true };
+  const what: string[] = [];
+  if (has('mirror')) what.push('--all');
+  if (has('all', 'branches')) what.push('--branches');
+  if (has('tags', 'mirror')) what.push('--tags');
+  if (!specs.length && !what.length) {
+    // With no refspec the configuration may name more than the branch you are on.
+    specs = (remote && !hiddenWord(remote) ? await read('config', '--get-all', `remote.${remote}.push`) : null)?.split('\n').filter(Boolean) ?? [];
+    if (!specs.length && (await read('config', '--get', 'push.default'))?.trim() === 'matching') what.push('--branches');
+    if (!specs.length) what.push('HEAD');
+  }
+  let whole = true, tags = has('tags', 'mirror', 'follow-tags') ? ['refs/tags'] : [] as string[];
+  for (let i = 0; i < specs.length; i++) {
+    let src = specs[i]!.replace(/^\+/, '');
+    if (src === 'tag' && specs[i + 1]) src = `refs/tags/${specs[++i]}`;
+    if (src.startsWith(':') && src.length > 1) continue;
+    if (src.startsWith('^')) continue;
+    src = src.split(':')[0]!;
+    if (hiddenWord(src) || src.startsWith('-')) { whole = false; continue; }
+    if (!src) { what.push('--branches'); continue; }
+    if (src.includes('*')) { what.push(`--glob=${src}`); if (src.startsWith('refs/tags')) tags = ['refs/tags']; continue; }
+    const kind = (await read('cat-file', '-t', src))?.trim();
+    if (!kind && made.has(src)) { what.push('HEAD'); continue; }
+    if (!kind) { whole = false; continue; }
+    what.push(src);
+    if (kind === 'tag') tags.push(`refs/tags/${src.replace(/^refs\/tags\//, '')}`);
+  }
+  const texts: string[] = [];
+  if (what.length) {
+    const range = [...what, '--not', '--remotes', '--'];
+    const diff = await read('log', '-p', '--cc', ...DIFF, '--format=', ...range);
+    const messages = await read('log', '--format=%B', ...range);
+    if (diff === null || messages === null) whole = false;
+    texts.push(addedLines(diff ?? ''), messages ?? '');
+  }
+  if (tags.length) {
+    const words = await read('for-each-ref', '--format=%(if:equals=tag)%(objecttype)%(then)%(contents)%(end)', ...new Set(tags));
+    if (words === null) whole = false; else texts.push(words);
+  }
+  return { text: texts.join('\n'), whole };
 }
 
-/** The message a `git commit` records: its -m / --message values (in the command text) and its -F / --file file. */
-function commitMessage(cmd: string, dir: string): string {
-  const file = /\scommit\b[^\n;&|]*\s(?:-F|--file)[ =]["']?([^\s"';&|]+)/.exec(cmd)?.[1];
-  let text = cmd;
-  if (file && file !== '-') { try { text += '\n' + readFileSync(resolve(dir, file.replace(/^~(?=\/|$)/, homedir())), 'utf8').slice(0, 100_000); } catch { /* unreadable: the command text is scanned */ } }
-  return text;
+/** The secrets a shell command would put into a commit, a push or a file, or send. */
+async function secretsInShell(cmd: string, base: string, outward: string | null, held: boolean): Promise<ScanResult> {
+  const findings: Finding[] = [], unscanned = new Set<string>();
+  const until = Date.now() + SCAN_MS;
+  const left = () => until - Date.now();
+  const calls = await gitCalls(cmd, base);
+  const tops = new Map<string, string>();
+  const top = async (c: GitCall) => {
+    const key = `${c.dir}\0${c.repo.join(' ')}`;
+    if (!tops.has(key)) tops.set(key, (existsSync(c.dir) ? await git(c.dir, [...c.repo, 'rev-parse', '--show-toplevel'], left()) : null)?.trim() || c.dir);
+    return tops.get(key)!;
+  };
+  /** What each repository's index gets from the `git add`s so far. */
+  const stages = new Map<string, Stage>();
+  const made = new Set<string>();
+  const commit = async (c: GitCall) => {
+    const own = commitStage(c);
+    if (hiddenWord(c.dir)) { unscanned.add('the commit'); return; }
+    if (!existsSync(c.dir)) return;
+    const diff = await commitDiff(c.dir, joined(stages.get(await top(c)) ?? STAGED, own.stage), { repo: c.repo, left });
+    if (!diff.whole) unscanned.add('the commit');
+    findings.push(...findSecrets(diff.text, 'the commit'));
+    const message = own.message ? (await readAll([own.message], left)).text : '';
+    findings.push(...findSecrets(`${cmd}\n${message}`, 'the commit message'));
+  };
+  const push = async (dir: string, args: string[], repo: string[] = []) => {
+    if (hiddenWord(dir) || !existsSync(dir)) { unscanned.add('the push'); return; }
+    const sent = await pushDiff(dir, args, { repo, left }, made);
+    if (!sent.whole) unscanned.add('the push');
+    findings.push(...findSecrets(sent.text, 'the push'));
+  };
+  for (const c of calls) {
+    const first = c.args.find((a) => !a.startsWith('-'));
+    if (c.sub === 'add' || c.sub === 'stage') { const t = await top(c); stages.set(t, joined(stages.get(t) ?? STAGED, addStage(c))); }
+    else if (/^(?:checkout|switch|branch|tag)$/.test(c.sub)) { for (const a of c.args) if (!a.startsWith('-')) made.add(a); }
+    else if (c.sub === 'commit') await commit(c);
+    else if (c.sub === 'push' || c.sub === 'send-pack') await push(c.dir, c.args, c.repo);
+    else if (c.sub === 'subtree' && first === 'push') await push(c.dir, [], c.repo);
+  }
+  const bodies: Heredoc[] = [];
+  simpleCommands(cmd, 0, undefined, undefined, bodies);
+  const steps = placed(cmd, base);
+  for (const p of steps) {
+    // `gh repo create … --source . --push` pushes as well.
+    if (p.prog !== 'gh' || p.words[p.at + 1] !== 'repo' || !p.words.includes('--push')) continue;
+    const from = p.words.map((w, i) => /^--source=(.+)$/.exec(w)?.[1] ?? (/^(?:-s|--source)$/.test(p.words[i - 1] ?? '') ? w : null)).find(Boolean);
+    await push(pathIn(p.dir, from ?? '.'), []);
+  }
+  // A command that writes a file with a secret in it (echo / cat > file), anywhere but the secrets folder.
+  const { text, to } = besideAllowed(cmd, steps, bodies, secretPlaceOk);
+  if (to.length) findings.push(...findSecrets(text, `the file ${to[0]}`));
+  // Something it sends: the text (a gh body, a curl payload), the whole command, which carries titles and fields, and the files it names.
+  if (outward !== null) {
+    findings.push(...findSecrets(`${outward}\n${cmd}`, 'what it sends'));
+    const sent = sendsFiles(steps);
+    // Only a held call waits for a file nobody could read: an allowed one (a curl to this Mac) sends nothing out.
+    const unread = (f: string) => { if (held) unscanned.add(`the file ${f}`); };
+    for (const f of sent.hidden) unread(f);
+    for (const f of sent.files) {
+      // `?`: a word of a command piped into the one that sends, a file only if there is one.
+      const maybe = f.startsWith('?'), file = maybe ? f.slice(1) : f;
+      if (!existsSync(file)) { if (!maybe && !to.some((w) => pathIn(base, w) === file || w.endsWith(`/${file.split('/').pop()}`) || w === file.split('/').pop())) unread(file); continue; }
+      if (maybe && statSync(file).isDirectory()) continue;
+      const r = await readAll([file], left, false);
+      if (!r.whole) unread(file);
+      findings.push(...findSecrets(r.text, `the file ${file}, which it sends`));
+    }
+  }
+  return { findings: dedupe(findings), unscanned: [...unscanned] };
 }
 
 /**
  * The secrets a tool call would put into a file, a commit, a push or an outward message, and what could not be read.
- * `outward` is the text the call sends (a held call's payload, or what an allowed connector write or curl sends).
+ * `outward` is the text the call sends (a held call's payload, or what an allowed connector write or curl sends); `held`
+ * says which of the two it is.
  */
-export async function secretsInCall(tool: string, input: Record<string, unknown>, cwd: string | undefined, outward: string | null): Promise<ScanResult> {
+export async function secretsInCall(tool: string, input: Record<string, unknown>, cwd: string | undefined, outward: string | null, held = true): Promise<ScanResult> {
   const s = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v));
-  const findings: Finding[] = [];
-  const unscanned: string[] = [];
   if (tool === 'Write' || tool === 'Edit' || tool === 'MultiEdit' || tool === 'NotebookEdit') {
     const path = s(input.file_path ?? input.notebook_path);
-    if (path && secretPlaceOk(path)) return { findings, unscanned };
+    if (path && secretPlaceOk(path)) return { findings: [], unscanned: [] };
     const text = tool === 'MultiEdit' ? (Array.isArray(input.edits) ? input.edits.map((e) => s((e as { new_string?: unknown }).new_string)).join('\n') : '')
       : s(input.content ?? input.new_string ?? input.new_source);
-    return { findings: findSecrets(text, path || 'a file'), unscanned };
+    return { findings: findSecrets(text, path || 'a file'), unscanned: [] };
   }
-  if (tool === 'Bash' || tool === 'Monitor') {
-    const cmd = s(input.command);
-    const base = cwd && existsSync(cwd) ? cwd : homedir();
-    const started = Date.now();
-    const late = () => Date.now() - started > SCAN_MS;
-    if (/(^|[;&|(]\s*)git\b[^\n;&|]*\scommit\b/m.test(cmd)) {
-      const all = /\scommit\b[^\n;&|]*\s(-a\b|--all\b|-[a-zA-Z]*a[a-zA-Z]*\b)/.test(cmd) || addScope(cmd);
-      const dir = gitDir(cmd, base, 'commit');
-      if (existsSync(dir)) {
-        const diff = late() ? null : await commitDiff(dir, all);
-        if (diff === null) unscanned.push('the commit');
-        else findings.push(...findSecrets(diff, 'the commit'));
-        findings.push(...findSecrets(commitMessage(cmd, dir), 'the commit message'));
-      }
-    }
-    if (/(^|[;&|(]\s*)git\b[^\n;&|]*\spush\b/m.test(cmd)) {
-      const dir = gitDir(cmd, base, 'push');
-      if (existsSync(dir)) {
-        const sent = late() ? null : await pushDiff(dir, cmd);
-        if (sent === null) unscanned.push('the push');
-        else findings.push(...findSecrets(sent, 'the push'));
-      } else unscanned.push('the push');
-    }
-    // A command that writes a file with a secret in it (echo / cat > file), anywhere but the secrets folder.
-    const redirect = /(?:>|\btee\s+(?:-a\s+)?)\s*["']?([^\s"'|;&]+)/.exec(cmd)?.[1];
-    if (redirect && !secretPlaceOk(redirect) && !/^\/dev\//.test(redirect)) findings.push(...findSecrets(cmd, `the file ${redirect}`));
-    // Something it sends: the text (a gh body, a curl payload) and the whole command, which carries titles and fields.
-    if (outward) findings.push(...findSecrets(`${outward}\n${cmd}`, 'what it sends'));
-    return { findings: dedupe(findings), unscanned };
-  }
+  if (tool === 'Bash' || tool === 'Monitor') return secretsInShell(s(input.command), cwd && existsSync(cwd) ? cwd : homedir(), outward, held);
   // Slack, Jira, Confluence, Google Drive writes: what goes out.
-  return { findings: outward ? findSecrets(outward, 'what it sends') : [], unscanned };
+  return { findings: outward ? findSecrets(outward, 'what it sends') : [], unscanned: [] };
 }
 
 /** One finding per kind, place and value. */

@@ -1,10 +1,13 @@
 // Fetch helpers for the LazyWhale server and the live /ws event client.
-import { withBase, wsBase } from './lib/base';
+import { withBase } from './lib/base';
+import { browserKey, checkBrowser, notAllowed, openSocket } from './lib/browser';
 import { useEffect } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 
-import type { ApiBalance, ApiDraft, ApiModels, ModelApi, ModelApis, PastTalk, PastTalkPage, AddedServer, ToolDraft, ToolSignIn, ToolSignInState, ToolKey, AppConnection, ConnectionTest, AutoRulesView, CronView, CronOverlap, Conversation, Signal, DoctorReport, SlotStatus, PluginInfo, PetsView, TalkExportState, UiThemesView, DailyStatusView, DailyStatusIndexDay, DictEntry, VoiceHeard, VoiceRecording, VoiceStatus, VoiceTarget, DictStatus, NoteTest, UpdateNotes, MemoryNote, MemoryView, SyncResult, SignalSource, WatchHealth, ActionItem, ServerEvent, SessionActivity, SessionMessage, SessionSummary, Snapshot, TaskDetail, TaskSummary, Freshness, SearchHit, TaskLinks } from '@ws/shared';
-import { qk, setConnection } from './store';
+import type { AllowedBrowser, GuideState, GuideWork, ApiBalance, ApiDraft, ApiModels, ModelApi, ModelApis, PastTalk, PastTalkPage, AddedServer, LocalTool, ToolDraft, ToolSignIn, ToolSignInState, ToolKey, AppConnection, WatchId, WatchItem, ConnectionTest, AutoRulesView, CronView, CronOverlap, Conversation, Signal, DoctorReport, SlotStatus, LogLine, PluginInfo, PluginUsage, PetsView, PhoneAccessState, PhonePush, TalkExportState, UiThemesView, DailyStatusView, DailyStatusIndexDay, DictEntry, VoiceHeard, VoiceRecording, VoiceStatus, VoiceTarget, DictStatus, NoteStatus, NoteTest, UpdateNotes, MemoryNote, MemoryView, SyncResult, WatchHealth, ActionItem, ServerEvent, FeedbackHow, SessionActivity, SessionMessage, SessionSummary, Snapshot, TaskDetail, TaskSummary, Freshness, SearchHit, TaskLinks } from '@ws/shared';
+import type { Leaving } from '@ws/shared';
+import { keepHidden, qk, setConnection, setLeaving, setOlder } from './store';
+import { isNewer } from './lib/newer';
 import { tr } from './lib/i18n';
 import { sendOnce } from './lib/sendOnce';
 import { reportNotifier, showNote, watchNotifier } from './lib/notify';
@@ -27,13 +30,13 @@ async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown, 
   try {
     res = await fetch(withBase(path), {
       method,
-      headers: body === undefined ? undefined : { 'content-type': blob ? blob.type || 'application/octet-stream' : 'application/json' },
+      headers: { ...browserKey(), ...(body === undefined ? {} : { 'content-type': blob ? blob.type || 'application/octet-stream' : 'application/json' }) },
       body: body === undefined ? undefined : blob ?? JSON.stringify(body),
       signal,
     });
   } catch (e) {
     if (signal?.aborted) throw e;
-    throw new ApiError(0, tr('无法连接 LazyWhale 服务', 'Cannot reach the LazyWhale server'));
+    throw new ApiError(0, tr('api.cannotReachTheLazywhale'));
   }
   const text = await res.text();
   if (!res.ok) {
@@ -44,6 +47,7 @@ async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown, 
       message = parsed.error ?? parsed.message ?? message;
       data = parsed;
     } catch { /* plain-text error */ }
+    if (res.status === 401 && data.ask === true) notAllowed();
     throw new ApiError(res.status, message, data);
   }
   return (text ? JSON.parse(text) : undefined) as T;
@@ -64,11 +68,18 @@ export interface CronFields { name: string; schedule: string; goal: string; temp
 
 
 export interface HistoryRow { id: string; title: string; template: string; state: string; summary: string | null; createdAt: string; closedAt: string | null }
-export interface About { name: string; startedAt: string; configFile: string; dataDir: string; configHome: string; pluginFiles: Record<string, string>; secretsDir: string; legacyConfig: boolean }
+export interface About { name: string; startedAt: string; configFile: string; dataDir: string; configHome: string; pluginFiles: Record<string, string>; secretsDir: string; legacyConfig: boolean; /** LazyWhale's issues on GitHub. */ issues: string }
 
 export const api = {
   snapshot: () => getJSON<Snapshot>('api/snapshot'),
-  notifyStatus: () => getJSON<{ on: boolean; page: boolean }>('api/notify'),
+  reveal: (what: 'configHome' | 'configFile' | 'secretsDir' | 'dataDir') => postJSON('api/about/reveal', { what }),
+  notifyStatus: () => getJSON<NoteStatus>('api/notify'),
+  browsers: () => getJSON<AllowedBrowser[]>('api/browsers'),
+  removeBrowser: (id: string) => postJSON<AllowedBrowser[]>('api/browsers/remove', { id }),
+  push: () => getJSON<PhonePush>('api/push'),
+  pushJoin: (subscription: PushSubscriptionJSON) => postJSON<PhonePush>('api/push/phones', { subscription }),
+  pushLeave: (id: string) => postJSON<PhonePush>('api/push/leave', { id }),
+  pushTest: () => postJSON<{ sent: number; error?: string }>('api/push/test'),
   notifyTest: () => postJSON<NoteTest>('api/notify/test'),
   task: (id: string) => getJSON<TaskDetail>(`api/tasks/${enc(id)}`),
   taskChat: (id: string, text: string) => postJSON<{ ok: boolean }>(`api/tasks/${enc(id)}/chat`, { text }),
@@ -91,11 +102,23 @@ export const api = {
   pastTalk: (id: string, before?: string) => getJSON<PastTalkPage>(`api/conversations/${enc(id)}${before ? `?before=${encodeURIComponent(before)}` : ''}`),
   /** Resolves when it is in; a connection that drops meanwhile is not a failure (lib/sendOnce.ts). */
   sendToTask: (id: string, text: string) => sendOnce(text, (body) => postJSON(`api/tasks/${enc(id)}/message`, body), (e) => e instanceof ApiError && e.status === 0),
-  dispatch: (text: string) => postJSON('api/dispatch', { text }),
+  guideFirst: () => getJSON<{ first: boolean }>('api/guide/first'),
+  guide: () => getJSON<GuideState>('api/guide'),
+  guideWork: () => getJSON<Record<string, GuideWork | null>>('api/guide/work'),
+  guideAgain: () => postJSON('api/guide/again', {}),
+  aiWorks: () => getJSON<{ works: boolean }>('api/guide/works'),
+  guideDone: () => postJSON('api/guide/done', {}),
+  guideGit: () => postJSON('api/guide/git', {}),
+  guideDo: (agent: string, act: 'install' | 'sign-in' | 'cancel' | 'sign-out') => postJSON(`api/guide/${enc(agent)}/${act}`, {}),
+  feedback: (text: string, how: FeedbackHow) => postJSON('api/feedback', { text, how }),
+  /** `as`: said where there is nothing to decide, a new automation on the Automations tab. */
+  dispatch: (text: string, as?: 'automation') => postJSON('api/dispatch', { text, as }),
   startTask: (id: string) => postJSON(`api/tasks/${enc(id)}/start`),
   startNow: (id: string) => postJSON(`api/tasks/${enc(id)}/start-now`),
   /** The board's "+": an empty task that starts at once and waits for your first instruction. */
-  newTask: (executor?: string) => postJSON<{ task: TaskSummary }>('api/tasks/blank', { executor }),
+  newTask: () => postJSON<{ task: TaskSummary }>('api/tasks/blank', {}),
+  inUse: () => getJSON<import('@ws/shared').InUse>('api/in-use'),
+  setInUse: (x: { id?: string; auto?: boolean }) => postJSON<import('@ws/shared').InUse>('api/in-use', x),
   /** What a new task can run on: Claude first, then what the plugins that are on add. */
   executors: () => getJSON<import('@ws/shared').ExecutorInfo[]>('api/executors'),
   executorUsage: async (id: string) => (await getJSON<{ usage: import('@ws/shared').ExecutorUsage | null }>(`api/executors/${enc(id)}/usage`)).usage,
@@ -114,6 +137,7 @@ export const api = {
   setTitle: (id: string, title?: string) => postJSON<{ ok: boolean; title?: string }>(`api/tasks/${enc(id)}/title`, { title }),
   setTags: (id: string, tags: string[]) => postJSON(`api/tasks/${enc(id)}/tags`, { tags }),
   sleepTask: (id: string) => postJSON(`api/tasks/${enc(id)}/sleep`, {}),
+  openPage: (id: string, path: string) => postJSON(`api/tasks/${enc(id)}/page`, { path }),
   doneTask: (id: string, summary?: string) => postJSON(`api/tasks/${enc(id)}/done`, { summary }),
   closeNow: (id: string) => postJSON(`api/tasks/${enc(id)}/close-now`),
   /** A cleaned-up task goes back to work under the same id: a fresh worktree, the old session when its conversation is still kept. */
@@ -121,9 +145,9 @@ export const api = {
   teardown: (id: string, force: boolean) => postJSON(`api/tasks/${enc(id)}/teardown`, { force }),
   /** Approves the cards at once, in this order; the server tells their sessions one after another afterwards. */
   approveAll: (ids: string[]) => postJSON<{ approved: string[]; failed: { id: string; error: string }[] }>('api/actions/approve-all', { ids }),
-  decide: (id: string, decision: 'approve' | 'reject', extra: { editedPayload?: string; reason?: string; always?: boolean } = {}) =>
+  decide: (id: string, decision: 'approve' | 'reject', extra: { editedPayload?: string; reason?: string; always?: boolean; site?: boolean; anyway?: boolean } = {}) =>
     postJSON(`api/actions/${enc(id)}/decide`, { decision, ...extra }),
-  choose: (id: string, option: number) => postJSON(`api/actions/${enc(id)}/choose`, { option }),
+  choose: (id: string, option: number, extra: { editedPayload?: string; anyway?: boolean } = {}) => postJSON(`api/actions/${enc(id)}/choose`, { option, ...extra }),
   resolve: (id: string, body: { optionId?: string; text?: string; always?: boolean }) => postJSON(`api/queue/${enc(id)}/resolve`, body),
   ignore: (id: string) => postJSON(`api/queue/${enc(id)}/ignore`, {}),
   /** 稍后: until an ISO time, or null for no set time. */
@@ -136,17 +160,20 @@ export const api = {
   retryAction: (id: string) => postJSON<{ ok: boolean }>(`api/actions/${enc(id)}/retry`),
   dismissStuckAll: (ids: string[]) => postJSON<{ dismissed: string[]; failed: { id: string; error: string }[] }>('api/actions/dismiss-all', { ids }),
   dismissAction: (id: string) => postJSON<{ ok: boolean }>(`api/actions/${enc(id)}/dismiss`),
+  languages: () => getJSON<{ code: string; name: string; own: boolean }[]>('api/languages'),
   projects: () => getJSON<import('@ws/shared').Projects>('api/projects'),
   setProjects: (path: string) => postJSON<import('@ws/shared').Projects>('api/projects', { path }),
-  setSettings: (patch: Record<string, unknown>) => postJSON<{ ok: boolean; queued: string[] }>('api/settings', patch),
+  setSettings: (patch: Record<string, unknown>) => postJSON<{ ok: boolean; settings: import('@ws/shared').Settings }>('api/settings', patch),
   checkCards: (ids?: string[]) => postJSON<{ ok: boolean; results: Record<string, Freshness> }>('api/cards/check', ids ? { ids } : {}),
   interrupt: (sessionId: string) => postJSON(`api/sessions/${enc(sessionId)}/interrupt`),
   resumeSession: (sessionId: string) => postJSON<SessionSummary>(`api/sessions/${enc(sessionId)}/resume`),
   /** Puts a message LazyWhale judged "nothing needed" back in front of you, as a note. */
   restoreSignal: (id: string) => postJSON<{ ok: boolean }>(`api/signals/${enc(id)}/restore`),
   dismissSignal: (id: string, handed = false) => postJSON(`api/signals/${enc(id)}/dismiss`, { handed }),
-  dispatchText: (text: string) => postJSON('api/dispatch', { text }),
+  handSignal: (id: string) => postJSON(`api/signals/${enc(id)}/hand`, {}),
   sweep: () => postJSON('api/orphans/sweep'),
+  /** Looks now whether the internet and the AI services answer; the result comes with the status. */
+  reach: () => postJSON<{ ok: true }>('api/reach'),
   sync: () => postJSON<SyncResult>('api/sync'),
   modelApis: () => getJSON<ModelApis>('api/model-apis'),
   /** Without a model: only looks, and answers which models there are. */
@@ -156,6 +183,8 @@ export const api = {
   removeModelApi: (id: string) => postJSON(`api/model-apis/${enc(id)}/remove`),
   modelApiModels: (id: string) => getJSON<ApiModels>(`api/model-apis/${enc(id)}/models`),
   modelApiBalance: (id: string) => getJSON<{ balance: ApiBalance[] | null }>(`api/model-apis/${enc(id)}/balance`),
+  localTools: () => getJSON<LocalTool[]>('api/tools/local'),
+  localTool: (id: string, what: 'setup' | 'open' | 'key' | 'test' | 'on' | 'forget' | 'remove', v: Record<string, unknown> = {}) => postJSON<LocalTool[]>(`api/tools/local/${enc(id)}/${what}`, v),
   addedTools: () => getJSON<AddedServer[]>('api/tools'),
   readTool: (text: string) => postJSON<ToolDraft[]>('api/tools/read', { text }),
   addTool: (draft: ToolDraft) => postJSON<AddedServer | ToolSignIn>('api/tools', { draft }),
@@ -165,14 +194,17 @@ export const api = {
   setTool: (id: string, change: { on?: boolean; scope?: 'all' | string[]; name?: string; release?: { tool: string; on: boolean }; key?: ToolKey & { value: string } }) => postJSON<AddedServer>(`api/tools/${enc(id)}`, change),
   removeTool: (id: string) => postJSON(`api/tools/${enc(id)}/remove`),
   connections: () => getJSON<AppConnection[]>('api/signals/connections'),
-  testConnection: (id: SignalSource) => postJSON<ConnectionTest>(`api/signals/connections/${enc(id)}/test`),
-  connectMail: (id: SignalSource, address: string, code: string) => postJSON<{ ok: boolean; account: string }>(`api/signals/connections/${enc(id)}/connect`, { address, code }),
-  disconnectMail: (id: SignalSource) => postJSON(`api/signals/connections/${enc(id)}/disconnect`),
-  checkWatch: (source?: SignalSource) => postJSON<{ ok: boolean; watch: WatchHealth[] }>('api/signals/check', source ? { source } : {}),
+  watches: () => getJSON<WatchItem[]>('api/signals/watches'),
+  testConnection: (id: string) => postJSON<ConnectionTest>(`api/signals/connections/${enc(id)}/test`),
+  connectMail: (id: string, address: string, code: string) => postJSON<{ ok: boolean; account: string }>(`api/signals/connections/${enc(id)}/connect`, { address, code }),
+  setUpConnection: (id: string, values: Record<string, string>) => postJSON<{ ok: boolean }>(`api/signals/connections/${enc(id)}/setup`, values),
+  disconnectMail: (id: string) => postJSON(`api/signals/connections/${enc(id)}/disconnect`),
+  checkWatch: (source?: WatchId) => postJSON<{ ok: boolean; watch: WatchHealth[] }>('api/signals/check', source ? { source } : {}),
   restoreAction: (id: string) => postJSON<{ ok: boolean }>(`api/actions/${enc(id)}/restore`),
   follow: (id: string, body: { now?: boolean; on?: boolean; inHours?: number; keep?: boolean }) => postJSON<{ ok: boolean; did?: string; at?: string }>(`api/tasks/${enc(id)}/follow`, body),
   memory: (q?: string) => getJSON<MemoryView>(`api/memory${q ? `?q=${enc(q)}` : ''}`),
   memoryNote: (id: number) => getJSON<MemoryNote & { uses: { place: string; ref: string | null; at: string; flag: boolean; outcome: string | null }[] }>(`api/memory/${id}`),
+  memoryOlder: (on: boolean) => postJSON<{ ok: boolean }>('api/memory/older', { on }),
   consolidate: () => postJSON<{ ok: boolean }>('api/memory/consolidate'),
   memorySay: (text: string, note?: number) => postJSON<{ ok: boolean; made: number; reply: string; written?: boolean }>('api/memory/say', { text, note }),
   memoryUndo: (change: number) => postJSON<{ ok: boolean }>(`api/memory/changes/${change}/undo`),
@@ -182,7 +214,7 @@ export const api = {
   uploadImage: (image: Blob) => request<{ path: string; url: string }>('POST', 'api/uploads', image),
   /** Any file, as it is: its name in a header, so a .json file is not read as JSON. */
   uploadFile: async (f: File) => {
-    const res = await fetch(withBase('api/uploads'), { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-file-name': encodeURIComponent(f.name || 'file') }, body: f });
+    const res = await fetch(withBase('api/uploads'), { method: 'POST', headers: { ...browserKey(), 'content-type': 'application/octet-stream', 'x-file-name': encodeURIComponent(f.name || 'file') }, body: f });
     const j = await res.json().catch(() => ({})) as { path?: string; url?: string; kind?: 'image' | 'file'; error?: string };
     if (!res.ok || !j.path) throw new Error(j.error ?? `upload failed (${res.status})`);
     return j as { path: string; url: string; kind: 'image' | 'file' };
@@ -195,12 +227,20 @@ export const api = {
   cancelTalkExport: () => plugin<TalkExportState>('lazywhale.history', 'cancel'),
   revealTalkExport: () => plugin('lazywhale.history', 'reveal'),
   clearTalkExport: () => plugin<TalkExportState>('lazywhale.history', 'clear'),
+  phoneAccess: () => plugin<PhoneAccessState>('lazywhale.tailscale', 'state'),
+  phoneRetry: () => plugin<PhoneAccessState>('lazywhale.tailscale', 'retry'),
+  /** Opens Tailscale on the Mac, or its sign-in page. */
+  phoneApp: () => plugin<PhoneAccessState>('lazywhale.tailscale', 'app'),
+  phoneConnect: () => plugin<PhoneAccessState>('lazywhale.tailscale', 'connect'),
+  phoneHttps: (on: boolean) => plugin<PhoneAccessState>('lazywhale.tailscale', 'https', { on }),
   pets: () => plugin<PetsView>('lazywhale.pets', 'view'),
   retryDesktopPet: () => plugin('lazywhale.pets', 'retry'),
   setPluginOn: (id: string, on: boolean) => postJSON<{ ok: true }>(`api/plugins/${enc(id)}/on`, { on }),
   setPluginSettings: (id: string, values: Record<string, unknown>) => postJSON<{ ok: true }>(`api/plugins/${enc(id)}/settings`, values),
   restartPlugin: (id: string) => postJSON<{ ok: true }>(`api/plugins/${enc(id)}/restart`),
   cron: () => plugin<CronView>('lazywhale.cron', 'view'),
+  /** Your words as an automation (with `now`: as a change to that one); nothing is saved. `schedule` is empty when they do not say how often. */
+  cronUnderstand: (text: string, now: CronFields) => plugin<Pick<CronFields, 'name' | 'schedule' | 'goal' | 'template'> & { ask: string; note: string }>('lazywhale.cron', 'understand', { text, now }),
   cronCreate: (job: CronFields & { dryRun?: boolean }) => plugin<{ job: string }>('lazywhale.cron', 'create', job),
   cronEdit: (id: string, job: Partial<CronFields>) => plugin<{ ok: true }>('lazywhale.cron', 'edit', { ...job, id }),
   notAlone: (id: string, reason?: string) => postJSON<{ ok: boolean; rule?: string | null; title?: string | null }>(`api/actions/${enc(id)}/not-alone`, { reason }),
@@ -224,6 +264,9 @@ export const api = {
   accountsDo: (what: 'check' | 'sign-in' | 'sign-in/code' | 'sign-in/cancel' | 'continue' | `${string}/remove` | `${string}/primary` | `${string}/tasks` | `${string}/ack`, body?: unknown) => postJSON<import('@ws/shared').AccountsState>(`api/accounts/${what}`, body),
   about: () => getJSON<About>('api/version'),
   plugins: () => getJSON<PluginInfo[]>('api/plugins'),
+  /** The newest lines of the log, of one plugin or of all; `problems`: only warnings and errors. */
+  pluginUsage: (id: string) => getJSON<PluginUsage>(`api/plugins/${enc(id)}/usage`),
+  logs: (from: string | undefined, problems: boolean) => getJSON<LogLine[]>(`api/logs?${new URLSearchParams({ ...(from && { from }), ...(problems && { problems: '1' }) })}`),
   backups: () => getJSON<{ file: string; at: string; mb: number }[]>('api/backups'),
   llmUsage: (hours = 24) => getJSON<{ hours: number; held: { kind: string; text: string } | null; rows: { who: string; model: string; calls: number; failed: number; costUsd: number; input: number; cacheWrite: number; cacheRead: number; output: number; avgMs: number }[] }>(`api/llm/usage?hours=${hours}`),
   catalog: () => getJSON<import('@ws/shared').CatalogView>('api/gate/catalog'),
@@ -254,13 +297,15 @@ export function errorText(err: unknown): string {
 
 // ---- live events ----
 
-export function wsUrl(path: string): string {
-  return wsBase() + path.replace(/^\/+/, '');
-}
+/** Cards hidden at your click stay hidden only while the server still lists them. */
+const showAgain = (s: Pick<Snapshot, 'queue' | 'signals'>) => {
+  const listed = new Set([...s.queue.map((q) => q.id), ...s.signals.filter((x) => x.state !== 'seen').map((x) => `signal:${x.id}`)]);
+  keepHidden((id) => listed.has(id));
+};
 
 function applyEvent(qc: QueryClient, ev: ServerEvent) {
   switch (ev.type) {
-    case 'snapshot': qc.setQueryData<Snapshot>(qk.snapshot, ev.data); return;
+    case 'snapshot': qc.setQueryData<Snapshot>(qk.snapshot, ev.data); showAgain(ev.data); return;
     case 'session-activity': qc.setQueryData<SessionActivity[]>(qk.activity, ev.data); return;
     case 'memory': void qc.invalidateQueries({ queryKey: ['memory'] }); return;
     case 'daily-status': void qc.invalidateQueries({ queryKey: ['daily-status'] }); void qc.invalidateQueries({ queryKey: ['daily-status-index'] }); return;
@@ -299,7 +344,19 @@ function applyEvent(qc: QueryClient, ev: ServerEvent) {
     }
     return old;
   });
+  if (ev.type === 'queue' || ev.type === 'signals') { const s = qc.getQueryData<Snapshot>(qk.snapshot); if (s) showAgain(s); }
 }
+
+/** After a restart: is this page still the one the server has? */
+async function checkPage() {
+  try {
+    const r = await fetch(window.location.pathname, { headers: { accept: 'text/html' }, cache: 'no-cache' });
+    const open = [...document.querySelectorAll('script[src], link[href]')].map((e) => e.getAttribute('src') ?? e.getAttribute('href') ?? '');
+    if (r.ok && isNewer(await r.text(), open)) setOlder();
+  } catch { /* away */ }
+}
+/** How long a stop the server announced counts as one: after that, the link is lost. */
+const LEAVING_MS = 2 * 60_000;
 
 /** Keeps one WebSocket to /ws open (reconnecting with backoff) and folds events into the query cache. */
 export function useLiveEvents() {
@@ -307,14 +364,25 @@ export function useLiveEvents() {
   useEffect(() => {
     let ws: WebSocket | null = null;
     let timer: number | undefined;
+    let back: number | undefined;
+    let leaving = false;
     let attempt = 0;
+    const left = (why: Leaving | null) => {
+      leaving = why !== null; setLeaving(why);
+      window.clearTimeout(back);
+      if (why) back = window.setTimeout(() => left(null), LEAVING_MS);
+    };
     let stopped = false;
     const connect = () => {
       if (stopped) return;
       setConnection(attempt === 0 ? 'connecting' : 'down');
-      ws = new WebSocket(wsUrl('ws'));
+      let opened = false;
+      ws = openSocket('ws');
       ws.onopen = () => {
+        opened = true;
+        if (attempt > 0) void checkPage();
         attempt = 0;
+        left(null);
         setConnection('open');
         reportNotifier(ws!);
         void qc.invalidateQueries({ queryKey: ['session-messages'] });
@@ -325,18 +393,20 @@ export function useLiveEvents() {
         if (typeof e.data !== 'string') return;
         try {
           const ev = JSON.parse(e.data) as ServerEvent;
-          if (ev.type === 'notify') showNote(ev.data); else applyEvent(qc, ev);
+          if (ev.type === 'notify') showNote(ev.data); else if (ev.type === 'leaving') left(ev.why); else applyEvent(qc, ev);
         } catch { /* ignore malformed frames */ }
       };
       ws.onclose = () => {
         if (stopped) return;
         setConnection('down');
+        // Refused, or the server is away: it says which.
+        if (!opened) { void checkBrowser(); void checkPage(); }
         attempt += 1;
-        timer = window.setTimeout(connect, Math.min(15000, 500 * 2 ** Math.min(attempt, 5)) + Math.random() * 400);
+        timer = window.setTimeout(connect, leaving ? 700 : Math.min(15000, 500 * 2 ** Math.min(attempt, 5)) + Math.random() * 400);
       };
     };
     connect();
     watchNotifier();
-    return () => { stopped = true; window.clearTimeout(timer); ws?.close(); };
+    return () => { stopped = true; window.clearTimeout(timer); window.clearTimeout(back); ws?.close(); };
   }, [qc]);
 }

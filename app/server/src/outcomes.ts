@@ -2,13 +2,13 @@ import type { AutoLook, QueueItem } from '@ws/shared';
 import { db, kv, now } from './db.ts';
 import { changed } from './bus.ts';
 import { config } from './config.ts';
-import { L } from './i18n.ts';
+import { tr } from './i18n.ts';
 import { names } from './slackNames.ts';
 import { run } from './sh.ts';
 import { AUTOPILOT, movedTo, narrow, ruleOfRow, ruleTitle } from './autoRules.ts';
 
 /*
- * What became of a write that went out alone (narrowing).
+ * What became of a write that went out alone.
  *
  * An approval says a write looked right; what happens to it afterwards says whether it was. For 24 hours after a write
  * that an auto rule let through (or would have), LazyWhale looks, with no model, for one of these:
@@ -65,7 +65,7 @@ export async function look(r: Row): Promise<string | null> {
     const own = moves.filter((m) => m.to === to && Math.abs(m.at - at) < 5 * 60_000).pop();
     if (!own) return null;
     const back = moves.find((m) => m.at > own.at && m.from === to && m.to === own.from);
-    return back ? L(`${ticket} 被${back.by ? ` ${back.by} ` : ''}从 ${to} 改回 ${back.to}`, `${ticket} was moved back from ${to} to ${back.to}${back.by ? ` by ${back.by}` : ''}`) : '';
+    return back ? tr('outcomes.wasMovedBackFrom', { ticket, to, to2: back.to, by: back.by ? back.by : '', hasBy: !!back.by }) : '';
   }
   if (r.kind === 'git.push.ticket_branch' || r.kind === 'git.push.branch') {
     const m = /^([^:]+):(.+)$/.exec(r.target ?? '');
@@ -73,20 +73,20 @@ export async function look(r: Row): Promise<string | null> {
     if (!m || !commit) return null;
     const s = await net.compare(m[1]!, commit, m[2]!);
     if (!s) return null;
-    return s === 'behind' || s === 'diverged' ? L(`分支 ${m[2]} 中已没有当时推送的提交 ${commit}（被强制推送覆盖或重置）`, `The branch ${m[2]} no longer holds the pushed commit ${commit} (forced over, or reset)`) : '';
+    return s === 'behind' || s === 'diverged' ? tr('outcomes.theBranchNoLonger', { n: m[2], commit }) : '';
   }
   if (r.kind === 'github.pr.set_reviewers' || r.kind === 'github.pr.ready') {
     const pr = p.repo && p.pr ? await net.pr(String(p.repo), String(p.pr)) : null;
     if (!pr) return null;
-    return pr.state === 'CLOSED' ? L(`${String(p.repo).split('/').pop()}#${p.pr} 未合并就关闭了`, `${String(p.repo).split('/').pop()}#${p.pr} was closed without merging`) : '';
+    return pr.state === 'CLOSED' ? tr('outcomes.wasClosedWithoutMerging', { repo: String(p.repo).split('/').pop(), pr: String(p.pr) }) : '';
   }
   if (r.kind === 'jira.comment') {
     const m = /\/issue\/(\d+)\/comment\/(\d+)/.exec((r.result ?? '').replace(/\\/g, ''));
     if (!m) return null;
     const c = await net.jira<{ created?: string; updated?: string; updateAuthor?: { accountId?: string } }>(`/rest/api/3/issue/${m[1]}/comment/${m[2]}`);
     if (c === null) return null;
-    if (c === 'gone') return L(`${r.target ?? ''} 上的这条评论已被删除`, `The comment on ${r.target ?? 'the ticket'} was deleted`);
-    return c.updated && c.created && c.updated !== c.created && !!config.me.jiraAccountId && c.updateAuthor?.accountId === config.me.jiraAccountId ? L(`${r.target ?? ''} 上的这条评论事后被你修改过`, `You edited the comment on ${r.target ?? 'the ticket'} afterwards`) : '';
+    if (c === 'gone') return tr('outcomes.theCommentOnOther', { target: r.target, hasTarget: r.target != null });
+    return c.updated && c.created && c.updated !== c.created && !!config.me.jiraAccountId && c.updateAuthor?.accountId === config.me.jiraAccountId ? tr('outcomes.youEditedTheComment', { target: r.target, hasTarget: r.target != null }) : '';
   }
   return null;
 }
@@ -101,7 +101,7 @@ function turnOff(r: Pick<Row, 'id' | 'task' | 'summary' | 'granted' | 'follows' 
   if (rule === AUTOPILOT && how === 'outcome') return rule;
   const was = narrow(rule, { at: now(), action: r.id, why, how });
   if (!was) return rule;
-  const title = L(`自动规则「${ruleTitle(rule)}」已自动关闭`, `The auto rule "${ruleTitle(rule)}" was turned off`);
+  const title = tr('outcomes.theAutoRuleWas', { rule: ruleTitle(rule) });
   if (r.task) void import('./tasks.ts').then((t) => t.taskEvent(r.task!, 'action', `${r.id}: ${title}`, why));
   void import('./notify.ts').then((n) => n.desktopNotify({ title, subtitle: r.id, body: why, tag: `auto-narrow-${rule}`, link: { page: 'settings', section: 'auto' } })).catch(() => undefined);
   return rule;
@@ -133,9 +133,9 @@ export async function tick(): Promise<number> {
 /** You say a write should not have gone out alone: kept on the write, and the rule that let it through is turned off. */
 export function markNotAlone(id: string, reason?: string): { ok: boolean; error?: string; rule?: string | null; title?: string | null } {
   const r = db.prepare('SELECT id, task, summary, class, granted, follows, state, executed_at, outcome FROM actions WHERE id = ?').get(id) as (Pick<Row, 'id' | 'task' | 'summary' | 'class' | 'granted' | 'follows' | 'executed_at' | 'outcome'> & { state: string }) | undefined;
-  if (!r) return { ok: false, error: L('没有找到这个操作', 'No such action') };
-  if (r.state !== 'executed' || !(r.granted || r.follows || r.class === 'page.publish')) return { ok: false, error: L(`${id} 不是自动执行的操作`, `${id} did not go out alone`) };
-  const why = reason?.trim() ? L(`你标记了 ${id} 不应该自动执行：${reason.trim()}`, `You marked ${id} as one that should not have gone out alone: ${reason.trim()}`) : L(`你标记了 ${id} 不应该自动执行`, `You marked ${id} as one that should not have gone out alone`);
+  if (!r) return { ok: false, error: tr('common.noSuchAction') };
+  if (r.state !== 'executed' || !(r.granted || r.follows || r.class === 'page.publish')) return { ok: false, error: tr('outcomes.didNotGoOut', { id }) };
+  const why = reason?.trim() ? tr('outcomes.youMarkedAsOne', { id, reason: reason.trim() }) : tr('outcomes.youMarkedAsOneThat', { id });
   save(id, { bad: why, at: now(), final: true, mark: true });
   const rule = turnOff(r, why, 'mark');
   changed('actions'); changed('queue');
@@ -178,5 +178,5 @@ export function lookQueue(): QueueItem[] {
   if (!k || k.seen || !k.ids.length) return [];
   const rows = db.prepare(`SELECT id, task, summary, class, granted, follows, executed_at, outcome FROM actions WHERE id IN (${k.ids.map(() => '?').join(',')}) ORDER BY n DESC`).all(...k.ids) as Pick<Row, 'id' | 'task' | 'summary' | 'class' | 'granted' | 'follows' | 'executed_at' | 'outcome'>[];
   const look: AutoLook = { day: k.day, items: rows.map((r) => { const rule = ruleOfRow(r); return { id: r.id, task: r.task, summary: names(r.summary), rule, ruleTitle: rule ? ruleTitle(rule) : null, at: r.executed_at ?? '', bad: outcomeOf(r)?.bad ?? null }; }) };
-  return [{ id: `look:${k.day}`, kind: 'look', urgency: 3, task: null, title: L(`昨天自动执行的操作，抽查 ${rows.length} 条`, `${rows.length} of the writes that went out alone in the last day`), source: 'LazyWhale', createdAt: k.at ?? now(), meta: { look } }];
+  return [{ id: `look:${k.day}`, kind: 'look', urgency: 3, task: null, title: tr('outcomes.ofTheWritesThat', { n: rows.length }), source: 'LazyWhale', createdAt: k.at ?? now(), meta: { look } }];
 }

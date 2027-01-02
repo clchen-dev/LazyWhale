@@ -7,7 +7,7 @@ import { keptFile } from './conversations.ts';
 import { messagesOf } from './executors.ts';
 
 /*
- * Settings → Conversations: every conversation there is, to find and to read again. It
+ * Settings → Conversations (docs/CONVERSATION-EXPORT.md): every conversation there is, to find and to read again. It
  * reads what is kept (core/conversations.ts, the table `dispatch`) and changes nothing.
  *
  * - A task is one line, also after its clean-up, with all its conversations in the order they were held (a /clear or a

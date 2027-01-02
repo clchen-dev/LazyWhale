@@ -5,21 +5,15 @@
   "type": "module",
   "main": "src/index.ts",
   "engines": {
-    "lazywhale": "^0.1.4"
+    "lazywhale": "^0.1.7"
   },
   "dependencies": {
     "@lazywhale/plugin-sdk": "*"
   },
   "lazywhale": {
     "id": "lazywhale.jira",
-    "displayName": {
-      "en": "Jira",
-      "zh": "Jira"
-    },
-    "description": {
-      "en": "Reads tickets assigned to you, comments on them, and comments that mention you.",
-      "zh": "读取指派给你的工单及其评论，以及提到你的评论。"
-    },
+    "displayName": "%manifest.displayName%",
+    "description": "%manifest.description%",
     "readOnly": true,
     "permissions": [
       "connectors.provide",
@@ -28,8 +22,35 @@
     "contributes": {
       "connectors": [
         {
-          "id": "jira",
-          "title": "Jira"
+          "id": "atlassian",
+          "title": "Atlassian",
+          "category": "work",
+          "signIn": [
+            "claude",
+            "token"
+          ],
+          "parts": [
+            {
+              "id": "jira",
+              "title": "Jira",
+              "reads": [
+                "%manifest.atlassian.parts.jira.reads.1%",
+                "%manifest.atlassian.parts.jira.reads.2%"
+              ],
+              "watch": {
+                "every": [
+                  10,
+                  30
+                ],
+                "offHours": [
+                  30,
+                  60
+                ],
+                "deadline": 300,
+                "unseenSlower": 5
+              }
+            }
+          ]
         }
       ]
     },

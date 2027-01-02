@@ -85,14 +85,16 @@ const dayMatches = (s: CronSpec, d: Date): boolean => {
   return dom && dow;
 };
 
+/** The same local time came an hour earlier already: the clocks went back in between. */
+const secondPass = (d: Date): boolean => new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()).getTime() < d.getTime();
+
 /**
  * The first minute strictly after `after` that the spec matches, in local time; null when there is none within five
  * years. A time that a daylight-saving change skips does not run that day; an hour that repeats runs once.
  */
 export function nextRun(spec: CronSpec, after: Date): Date | null {
-  let d = new Date(after.getTime());
-  d.setSeconds(0, 0);
-  d = new Date(d.getTime() + 60_000);
+  // Counted in real time: setting the local clock would fall back into the first pass of an hour that repeats.
+  let d = new Date(Math.floor(after.getTime() / 60_000) * 60_000 + 60_000);
   const limit = after.getTime() + 5 * 366 * 864e5;
   // Every move goes forward in real time, whatever a daylight-saving change does to the local clock.
   const move = (f: (x: Date) => void) => { const prev = d.getTime(); const x = new Date(prev); f(x); d = x.getTime() > prev ? x : new Date(prev + 60_000); };
@@ -100,7 +102,8 @@ export function nextRun(spec: CronSpec, after: Date): Date | null {
     if (!spec.month.has(d.getMonth() + 1)) { move((x) => { x.setMonth(x.getMonth() + 1, 1); x.setHours(0, 0, 0, 0); }); continue; }
     if (!dayMatches(spec, d)) { move((x) => { x.setDate(x.getDate() + 1); x.setHours(0, 0, 0, 0); }); continue; }
     if (!spec.hour.has(d.getHours())) { move((x) => x.setHours(x.getHours() + 1, 0, 0, 0)); continue; }
-    if (!spec.minute.has(d.getMinutes())) { move((x) => x.setMinutes(x.getMinutes() + 1, 0, 0)); continue; }
+    if (!spec.minute.has(d.getMinutes())) { d = new Date(d.getTime() + 60_000); continue; }
+    if (secondPass(d)) { d = new Date(d.getTime() + 60_000); continue; }
     return d;
   }
   return null;
@@ -115,42 +118,49 @@ export function nextRuns(spec: CronSpec, after: Date, n: number): Date[] {
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
-const ZH_DAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-const EN_DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const list = (xs: string[], and: string) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} ${and} ${xs.at(-1)}`);
-
-/** The schedule in plain words, both languages; the expression itself when it is not one of the common shapes. */
-export function describeCron(expr: string): { en: string; zh: string } {
-  const e = normCron(expr);
+/** What a schedule says, for the page to put in words. `other`: none of the common shapes. */
+export type CronShape =
+  | { kind: 'other'; expr: string } | { kind: 'minute' } | { kind: 'minutes'; n: number } | { kind: 'hour'; minute: number }
+  | { kind: 'day' | 'weekdays' | 'weekends'; times: string[] } | { kind: 'week' | 'month'; days: number[]; times: string[] };
+export function cronShape(expr: string): CronShape {
+  const e = normCron(expr), other: CronShape = { kind: 'other', expr: e };
   const p = parseCron(e);
-  if (!p.ok) return { en: e, zh: e };
+  if (!p.ok) return other;
   const s = p.spec;
   const [mi, ho, dm, mo, dw] = e.split(' ') as [string, string, string, string, string];
   const sorted = (x: ReadonlySet<number>) => [...x].sort((a, b) => a - b);
-  const allMonths = mo === '*';
   // Every n minutes / every hour.
-  if (ho === '*' && dm === '*' && allMonths && dw === '*') {
+  if (ho === '*' && dm === '*' && mo === '*' && dw === '*') {
     const step = /^\*\/(\d+)$/.exec(mi);
-    if (mi === '*') return { en: 'Every minute', zh: '每分钟' };
-    if (step) return { en: `Every ${step[1]} minutes`, zh: `每 ${step[1]} 分钟` };
-    if (s.minute.size === 1) return { en: `Every hour at :${pad(sorted(s.minute)[0]!)}`, zh: `每小时的第 ${sorted(s.minute)[0]} 分` };
-    return { en: e, zh: e };
+    if (mi === '*') return { kind: 'minute' };
+    if (step) return { kind: 'minutes', n: Number(step[1]) };
+    return s.minute.size === 1 ? { kind: 'hour', minute: sorted(s.minute)[0]! } : other;
   }
   // Fixed times of day.
-  if (s.minute.size > 4 || s.hour.size > 6 || s.minute.size * s.hour.size > 6 || !allMonths) return { en: e, zh: e };
+  if (s.minute.size > 4 || s.hour.size > 6 || s.minute.size * s.hour.size > 6 || mo !== '*') return other;
   const times = sorted(s.hour).flatMap((h) => sorted(s.minute).map((m) => `${pad(h)}:${pad(m)}`));
-  const at = { en: list(times, 'and'), zh: times.join('、') };
-  if (dm === '*' && dw === '*') return { en: `Every day at ${at.en}`, zh: `每天 ${at.zh}` };
+  if (dm === '*' && dw === '*') return { kind: 'day', times };
   if (dm === '*') {
-    const days = sorted(s.dow);
-    const key = days.join(',');
-    if (key === '1,2,3,4,5') return { en: `Weekdays at ${at.en}`, zh: `工作日 ${at.zh}` };
-    if (key === '0,6') return { en: `Weekends at ${at.en}`, zh: `周末 ${at.zh}` };
-    return { en: `Every ${list(days.map((d) => EN_DAYS[d]!), 'and')} at ${at.en}`, zh: `每${days.map((d) => ZH_DAYS[d]!).join('、')} ${at.zh}` };
+    const days = sorted(s.dow), key = days.join(',');
+    return key === '1,2,3,4,5' ? { kind: 'weekdays', times } : key === '0,6' ? { kind: 'weekends', times } : { kind: 'week', days, times };
   }
-  if (dw === '*' && s.dom.size <= 3) {
-    const days = sorted(s.dom);
-    return { en: `Day ${list(days.map(String), 'and')} of every month at ${at.en}`, zh: `每月 ${days.join('、')} 号 ${at.zh}` };
+  if (dw === '*' && s.dom.size <= 3) return { kind: 'month', days: sorted(s.dom), times };
+  return other;
+}
+
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+/** The same in English, for the sessions that are told about a schedule; the page has its own words (Cron.tsx). */
+export function describeCron(expr: string): string {
+  const c = cronShape(expr), list = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
+  switch (c.kind) {
+    case 'other': return c.expr;
+    case 'minute': return 'Every minute';
+    case 'minutes': return `Every ${c.n} minutes`;
+    case 'hour': return `Every hour at :${pad(c.minute)}`;
+    case 'day': return `Every day at ${list(c.times)}`;
+    case 'weekdays': return `Weekdays at ${list(c.times)}`;
+    case 'weekends': return `Weekends at ${list(c.times)}`;
+    case 'week': return `Every ${list(c.days.map((d) => DAY_NAMES[d]!))} at ${list(c.times)}`;
+    case 'month': return `Day ${list(c.days.map(String))} of every month at ${list(c.times)}`;
   }
-  return { en: e, zh: e };
 }

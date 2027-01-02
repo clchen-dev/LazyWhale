@@ -10,6 +10,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { ACTIONS, LEGACY, PROPOSABLE } from './core/actions.ts';
+import { inSteps } from './core/longWait.ts';
 
 /** The classes a session may propose, each with what it means (an older name such as slack.post is still accepted). */
 const CLASS_HELP = `What it is, by what it does, not by the system: ${PROPOSABLE.map((c) => `${c} = ${ACTIONS[c].label}`).join('; ')}. A push, a review or a ticket comment has the same class whatever system it goes to.`;
@@ -23,17 +24,22 @@ const ME = process.env.LAZYWHALE_ME || 'the user';
 const SESSION = process.env.LAZYWHALE_SESSION || null;
 const secret = () => readFileSync(join(DATA, 'hook-secret'), 'utf8').trim();
 
-async function call<T>(path: string, body: Record<string, unknown>, timeoutMs = 30_000): Promise<T> {
+async function call<T>(path: string, body: Record<string, unknown>, timeoutMs = 30_000, stop?: AbortSignal): Promise<T> {
   const res = await fetch(BASE + path, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-ws-secret': secret() },
     body: JSON.stringify({ task: TASK, session: SESSION, cwd: process.cwd(), ...body }),
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: stop ? AbortSignal.any([stop, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
   });
   const json = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) throw new Error(json.error ?? `LazyWhale answered ${res.status}`);
   return json;
 }
+
+interface Asked { id?: string; status: string; answer: string | null }
+/** Waits for the answer to a question; stops when the agent no longer waits for this tool. */
+const answerTo = (id: string, seconds: number, stop?: AbortSignal) =>
+  inSteps(seconds, (s) => call<Asked>('/api/mcp/answer', { id, waitSeconds: s }, (s + 30) * 1000, stop), (r) => r.status !== 'open');
 
 const text = (s: string) => ({ content: [{ type: 'text' as const, text: s }] });
 const fail = (e: unknown) => ({ ...text(`LazyWhale error: ${(e as Error).message}`), isError: true });
@@ -64,12 +70,12 @@ const server = new McpServer({ name: 'lazywhale', version: '1.0.0' }, {
 - ask_user: decisions that are their. Prefer wait_seconds 0 and keep working; the answer is typed into this session when it comes.
 - report_progress: each milestone, with the next step and who owns it.
 - add_evidence: every link, query, number or log line you rely on.
+- show_page: every report, comparison or draft ${ME} should look at is a local web page unless they ask for something else. Make one .html file with what it needs beside it, in a folder of its own, then call this: LazyWhale keeps it, lists it on the task's overview and opens it in their browser. Publish a page on the internet only when ${ME} asks for that.
 - request_resource: anything you start or create outside your task folder (a server, a port, a folder), so teardown releases it.
 - action_done: after an approved step the gate cannot see (a land job or a click in a browser), with its outcome; without it LazyWhale cannot tell the step was done. One outward write per command: never chain two (two gh pr review, a push and a gh pr create) in one line.
 - withdraw_action: an action you no longer want sent. To change one, make the call again with the new content (it replaces the old card).
 - report_done: when the goal is met. If your part is done but the work behind it is not (the ticket still needs a step, by you or anyone), say what is left in the left field: the task then stays open instead of being cleaned up, and LazyWhale wakes you to look at it again (say when with check_in_hours).
 - follow_up: when the task waits on someone or something, say when to look again and what it waits for; LazyWhale wakes you then. In follow_up and in report_done with left, set on_user: true when the step that is left is the user's own (then it shows as a card on their waiting page and is not chased), false when it is anyone or anything else. A task that waits for nothing must not be left asleep: report it done. LazyWhale ends a task whose tickets and PRs have all ended, or that sleeps with nothing named to wait for, and the user can reopen a cleaned-up task.
-- set_release_lines: for a ticket that ships on several release lines, which lines need a PR and which you skipped and why.
 - report_test_result: the AI tester's run on the ticket (running, then its verdict), shown on the overview.${pluginTools.filter((t) => t.instruction).map((t) => `\n- ${t.instruction}`).join('')}`),
 });
 // Every tool is registered as usual; at the end those of plugins that are not running are disabled (not listed, not callable).
@@ -212,11 +218,12 @@ server.registerTool('ask_user', {
     blocking: z.boolean().default(true).describe('true if your work is stopped until they answer.'),
     wait_seconds: z.number().int().min(0).max(3000).default(0),
   },
-}, async (a) => {
+}, async (a, { signal }) => {
   try {
     const fp = firstPerson(a.question, a.detail, ...(a.options?.flatMap((o) => [o.label, o.description]) ?? []));
     if (fp) return fail(new Error(`First person in the question ("${fp}"). ${WHO}`));
-    const r = await call<{ id: string; answer: string | null }>('/api/mcp/ask', { question: a.question, detail: a.detail, options: a.options, blocking: a.blocking, waitSeconds: a.wait_seconds }, (a.wait_seconds + 30) * 1000);
+    const { id } = await call<{ id: string }>('/api/mcp/ask', { question: a.question, detail: a.detail, options: a.options, blocking: a.blocking });
+    const r = { id, answer: a.wait_seconds ? (await answerTo(id, a.wait_seconds, signal)).answer : null };
     return text(r.answer !== null ? `${ME} answered: ${r.answer}` : `No answer yet (id ${r.id}). Carry on with work that doesn't depend on it; the answer will be typed into this session.`);
   } catch (e) { return fail(e); }
 });
@@ -225,10 +232,11 @@ server.registerTool('get_answer', {
   title: 'Get the answer to an earlier question',
   description: 'Check (and optionally wait for) the answer to a question asked with ask_user.',
   inputSchema: { id: z.string(), wait_seconds: z.number().int().min(0).max(3000).default(0) },
-}, async (a) => {
+}, async (a, { signal }) => {
   try {
-    const r = await call<{ status: string; answer: string | null }>('/api/mcp/answer', { id: a.id, waitSeconds: a.wait_seconds }, (a.wait_seconds + 30) * 1000);
-    return text(r.answer ? `${ME} answered: ${r.answer}` : r.status === 'dismissed' ? 'They dismissed the question.' : 'Still waiting.');
+    const r = await answerTo(a.id, a.wait_seconds, signal);
+    return text(r.status === 'dismissed' ? 'They dismissed the question.' : r.status === 'ignored' ? 'They set the question aside without answering; they may have told you directly in the session.'
+      : r.status === 'withdrawn' ? 'The question was withdrawn.' : r.status === 'unknown' ? `No question ${a.id} of this task.` : r.answer ? `${ME} answered: ${r.answer}` : 'Still waiting.');
   } catch (e) { return fail(e); }
 });
 
@@ -258,6 +266,17 @@ server.registerTool('add_evidence', {
   },
 }, async (a) => {
   try { await call('/api/mcp/event', { kind: 'evidence', tag: a.kind, title: a.title, url: a.url, text: a.text }); return text('Added.'); } catch (e) { return fail(e); }
+});
+
+server.registerTool('show_page', {
+  title: 'Show a page',
+  description: `Show ${ME} a web page you made: LazyWhale keeps it with everything in its folder, lists it on the task's overview and opens it in their browser. Call it when the page is finished, and again after a change they should see.`,
+  inputSchema: { path: z.string().describe("The .html file, in the task's folder. Give it a folder of its own (index.html, with its images beside it) and a <title> that says what it is.") },
+}, async (a) => {
+  try {
+    const r = await call<{ path: string; opened: boolean }>('/api/mcp/page', { path: a.path });
+    return text(`${r.opened ? `Opened in ${ME}'s browser` : `On the task's overview; ${ME} opens it there`}. Kept at ${r.path}`);
+  } catch (e) { return fail(e); }
 });
 
 server.registerTool('request_resource', {
@@ -325,22 +344,31 @@ server.registerTool('get_task', {
 
 for (const [name, tool] of registered) if (offTools.has(name)) tool.disable();
 
-// The tools the user added on the Connections page (core/addedTools.ts). They keep their own JSON schema and get the
+// The tools the user added on the Connectors page (core/addedTools.ts). They keep their own JSON schema and get the
 // arguments as given, so they are answered beside the registered ones, not registered.
 interface AddedDef { name: string; description: string; inputSchema: { type: 'object' } }
-const added = await call<AddedDef[]>('/api/mcp/added', {}, 5000).then((l) => (Array.isArray(l) ? l : []), (): AddedDef[] => []);
-if (added.length) {
-  type Handler = (req: unknown, extra: unknown) => Promise<unknown>;
-  const own = (server.server as unknown as { _requestHandlers: Map<string, Handler> })._requestHandlers;
-  const list = own.get('tools/list')!, run = own.get('tools/call')!;
-  const names = new Set(added.map((t) => t.name));
-  server.server.setRequestHandler(ListToolsRequestSchema, async (req, extra) => {
-    const r = await list(req, extra) as { tools: AddedDef[] };
-    return { ...r, tools: [...r.tools, ...added.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }))] };
-  });
-  server.server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
-    if (!names.has(req.params.name)) return await run(req, extra) as CallToolResult;
-    try { return await call<CallToolResult>('/api/mcp/added-call', { name: req.params.name, args: req.params.arguments ?? {} }, 200_000); } catch (e) { return fail(e); }
-  });
-}
+interface Added { stamp: string; tools: AddedDef[] }
+let added: Added = { stamp: '', tools: [] };
+const ask = (ms: number) => call<Added>('/api/mcp/added-wait', { seen: added.stamp }, ms).then((r) => { if (typeof r.stamp === 'string' && Array.isArray(r.tools)) added = r; });
+await ask(5000).catch(() => undefined);
+type Handler = (req: unknown, extra: unknown) => Promise<unknown>;
+const own = (server.server as unknown as { _requestHandlers: Map<string, Handler> })._requestHandlers;
+const list = own.get('tools/list')!, run = own.get('tools/call')!;
+server.server.setRequestHandler(ListToolsRequestSchema, async (req, extra) => {
+  const r = await list(req, extra) as { tools: AddedDef[] };
+  return { ...r, tools: [...r.tools, ...added.tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }))] };
+});
+server.server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
+  // Also one that was taken away meanwhile: LazyWhale says why.
+  if (!req.params.name.startsWith('added__')) return await run(req, extra) as CallToolResult;
+  try { return await call<CallToolResult>('/api/mcp/added-call', { name: req.params.name, args: req.params.arguments ?? {} }, 200_000); } catch (e) { return fail(e); }
+});
+// The session ends this program by closing its input; the wait below would keep it alive.
+for (const e of ['end', 'close'] as const) process.stdin.on(e, () => process.exit(0));
 await server.connect(new StdioServerTransport());
+// LazyWhale answers when the tools changed, or after 25 seconds. It may be away for a while (an update).
+for (;;) {
+  const was = added.stamp;
+  try { await ask(60_000); } catch { await new Promise((r) => setTimeout(r, 5000)); continue; }
+  if (added.stamp !== was) await server.server.sendToolListChanged().catch(() => undefined);
+}

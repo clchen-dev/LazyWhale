@@ -16,10 +16,13 @@ import { toast } from '../store';
 import { getDraft, setDraft } from './drafts';
 import { tr } from './i18n';
 import { isLetGo, isShortcut, keyWords } from './shortcuts';
+import { composing } from './composing';
 
-export type VoiceState = 'idle' | 'starting' | 'recording' | 'transcribing' | 'polishing' | 'ready' | 'error';
+export type VoiceState = 'idle' | 'setup' | 'starting' | 'recording' | 'transcribing' | 'polishing' | 'ready' | 'error';
 export interface VoiceSnap {
   state: VoiceState;
+  /** The talk key is held down: letting go of it ends the recording. */
+  held: boolean;
   seconds: number;
   /** The last BARS loudness readings, 0..1, oldest first. */
   levels: number[];
@@ -45,17 +48,17 @@ const BARS = 32;
 const MAX_SECONDS = 300;
 /** A recording whose loudest moment stays below this (RMS) is silence: nothing is sent. */
 const SILENT = 0.012;
-const IDLE: VoiceSnap = { state: 'idle', seconds: 0, levels: Array(BARS).fill(0), raw: '', text: '', useRaw: false, edited: null, note: null, fallback: null, polished: false, canRetry: false };
+const IDLE: VoiceSnap = { state: 'idle', held: false, seconds: 0, levels: Array(BARS).fill(0), raw: '', text: '', useRaw: false, edited: null, note: null, fallback: null, polished: false, canRetry: false };
 
 /** The task the page shows (/task/<id>): the server uses its title and goal as context. */
 const pageTask = () => taskOfPath(window.location.pathname);
 
 function micError(e: unknown): string {
   const name = (e as { name?: string })?.name;
-  if (name === 'NotAllowedError' || name === 'SecurityError') return tr('浏览器未获准使用麦克风：点击地址栏左侧的图标，允许麦克风后再试', 'The browser blocked the microphone: allow it from the icon left of the address bar, then try again');
-  if (name === 'NotFoundError' || name === 'OverconstrainedError') return tr('没有找到麦克风', 'No microphone found');
-  if (name === 'NotReadableError') return tr('麦克风正被其他程序占用', 'Another app is holding the microphone');
-  return tr(`无法打开麦克风：${errorText(e)}`, `Could not open the microphone: ${errorText(e)}`);
+  if (name === 'NotAllowedError' || name === 'SecurityError') return tr('voice.theBrowserBlockedThe');
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return tr('voice.noMicrophoneFound');
+  if (name === 'NotReadableError') return tr('voice.anotherAppIsHolding');
+  return tr('voice.couldNotOpenThe', { error: errorText(e) });
 }
 
 /** `hidden`: the page was in the background at some point, when the meter runs too rarely to judge silence. */
@@ -128,7 +131,7 @@ export class VoiceController {
   /** A result that is ready while no box shows it goes into the box's draft (the terminal keeps it in its panel). */
   private deliver() {
     if (this.mounts || !this.draft || this.snap.state !== 'ready') return;
-    if (this.insert()) toast(tr('语音识别完成：文字已放进你开始说话的那个输入框', 'Your dictation is ready: it is in the box you started it from, waiting there'));
+    if (this.insert()) toast(tr('voice.yourDictationIsReady'));
   }
 
   /** An idle controller no box shows is dropped from the list; the next box with its key makes a new one. */
@@ -143,26 +146,32 @@ export class VoiceController {
   /** The mic button and the talk key: start; stop and recognize; or, with a result waiting, insert it and record more. */
   toggle = () => {
     const s = this.snap.state;
-    if (s === 'idle' || s === 'error') void this.start();
+    if (s === 'idle' || s === 'error' || s === 'setup') void this.start();
     else if (s === 'starting') this.cancel();
     else if (s === 'recording') void this.stop();
     else if (s === 'ready' && this.insert()) void this.start();
   };
+
+  /** The same with the talk key, which stays down while you talk. */
+  hold = () => { this.toggle(); if (this.snap.state === 'starting') this.set({ held: true }); };
 
   setUseRaw = (useRaw: boolean) => this.set({ useRaw, edited: null });
   /** The text as you corrected it in the panel (a ready result only); null goes back to the recognized text. */
   setEdited = (edited: string | null) => { if (this.snap.state === 'ready') this.set({ edited }); };
 
   async start() {
-    // One microphone: another recording stops. A result waiting in another box stays there.
+    // One microphone: another recording ends and is recognized. A result waiting in another box stays there.
     const other = active !== this ? active : null;
-    if (other && (other.get().state === 'starting' || other.get().state === 'recording')) other.cancel();
+    if (other && other.get().state === 'starting') other.cancel();
+    else if (other?.get().state === 'recording') void other.stop(); // what was said there goes into its own box
     active = this;
     clearTimeout(this.errTimer);
     this.abort?.abort();
     this.task = pageTask();
     this.set({ ...IDLE, state: 'starting' });
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') return this.fail(tr('这个页面无法使用麦克风：请改用 http://localhost:8860 打开', 'This page cannot reach the microphone: open it at http://localhost:8860'));
+    // A browser gives the microphone only to https and localhost: the panel sets that address up and goes there.
+    if (!window.isSecureContext) { this.release(); return this.set({ ...IDLE, state: 'setup' }); }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') return this.fail(tr('voice.thisPageCannotReach'));
     // Made before the permission prompt, while the click still counts as a user gesture; made after, it can start suspended.
     const ctx = new AudioContext();
     const st = await readStatus();
@@ -172,11 +181,11 @@ export class VoiceController {
       if (st.downloads) {
         statusAt = 0;
         const { state, percent, error } = (await api.voiceWarm().catch(() => null))?.install ?? st.qwen.install;
-        if (state === 'failed') return this.fail(tr(`语音模型下载失败：${error}。可以在 设置 → 语音输入 中重试`, `The speech model download failed: ${error}. Try again in Settings → Voice input`));
-        if (st.qwen.install.state === 'running') return this.fail(tr(`语音模型正在下载（${percent}%），完成后即可说话`, `The speech model is still downloading (${percent}%); you can talk once it is there`));
-        return this.fail(tr('LazyWhale 开始下载语音模型（约 2.7 GB），请几分钟后再试', 'LazyWhale is downloading the speech model now (about 2.7 GB); press again in a few minutes'));
+        if (state === 'failed') return this.fail(tr('voice.theSpeechModelDownload', { error }));
+        if (st.qwen.install.state === 'running') return this.fail(tr('voice.theSpeechModelIs', { percent }));
+        return this.fail(tr('voice.lazywhaleIsDownloadingThe'));
       }
-      return this.fail(st.enabled ? tr(`语音输入还缺少：${st.missing.join('；')}`, `Voice input is missing: ${st.missing.join('; ')}`) : tr('语音输入已关闭（voice.enabled）', 'Voice input is off (voice.enabled)'));
+      return this.fail(st.enabled ? tr('voice.voiceInputIsMissing', { missing: st.missing.join(tr('common.semicolon')) }) : tr('voice.voiceInputIsOff'));
     }
     if (this.snap.state !== 'starting' || active !== this) { void ctx.close(); return; }
     void api.voiceWarm().catch(() => undefined);
@@ -234,7 +243,7 @@ export class VoiceController {
     const type = r.recorder.mimeType || 'audio/webm';
     const heard = r.ctx.state !== 'running' || r.hidden || r.peak >= SILENT;
     this.release();
-    if (!heard) return this.fail(tr('没有听到声音：请检查麦克风是否静音', 'Heard nothing: check that the microphone is not muted'));
+    if (!heard) return this.fail(tr('voice.heardNothingCheckThat'));
     this.audio = { blob: new Blob(r.chunks, { type }), task: this.task, id: null };
     await this.recognize(true);
   }
@@ -273,17 +282,17 @@ export class VoiceController {
       return this.failKeep(errorText(e));
     }
     if (ac.signal.aborted || this.audio !== a) return;
-    if (!raw) return this.failKeep(tr('没听清，可以再说一次，或点「重试」重新识别', 'Could not make out any words. Try again, or press Retry to recognize it once more'));
+    if (!raw) return this.failKeep(tr('voice.couldNotMakeOut'));
     this.set({ state: polish ? 'polishing' : 'ready', raw, text: raw, fallback, polished: polish });
     if (!polish) return this.deliver();
     try {
       const text = (await api.voicePolish(raw, a.task, this.target, ac.signal, a.id ?? undefined)).text.trim();
       if (ac.signal.aborted) return;
-      if (!text) return this.fail(tr('只听到杂音，没有需要输入的内容', 'Only noise, nothing to type'));
+      if (!text) return this.fail(tr('voice.onlyNoiseNothingTo'));
       this.set({ state: 'ready', text });
     } catch (e) {
       if (ac.signal.aborted) return;
-      this.set({ state: 'ready', text: raw, note: tr(`优化失败，下面是原文：${errorText(e)}`, `Could not clean it up; this is what was heard: ${errorText(e)}`) });
+      this.set({ state: 'ready', text: raw, note: tr('voice.couldNotCleanIt', { error: errorText(e) }) });
     }
     this.deliver();
   }
@@ -302,7 +311,7 @@ export class VoiceController {
     if (s.state !== 'ready' && s.state !== 'polishing') return false;
     const t = (s.state === 'ready' && s.edited != null && which !== 'raw' ? s.edited : which === 'raw' || s.state === 'polishing' || s.useRaw ? s.raw : s.text).trim();
     if (t && (this.insertFn ?? this.toDraft)(t) === false) {
-      this.set({ note: tr('终端未连接，文字仍保留在这里：连接后再点「插入」', 'The terminal is not connected; the text stays here. Press Insert again once it reconnects.') });
+      this.set({ note: tr('voice.theTerminalIsNot') });
       return false;
     }
     // Your own correction went in: the server keeps it, and the dictionary learns the mishearing it fixed, compared
@@ -328,7 +337,7 @@ export class VoiceController {
     this.release();
     this.set({ ...IDLE, state: 'error', note });
     clearTimeout(this.errTimer);
-    this.errTimer = setTimeout(() => { if (this.snap.state === 'error') this.reset(); }, 6000);
+    this.errTimer = setTimeout(() => { if (this.snap.state === 'error') this.reset(); }, Math.max(6000, note.length * 80)); // long enough to read
   }
 
   private release() {
@@ -399,8 +408,8 @@ function installKeys() {
   let held: VoiceController | null = null;
   /** The talk key is down. */
   let down = false;
-  /** Another key or a click while the key is down: it was a shortcut, not talk. */
-  const notTalk = () => { down = false; clearTimeout(wait); if (held) { held.cancel(); held = null; } };
+  /** Another key or a click while the key is down: a shortcut, unless you have been talking for a while, which is then recognized. */
+  const notTalk = () => { if (held && held.get().state === 'recording' && held.get().seconds >= 1) return letGo(); down = false; clearTimeout(wait); if (held) { held.cancel(); held = null; } };
   const letGo = () => {
     down = false;
     clearTimeout(wait);
@@ -419,9 +428,9 @@ function installKeys() {
       clearTimeout(wait);
       wait = setTimeout(() => {
         const c = pick();
-        if (!c) { toast(tr(`请先点击要输入的位置，再按住${TALK_KEY()}说话`, `Click the box you want to type into, then hold ${TALK_KEY()} to talk`)); return; }
+        if (!c) { toast(tr('voice.clickTheBoxYou', { talk_key: TALK_KEY() })); return; }
         if (!['idle', 'error', 'ready'].includes(c.get().state)) return;
-        c.toggle();
+        c.hold();
         held = c;
       }, HOLD_MS);
       return;
@@ -439,7 +448,7 @@ function installKeys() {
     if (!here) return;
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); c.cancel(); return; }
     // A focused button in the panel keeps its own Enter.
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && c.get().state === 'ready' && !(inPanel && f?.tagName === 'BUTTON')) {
+    if (e.key === 'Enter' && !e.shiftKey && !composing(e) && c.get().state === 'ready' && !(inPanel && f?.tagName === 'BUTTON')) {
       e.preventDefault();
       e.stopPropagation();
       c.insert();

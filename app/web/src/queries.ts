@@ -65,7 +65,7 @@ export function useResolve() {
     mutationFn: (v: { id: string; optionId?: string; text?: string; done?: string; always?: boolean }) => api.resolve(v.id, { optionId: v.optionId, text: v.text, always: v.always }),
     onMutate: (v) => hideItem(v.id),
     onSuccess: (_d, v) => { if (v.done) toast(v.done); },
-    onError: (err, v) => { unhideItem(v.id); toast(tr(`发送失败：${errorText(err)}`, `Not sent: ${errorText(err)}`), true); },
+    onError: (err, v) => { unhideItem(v.id); toast(tr('queries.notSent', { err: errorText(err) }), true); },
   });
 }
 
@@ -73,10 +73,10 @@ export function useResolve() {
 /** Pick an option of an action's choice: the sending option approves it, the others send the session back. */
 export function useChoose() {
   return useMutation({
-    mutationFn: (v: { id: string; option: number; label: string }) => api.choose(v.id, v.option),
+    mutationFn: (v: { id: string; option: number; label: string; editedPayload?: string; anyway?: boolean }) => api.choose(v.id, v.option, { editedPayload: v.editedPayload, anyway: v.anyway }),
     onMutate: (v) => hideItem(`action:${v.id}`),
-    onSuccess: (_d, v) => toast(tr(`已选择：${v.label}`, `Chose: ${v.label}`)),
-    onError: (err, v) => { unhideItem(`action:${v.id}`); toast(tr(`操作失败：${errorText(err)}`, `Failed: ${errorText(err)}`), true); },
+    onSuccess: (_d, v) => toast(tr('queries.chose', { label: v.label })),
+    onError: (err, v) => { unhideItem(`action:${v.id}`); toast(tr('queries.failed', { err: errorText(err) }), true); },
   });
 }
 
@@ -85,18 +85,18 @@ export function useIgnore() {
   return useMutation({
     mutationFn: (id: string) => api.ignore(id),
     onMutate: (id) => hideItem(id),
-    onSuccess: () => toast(tr('已忽略，Agent 不会收到任何通知', 'Ignored; the session receives nothing')),
-    onError: (err, id) => { unhideItem(id); toast(tr(`操作失败：${errorText(err)}`, `Failed: ${errorText(err)}`), true); },
+    onSuccess: () => toast(tr('queries.ignoredTheSessionReceives')),
+    onError: (err, id) => { unhideItem(id); toast(tr('queries.failed', { err: errorText(err) }), true); },
   });
 }
 
 export function useDecide() {
   return useMutation({
-    mutationFn: (v: { id: string; decision: 'approve' | 'reject'; editedPayload?: string; reason?: string; always?: boolean }) =>
-      api.decide(v.id, v.decision, { editedPayload: v.editedPayload, reason: v.reason, always: v.always }),
+    mutationFn: (v: { id: string; decision: 'approve' | 'reject'; editedPayload?: string; reason?: string; always?: boolean; site?: boolean; anyway?: boolean }) =>
+      api.decide(v.id, v.decision, { editedPayload: v.editedPayload, reason: v.reason, always: v.always, site: v.site, anyway: v.anyway }),
     onMutate: (v) => hideItem(`action:${v.id}`),
-    onSuccess: (_d, v) => toast(v.always ? tr(`已${v.decision === 'approve' ? '批准' : '拒绝'} ${v.id}；你写的内容会写入记忆`, `${v.id} ${v.decision === 'approve' ? 'approved' : 'rejected'}; what you wrote goes to memory`) : v.decision === 'approve' ? tr(`已批准 ${v.id}，Agent 会重新执行`, `${v.id} approved; the session will run it again`) : tr(`已拒绝 ${v.id}`, `${v.id} rejected`)),
-    onError: (err, v) => { unhideItem(`action:${v.id}`); toast(tr(`操作失败：${errorText(err)}`, `Failed: ${errorText(err)}`), true); },
+    onSuccess: (_d, v) => toast(v.always ? tr('queries.yesOtherWhatYou', { id: v.id, approve: v.decision === 'approve' }) : v.decision === 'approve' ? tr('queries.approvedTheSessionWill', { id: v.id }) : tr('common.rejected2', { id: v.id })),
+    onError: (err, v) => { unhideItem(`action:${v.id}`); toast(tr('queries.failed', { err: errorText(err) }), true); },
   });
 }
 

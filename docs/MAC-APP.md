@@ -5,7 +5,7 @@ tested; the [usual install](INSTALL.md) stays the recommended one.
 
 ## Install
 
-1. Download the `.dmg` from [Releases](https://github.com/clchen-dev/LazyWhale/releases): `macos-arm64` for a Mac with an Apple chip, `macos-x64` for Intel. macOS 13 or newer.
+1. Download the `.dmg` of the release marked **Latest** from [Releases](https://github.com/clchen-dev/LazyWhale/releases) (a **Pre-release** is a test version): `macos-arm64` for a Mac with an Apple chip, `macos-x64` for Intel. macOS 13 or newer.
 2. Open it and drag LazyWhale onto Applications.
 3. Open LazyWhale. macOS stops it, because it is not signed with an Apple developer account. Close the message, then press
    **Open Anyway** in System Settings → Privacy & Security.
@@ -18,8 +18,12 @@ Tasks need Claude Code or Codex on this Mac, signed in. The app does not install
   not stop or update yours.
 - Closing the window keeps LazyWhale running; the Dock icon brings it back. Quitting stops LazyWhale; tasks that are
   running go on and are picked up when you open it again.
-- **Update:** LazyWhale menu → Check for Updates… fetches the newest release, checks it against its checksum and starts it. If
-  it does not start, the version before comes back. This works once the repository is public.
+- **Update:** LazyWhale menu → Check for Updates… fetches the newest stable version, checks that the maker of this app signed it
+  ("Signing" below) and starts it. If anything is wrong with it, nothing changes; if it does not start, the version before
+  comes back. An update replaces what runs inside the app. When the app around it is newer too, the message says so:
+  download it then and drag it onto Applications.
+- **Test versions:** with LazyWhale menu → Get Test Versions on, Check for Updates… fetches the newest version of all, test
+  versions included. Turned off again, the app stays on the version it has until a newer stable one is out: it never goes back.
 - **Your own code:** Version → My Own Folder… runs a checkout of yours (after `npm install` and `npm run build` in its `app/`)
   with the app's Node and tmux. Version → Released Version goes back.
 - Your data and settings are where they always are (`~/.local/state/lazywhale`, `~/.config/lazywhale`). The app keeps its
@@ -33,11 +37,12 @@ Tasks need Claude Code or Codex on this Mac, signed in. The app does not install
 |---|---|
 | A push to a pull request | Nothing |
 | A comment `/ci` on a pull request, by someone with write access | Typecheck, page build and tests (`checks.yml`, `scripts/ci.sh`); the result shows as `checks` on the commit that was tested. Ask for it when the pull request is ready: a later push needs a new `/ci` |
-| A merge to `main` | A release for both chips, by itself; installed apps update to it |
+| A merge to `main` | The same checks, then a test version for both chips, by itself: a release marked Pre-release. Only apps with Get Test Versions on update to it. If a check, a build or the signing fails, there is no release |
+| Actions → **Stable version** → Run workflow, with a test version's number | That test version becomes the stable one (`stable.yml`): GitHub's latest release, which every app updates to and the website offers. The files stay the same ones, nothing is built again. It refuses a version that is older than the stable one or whose files are not the signed ones |
 
 A version is the day (UTC) and which build of that day it is: `20270101.1`, then `20270101.2`. A file is
 named `LazyWhale-<version>-<system>-<chip>`, such as `LazyWhale-20270101.1-macos-arm64.dmg`; only macOS is built so far. The app
-updates itself from the same `.dmg`, checked against the checksum GitHub lists for it.
+updates itself from the same `.dmg`.
 
 To try the app from a branch, build it on your own Mac, with Rust installed:
 
@@ -49,3 +54,44 @@ scripts/mac-app.sh 20270101.1 out
 The script checks its own work: the engine has to start with nothing but its own folder, and the app has to open the page.
 `app/mac/src/main.rs` is the app. What it takes from outside (Node, tmux and its libraries) has a fixed version and checksum
 at the top of the script.
+
+## Signing
+
+Two signatures, for two questions.
+
+**Is this update from the maker of the app?** Each release's notes end with a line that `scripts/sign-release.mjs` writes: the
+version, both files with their SHA-256, and an Ed25519 signature over that. The app has the public half of the key inside
+(`app/mac/update-key.txt`) and takes an update only when the signature, the version, the file for this chip and the sum all
+match, the app in the image is whole and is LazyWhale, and its engine says the same version. Someone who can change a release on
+GitHub, sums included, cannot make an app take it without the private key.
+
+- The private key is the secret `UPDATE_SIGNING_KEY` of the GitHub environment `release`. Keep a second copy somewhere safe:
+  without it no installed app can be updated, only downloaded again. `scripts/sign-release.mjs key <file>` makes a new pair.
+- Apps from before 20270101.2 only compared GitHub's checksum and do not know the key. Download the app once more instead of
+  updating those.
+- Count `app/mac/shell.txt` up when something in `app/mac` changes that an update of the engine does not bring.
+
+**Does macOS open it without a warning?** Only when Apple knows who made it. That needs a paid Apple Developer account, and
+is off until it is set up; releases are then signed "ad hoc" and say how to open them. To turn it on, add to the environment
+`release`:
+
+| Kind | Name | What |
+|---|---|---|
+| Variable of the repository | `APPLE_SIGN_ID` | `Developer ID Application: <name> (<team>)`; this turns it on |
+| Secret | `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD` | The certificate with its key, exported as .p12, in base64, and its password |
+| Secret | `APPLE_API_KEY`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | A key of App Store Connect (.p8, as text) that may notarize |
+
+Then every program inside is signed with the Developer ID, and `scripts/mac-notarize.sh` has Apple check both images and the
+programs inside the engine. Only files Apple accepted are released, and their sums are signed after Apple's ticket is stapled
+on. If Apple takes too long, "Re-run failed jobs" asks about the same submission instead of sending the files again. The app
+then also takes only updates of the same Apple team. All of this has run only against a stand-in for Apple's service so far.
+
+Every build runs under macOS' hardened runtime, with or without the account. What it lifts is in `app/mac/signing`: the
+microphone for the app, and for Node what its compiler and native modules need.
+
+## Not the Mac App Store
+
+This app cannot go there as it is. A store app runs in a sandbox, and may not install programs, start other companies' agents in
+your folders, or update itself. A store version would be another product with its own build: a window onto a LazyWhale that runs
+elsewhere, updated by the store, which asks before it sends anything personal to an AI (guideline 5.1.2(i)). Nothing of that is
+mixed into this build.

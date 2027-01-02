@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { watchIds } from './connectorList.ts';
 import type { LocalConfig } from '../config.ts';
 
 /*
@@ -20,9 +21,9 @@ type Spec<V> =
   [V] extends [number] ? 'number' :
   [V] extends [boolean] ? 'boolean' :
   [V] extends [readonly unknown[]] ? 'list' :
-  string extends keyof V ? 'map' :
+  string extends keyof V ? 'map' | 'cadences' :
   { [K in keyof V]-?: Spec<NonNullable<V[K]>> };
-export type AnySpec = S | 'number' | 'boolean' | 'list' | 'map' | { [k: string]: AnySpec };
+export type AnySpec = S | 'number' | 'boolean' | 'list' | 'map' | 'cadences' | { [k: string]: AnySpec };
 
 const cadence = { workMin: 'number', workMax: 'number', offMin: 'number', offMax: 'number', factor: 'number', deadlineSec: 'number' } as const;
 const VIA = ['auto', 'api', 'claude'] as const;
@@ -32,6 +33,7 @@ export const configSchema: Spec<LocalConfig> = {
   pluginProcesses: 'map',
   me: { name: 'string', email: 'string', slackUserId: 'string', githubLogin: 'string', jiraAccountId: 'string', short: 'string', role: 'string', voiceFile: 'path' },
   workspace: { repo: 'path', base: 'string', taskRoot: 'string' },
+  pagesDir: 'string',
   claude: { bin: 'path', workModel: 'string', dispatchModel: 'string', chatModel: 'string', mossModel: 'string', judgeModel: 'string', skipPermissions: 'boolean' },
   limits: {
     runningSessions: 'number', graceMin: 'number', transcriptDays: 'number', tags: 'map', llmSlots: 'number', autoCompactTokens: 'number',
@@ -39,17 +41,17 @@ export const configSchema: Spec<LocalConfig> = {
     retention: { eventsDays: 'number', signalsDays: 'number', actionPayloadDays: 'number', chatDays: 'number', harnessDays: 'number', residentTranscriptMb: 'number' },
   },
   tagsByTemplate: 'map',
-  gate: { mode: ['shadow', 'live'], rules: 'map', classifier: ['legacy', 'adapters'], ownRemotes: 'list', promoteL2: 'number', promoteL3: 'number', undoMin: 'number', followPorts: 'boolean', stuckResend: 'boolean', plans: 'boolean', catalog: ['off', 'shadow'], catalogRef: 'string', ownBranches: 'list', artifacts: ['auto', 'card'], prodHosts: 'list', forceHeld: 'list', explicitWrites: 'boolean', requireHarnessStamp: 'boolean' },
+  gate: { mode: ['shadow', 'live'], rules: 'map', classifier: ['legacy', 'adapters'], ownRemotes: 'list', promoteL2: 'number', promoteL3: 'number', undoMin: 'number', followPorts: 'boolean', stuckResend: 'boolean', plans: 'boolean', catalog: ['off', 'shadow'], catalogRef: 'string', ownBranches: 'list', artifacts: ['auto', 'card'], prodHosts: 'list', ownHosts: 'list', forceHeld: 'list', explicitWrites: 'boolean', requireHarnessStamp: 'boolean' },
   service: { label: 'string' },
   update: { enabled: 'boolean', branch: 'string', main: 'string', everyMin: 'number' },
-  feedback: { project: 'string', assignee: 'string', label: 'string' },
+  feedback: { repo: 'string' },
   inbox: { enabled: 'boolean', tickSec: 'number', quietSec: 'number', maxWaitSec: 'number', cards: ['off', 'suggest', 'auto'] },
   follow: { enabled: 'boolean', hours: 'list', delaysH: 'list', idleEndDays: 'number', staleDays: 'number', maxTries: 'number', backlogPerDay: 'number', endTemplates: 'list', buildIdleH: 'number' },
   memory: { enabled: 'boolean', dir: 'string', at: 'string', max: 'number', staleDays: 'number', suggest: 'boolean', indexKb: 'number', noteKb: 'number' },
   signals: {
     github: 'boolean', jira: 'boolean', slack: 'boolean', confluence: 'boolean', gmail: 'boolean', mygmail: 'boolean', qqmail: 'boolean',
     slackEveryMin: 'number', githubEverySec: 'number', jiraEverySec: 'number', gmailModel: 'string', gmailTools: 'list', gmailIgnoreFrom: 'list',
-    connectorCheckHours: 'number', cadence: { slack: cadence, github: cadence, jira: cadence, confluence: cadence, gmail: cadence, mygmail: cadence, qqmail: cadence, channels: cadence }, slackChannels: 'list',
+    connectorCheckHours: 'number', cadence: 'cadences', slackChannels: 'list',
     workHours: { from: 'number', to: 'number', days: 'list' }, slackThreadsEveryMin: 'number', slackThreadsMax: 'number', threadSummary: 'boolean',
     notifyAt: 'number', slackModel: 'string', slackVia: ['auto', 'claude', 'api'], jiraVia: VIA, jiraTools: 'list', jiraModel: 'string', jiraClaudeEveryMin: 'number',
     slackKeychain: 'string', slackTokenFile: 'path', context: 'boolean', notify: 'boolean', jiraSite: 'string', slackDomain: 'string', jiraKeychain: 'string', jiraTokenFile: 'string', jiraIgnore: 'list',
@@ -87,6 +89,8 @@ function check(value: unknown, spec: AnySpec, key: string, out: ConfigProblem[],
   if (value === undefined || value === null) return;
   const got = kindOf(value);
   const wrong = (want: string) => out.push({ level: 'error', key, text: `${key} should be ${want}, but is ${got === 'string' ? JSON.stringify(value) : `a ${got}`}` });
+  // One for each thing the message watcher can look at, which depends on the plugins that are there.
+  if (spec === 'cadences') { check(value, Object.fromEntries(watchIds().map((id) => [id, cadence])), key, out, paths); return; }
   if (spec === 'number') { if (got !== 'number' || !Number.isFinite(value as number)) wrong('a number'); return; }
   if (spec === 'boolean') { if (got !== 'boolean') wrong('true or false'); return; }
   if (spec === 'list') { if (got !== 'list') wrong('a list'); return; }

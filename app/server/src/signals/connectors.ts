@@ -1,7 +1,8 @@
+import { SignInNeeded } from '@lazywhale/plugin-sdk';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ConnectorHealth } from '@ws/shared';
-import { L } from '../i18n.ts';
+import { tr } from '../i18n.ts';
 import { config } from '../config.ts';
 import { kv } from '../db.ts';
 import { run } from '../sh.ts';
@@ -61,11 +62,11 @@ export function judge(spec: Spec, found: { server: string; state: ConnectorHealt
   const state = best?.state ?? 'unknown';
   const server = best && best.state !== 'missing' ? best.server : null;
   const name = spec.servers[0]!;
-  const text = state === 'ok' ? L(`${spec.label} 连接器：已连接（${server}）`, `${spec.label} connector is connected (${server})`)
-    : state === 'missing' ? L(`Claude Code 中没有 ${spec.label} 连接器：请在 claude.ai 的 Connectors 设置中添加并登录，然后重启 LazyWhale 或等待下一次检查`, `No ${spec.label} connector in Claude Code: add it in claude.ai Settings → Connectors and sign in, then restart LazyWhale or wait for the next check`)
-      : state === 'auth' ? L(`${spec.label} 连接器需要登录（${best!.detail}）：请在终端运行下面的命令，或在 claude.ai 的 Connectors 设置中重新连接`, `The ${spec.label} connector needs a login (${best!.detail}): run the command below in a terminal, or reconnect it in claude.ai Settings → Connectors`)
-        : state === 'failed' ? L(`${spec.label} 连接器无法连接：${best!.detail}`, `The ${spec.label} connector did not connect: ${best!.detail}`)
-          : L(`无法获取 ${spec.label} 连接器的状态：${best?.detail ?? '?'}`, `Could not check the ${spec.label} connector: ${best?.detail ?? '?'}`);
+  const text = state === 'ok' ? tr('connectors.connectorIsConnected', { label: spec.label, server })
+    : state === 'missing' ? tr('connectors.noConnectorInClaude', { label: spec.label })
+      : state === 'auth' ? tr('connectors.theConnectorNeedsA', { label: spec.label, detail: best!.detail })
+        : state === 'failed' ? tr('connectors.theConnectorDidNot', { label: spec.label, detail: best!.detail })
+          : tr('connectors.couldNotCheckThe', { label: spec.label, detail: best?.detail, hasDetail: best?.detail != null });
   return {
     id: spec.id, label: spec.label, state, server, text,
     fixUrl: state === 'ok' || state === 'unknown' ? null : CONNECTOR_SETTINGS_URL,
@@ -114,5 +115,5 @@ export async function requireConnector(id: ConnectorId): Promise<void> {
   let c: ConnectorHealth | undefined = connectorHealth()[id];
   if (!blocks(c)) return;
   if (Date.now() - Date.parse(c!.checkedAt) >= RECHECK_MS) c = (await checkConnectors([id]))[id];
-  if (blocks(c)) throw new Error(c!.text);
+  if (blocks(c)) throw new SignInNeeded(c!.text);
 }

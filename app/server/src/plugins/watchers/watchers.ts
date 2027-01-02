@@ -1,6 +1,6 @@
-import { L } from '../../i18n.ts';
+import { tr, pick } from '../../i18n.ts';
 import { names, warmSlackNames } from '../../slackNames.ts';
-import type { ConnectorHealth, Conversation, DesktopNote, Signal, SignalKind, SignalSource, WatchHealth, WatchId } from '@ws/shared';
+import type { ConnectorHealth, Conversation, DesktopNote, Settings, Signal, SignalKind, SignalSource, WatchHealth, WatchId } from '@ws/shared';
 import { config, ME } from '../../config.ts';
 import { db, kv, now } from '../../db.ts';
 import { changed } from '../../bus.ts';
@@ -12,18 +12,23 @@ import { publish as busPublish } from '../../core/bus.ts';
 import { looking, onLooking } from '../../core/viewers.ts';
 import { contextFor } from './context.ts';
 import { connectorOn, lookAt, noteOf, openReviews } from '../../core/appConnectors.ts';
-import { boxAddress } from '../../core/mailbox.ts';
+import { apps, cadenceOf, needed, type Part, partOf, sourceTitle, watchable, watchIds, watchTitle } from '../../core/connectorList.ts';
+import { needsSetup } from '../../core/filledIn.ts';
+import { boxAddress, isBox } from '../../core/mailbox.ts';
 import { getSettings } from '../../settings.ts';
 import { keysOf, taskForKey } from '../../taskKeys.ts';
 import { relate } from '../../related.ts';
 import { AROUND, ownGoal, ticketsIn } from '../../core/board.ts';
-import { tokenProblem, via as jiraVia } from '../../signals/jira.ts';
-import { slackViaApi } from '../../signals/slackApi.ts';
+import { tokenProblem } from '../../signals/jira.ts';
 import { blocks, checkConnectors, connectorHealth, type ConnectorId } from '../../signals/connectors.ts';
 import { WatchHub, inWorkHours, type HubOptions, type LookContext } from './hub.ts';
 import { bucketOf, priorityOf } from './rank.ts';
+import { claudeConnector, wayOf } from './ways.ts';
 import { clip } from '../../core/clip.ts';
 import { addMessage, conversationKey, get as getConversation, getMany, summarizeDue } from './conversations.ts';
+import { logger } from '../../core/log.ts';
+
+const log = logger('watchers');
 
 /*
  * Signals: what happens outside that may need the user. Each poller returns new items; each item then goes to one place:
@@ -32,7 +37,8 @@ import { addMessage, conversationKey, get as getConversation, getMany, summarize
  *   - anything else → messages about the same thing are grouped, what surrounds them is read (context.ts), and one
  *     Claude call decides per group: pass to a task, a suggested task with a priority, or a note for him to read.
  *     It sees how he handled earlier messages (history()).
- * Nothing starts on its own. Review requests, mentions, DMs and assignments also raise a macOS notification.
+ * Nothing starts on its own, unless settings.autoReply is on: then a direct question starts its reply task, which only
+ * reads (core/outside.ts). Review requests, mentions, DMs and assignments also raise a macOS notification.
  * The first poll of each source only records what is already there (state "seen"), so old items don't flood in.
  */
 
@@ -82,11 +88,13 @@ const CLOSED_SHOWN = 30;
 
 /** Puts a message LazyWhale judged "nothing needed" back in front of you, as a note. */
 export function restoreSignal(id: string) {
-  const n = db.prepare("UPDATE signals SET state = 'note', verdict = 'note', outcome = 'restored', why = ? WHERE id = ? AND state = 'seen'").run(L('你已将它移回', 'You brought it back'), id).changes;
+  const n = db.prepare("UPDATE signals SET state = 'note', verdict = 'note', outcome = 'restored', why = ? WHERE id = ? AND state = 'seen'").run(tr('watchers.youBroughtItBack'), id).changes;
   if (n) changed('signals');
   return n > 0;
 }
 
+/** LazyWhale's sorting of it, unless the user dealt with it while a model was being asked. */
+const stillNew = (s: Row) => (db.prepare('SELECT state FROM signals WHERE id = ?').get(s.id) as { state: string } | undefined)?.state === 'new';
 const set = (id: string, state: Signal['state'], task: string | null, why: string | null) => {
   db.prepare('UPDATE signals SET state = ?, task = ?, why = ? WHERE id = ?').run(state, task, why, id);
   // LazyWhale's own call on it, kept after the user acts on the signal.
@@ -127,7 +135,14 @@ function judged(id: string) {
   noticeLog.sent.push(id);
   if (noticeLog.sent.length > 50) noticeLog.sent.shift();
   // One per conversation: the tag makes a newer one replace the older.
-  void notify(h.s, getConversation(conversationKey(h.s))).catch((e) => console.warn('signals notify:', (e as Error).message));
+  void notify(h.s, getConversation(conversationKey(h.s))).catch((e) => log.warn('notify:', e));
+}
+
+/** A message as the user passes it to the main chat: said to be someone else's, every line quoted. */
+export function handText(id: string): string | null {
+  const s = db.prepare('SELECT * FROM signals WHERE id = ?').get(id) as Row | undefined;
+  if (!s) return null;
+  return `${s.author ? tr('cards.passedOnFrom', { author: s.author }) : tr('cards.passedOnUnknown')}\n\n${[`${s.title}${s.url ? ` ${s.url}` : ''}`, '', ...(s.text ?? '').split('\n')].map((l) => `> ${l}`.trimEnd()).join('\n')}`;
 }
 
 /** `handed`: the user clicked 交给 LazyWhale 处理 on a note, so it needed work after all. */
@@ -164,10 +179,10 @@ export function history(limit = 30): string[] {
 
 /** A click opens the task. */
 async function notifyUrgent(id: string) {
-  await desktopNotify({ title: 'LazyWhale', subtitle: L('紧急', 'Urgent'), body: `${id} ${getTask(id)?.title ?? ''}`.trim(), tag: `urgent:${id}`, link: { page: 'task', id } });
+  await desktopNotify({ title: 'LazyWhale', subtitle: tr('common.urgent'), body: `${id} ${getTask(id)?.title ?? ''}`.trim(), tag: `urgent:${id}`, link: { page: 'task', id } });
 }
 
-const SOURCE_LABEL: Record<SignalSource, string> = { github: 'GitHub', jira: 'Jira', slack: 'Slack', confluence: 'Confluence', gmail: 'Gmail', get mygmail() { return L('个人 Gmail', 'Personal Gmail'); }, get qqmail() { return L('QQ 邮箱', 'QQ Mail'); } };
+const labelOf = (source: SignalSource) => { const t = sourceTitle(source); return pick(t); };
 /**
  * One notification for a conversation: what the newest message says, as written, and how many came before it. The tag
  * is the conversation, so a newer reply replaces the older notification (and still alerts). A click opens the
@@ -178,9 +193,9 @@ async function notify(s: NewSignal, conv: Conversation | null) {
 }
 export function noteFor(s: NewSignal, conv: Conversation | null): DesktopNote {
   const said = s.text.replace(/\s+/g, ' ').trim();
-  const before = conv && conv.count > 1 ? L(`（共 ${conv.count} 条）`, ` (${conv.count} messages)`) : '';
+  const before = conv && conv.count > 1 ? tr('watchers.messages', { count: conv.count }) : '';
   return {
-    title: 'LazyWhale', subtitle: `${SOURCE_LABEL[s.source]}${before}`,
+    title: 'LazyWhale', subtitle: `${labelOf(s.source)}${before}`,
     body: said ? `${s.title}: ${said}` : s.title,
     tag: `signal:${conv?.key ?? s.sourceKey ?? s.id}`, link: { page: 'inbox', tab: 'signals' },
   };
@@ -196,7 +211,7 @@ const LIVE = "state NOT IN ('archived','dropped')";
  * A request to review a PR (`kind: 'review_request'`) is narrower. It joins a review task on its ticket or its PR,
  * or another task that already reviews that very PR (it has an approve, review or comment action on it: on 11-06 an incident
  * task had commented on and approved infra#346 itself). A task that merely names the ticket or the PR is not a review
- * of it: on 11-28 an on-call task whose summary said "Mila opened OPS-24898, fix PRs #3702/#3703/#3704 in
+ * of it: on 11-28 an on-call task whose summary said "Mila opened OPS-2018, fix PRs #3702/#3703/#3704 in
  * review" took all three requests, and no review ever started. Of the four tasks that had taken requests that way,
  * only the incident one reviewed anything. Such a task is linked to the review instead (`mentioning`, related.ts).
  */
@@ -216,7 +231,7 @@ export function taskFor(s: Sig): { id: string; state: string } | undefined {
     if (!review) return names(t);
     if (t.template === 'pr-review') {
       const started = `${t.title}\n${ownGoal(t.goal)}\n${t.source_url ?? ''}\n${t.source_key ?? ''}`;
-      return [...tickets].some((k) => ticketsIn(started).has(k)) || (!!pr && started.includes(`${pr[2]}/pull/${pr[3]}`));
+      return [...tickets].some((k) => ticketsIn(started).has(k)) || (!!pr && namesPr(started, pr));
     }
     return !!pr && reviewedPr(t.id, pr);
   });
@@ -224,6 +239,20 @@ export function taskFor(s: Sig): { id: string; state: string } | undefined {
   return hits.find((t) => { const k = /^(?:jira|review):(.+)$/.exec(t.source_key ?? '')?.[1]; return !!k && tickets.has(k); }) ?? hits[0];
 }
 
+
+/**
+ * Whether a text names this pull request: its link, `repo#12`, or a bare `#12` (chat tasks often name PRs that way) where the
+ * text is about that repository and no other repository's PR has the number.
+ */
+export function namesPr(text: string, pr: ArrayLike<string>): boolean {
+  const owner = pr[1]!.toLowerCase(), repo = pr[2]!.toLowerCase(), n = pr[3]!, t = text.toLowerCase();
+  const links = [...t.matchAll(/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/g)];
+  if (links.some((m) => m[1] === owner && m[2] === repo && m[3] === n)) return true;
+  const named = [...t.matchAll(/(?:([\w.-]+)\/)?([\w.-]+)#(\d+)/g)].filter((m) => m[3] === n);
+  if (named.some((m) => m[2] === repo && (!m[1] || m[1] === owner))) return true;
+  if (!new RegExp(`(?<![\\w.-])#${n}(?!\\d)`).test(t) || links.some((m) => m[3] === n)) return false;
+  return links.some((m) => m[2] === repo) || new RegExp(`(?<![\\w.-])${repo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(t);
+}
 
 /** A message that asks for a review. */
 const REVIEW_ASK = /\b(?:re-?)?review\b|\bPTAL\b|\btake a look\b/i;
@@ -251,13 +280,12 @@ function about(s: Sig, own = false) {
   const names = (t: TaskText): boolean => {
     const hay = `${t.title}\n${own ? ownGoal(t.goal) : t.goal}\n${t.summary ?? ''}\n${t.source_url ?? ''}\n${t.source_key ?? ''}`;
     // A task also carries the tickets of earlier tasks on the same source (the 11-03 task on an approvals thread
-    // named INC-146666; today's task on that thread didn't).
+    // named INC-2022; today's task on that thread didn't).
     const before = t.source_key ? (db.prepare('SELECT title FROM tasks WHERE source_key = ? AND id != ?').all(t.source_key, t.id) as { title: string }[]).map((x) => x.title).join('\n') : '';
     const its = ticketsIn(`${hay}\n${before}`);
     if ([...tickets].some((k) => its.has(k))) return true;
     if ([...threadsIn(hay), ...(t.source_key?.startsWith('slack:') ? [t.source_key.slice(6)] : [])].some((x) => threads.has(x))) return true;
-    // The PR's link, or its number written as "#3018" (chat tasks often name PRs that way).
-    if (pr && (hay.includes(`${pr[2]}/pull/${pr[3]}`) || new RegExp(`(^|[^\\d])#${pr[3]}(?!\\d)`).test(hay))) return true;
+    if (pr && namesPr(hay, pr)) return true;
     return false;
   };
   return { tickets, pr, rows, names };
@@ -275,15 +303,15 @@ export function mentioning(s: Sig, self: string): { id: string; why: string }[] 
 function linkMentions(s: Sig, task: string) {
   for (const m of mentioning(s, task)) {
     if (!relate(task, m.id, m.why)) continue;
-    taskEvent(task, 'note', L(`关联任务 ${m.id}：同样提到 ${m.why}`, `Related task ${m.id}: it also names ${m.why}`), null);
-    taskEvent(m.id, 'note', L(`关联任务 ${task}：${m.why} 的评审`, `Related task ${task}: the review of ${m.why}`), null);
+    taskEvent(task, 'note', tr('watchers.relatedTaskItAlso', { id: m.id, why: m.why }), null);
+    taskEvent(m.id, 'note', tr('watchers.relatedTaskTheReview', { task, why: m.why }), null);
   }
 }
 
 /**
  * The classifier asked for a new task, but a live task is already on the ticket it wrote into the title (or the one
  * ticket its goal names): the messages go to that task. It is the check that does not depend on what the classifier
- * was shown (M-455 was opened beside M-318 with "INC-146725" in its own title).
+ * was shown (M-455 was opened beside M-318 with "INC-2025" in its own title).
  */
 function alreadyOn(d: SignalDecision): string | null {
   const inTitle = ticketsIn(d.title ?? ''); const inGoal = ticketsIn(d.goal ?? '');
@@ -355,7 +383,7 @@ async function retireReviewTasks() {
       const mine = pr.reviews.filter((x) => x.author.login === me);
       if (pr.state === 'OPEN' && !mine.some((x) => x.state === 'APPROVED' || x.submittedAt > t.created_at)) { done = false; break; }
     }
-    if (done) { dropTask(t.id, L('这张工单的 PR 你都已评审（或已关闭）', 'You already reviewed every PR of this ticket (or they are closed)')); taskEvent(t.id, 'state', L('已自动撤下：没有 PR 在等你评审', 'Withdrawn automatically: no PR is waiting for your review any more'), urls.join(' ')); }
+    if (done) { dropTask(t.id, tr('watchers.youAlreadyReviewedEvery')); taskEvent(t.id, 'state', tr('watchers.withdrawnAutomaticallyNoPr'), urls.join(' ')); }
   }
 }
 
@@ -375,7 +403,7 @@ export function refreshReviewTasks() {
 
 /** A new review task gets a title that says what the change is, from its PR titles. One short call; the plain title stays if it fails. */
 function titleReview(id: string) {
-  void retitle(id, 'background').catch((e) => console.warn('review title', id, (e as Error).message));
+  void retitle(id, 'background').catch((e) => log.warn(`review title of ${id}`, e));
 }
 
 /**
@@ -402,9 +430,11 @@ export function isSmallTalk(text: string): boolean {
  * together), or onto the goal of a task that has not started. Small talk goes on the timeline only. When the task has
  * cards waiting on the user, LazyWhale first reads what the messages mean for each card (cards.ts) and tells the session.
  */
-async function deliver(taskId: string, rows: Row[], why: string | null) {
+async function deliver(taskId: string, all: Row[], why: string | null) {
+  const rows = all.filter(stillNew);
+  if (!rows.length) return;
   const t = getTask(taskId);
-  if (!t) { for (const s of rows) set(s.id, 'note', null, L(`${taskId} 已不存在，先交给你查看`, `${taskId} is gone, so I am showing it to you`)); return; }
+  if (!t) { for (const s of rows) set(s.id, 'note', null, tr('watchers.isGoneSoI', { taskId })); return; }
   const talk: Row[] = [];
   for (const s of rows) {
     // Small talk: waking a session to read "ok" costs a turn and changes nothing.
@@ -413,7 +443,7 @@ async function deliver(taskId: string, rows: Row[], why: string | null) {
   }
   if (!talk.length) return;
   const line = (s: Row) => `${s.title}${s.url ? ` <${s.url}>` : ''}${s.text ? `\n${s.text}` : ''}`;
-  const routedWhy = why ?? L(`同一件事已有任务 ${taskId}`, `${taskId} is already on this`);
+  const routedWhy = why ?? tr('watchers.isAlreadyOnThis', { taskId });
   if (t.state === 'proposed' || t.state === 'ready') {
     for (const s of talk) { addToGoal(taskId, `New since: ${line(s)}`); taskEvent(taskId, 'note', s.title, s.text || null, { url: s.url }); set(s.id, 'routed', taskId, routedWhy); }
     return;
@@ -429,13 +459,13 @@ ${talk.map((s) => (talk.length === 1 ? line(s) : `- ${s.source} ${s.kind}: ${lin
 If ${talk.length === 1 ? 'it needs' : 'they need'} something${reads.length ? ' else' : ''}, handle it (outward writes through the gate as usual) and tell ${ME} in one line; otherwise just note it.`, { fromWhale: true });
     // On the task's timeline too: before this a message typed into a running session left no trace outside its
     // transcript, and nothing said the task had picked it up.
-    for (const s of talk) { taskEvent(taskId, 'note', L(`收到：${s.title}`, `Received: ${s.title}`), s.text || null, { url: s.url }); set(s.id, 'routed', taskId, routedWhy); }
+    for (const s of talk) { taskEvent(taskId, 'note', tr('watchers.received', { title: s.title }), s.text || null, { url: s.url }); set(s.id, 'routed', taskId, routedWhy); }
     void import('../../follow.ts').then((f) => f.touched(taskId));
   } catch (e) {
-    for (const s of talk) set(s.id, 'note', taskId, L(`转给 ${taskId} 失败：${(e as Error).message}`, `Passing it to ${taskId} failed: ${(e as Error).message}`));
+    for (const s of talk) set(s.id, 'note', taskId, tr('watchers.passingItToFailed', { taskId, message: (e as Error).message }));
   }
 }
-const smallTalkWhy = (task: string, why: string | null) => L(`礼貌性回复，只记录在 ${task} 的时间线上，未唤醒 Agent`, `Small talk: noted on ${task}'s timeline, its session was not woken`) + (why ? ` · ${why}` : '');
+const smallTalkWhy = (task: string, why: string | null) => tr('watchers.smallTalkNotedOn', { task }) + (why ? ` · ${why}` : '');
 
 /**
  * A suggested task you dropped in the last 24 hours that these messages are about (same source key, or a ticket or PR
@@ -488,6 +518,27 @@ function goalFor(d: SignalDecision, rows: Row[], ctx: Map<string, string>): stri
   return `${d.goal || `${first.title}\n${first.url ?? ''}\n${first.text}`}${rows.length > 1 ? `\n\nThe ${rows.length} messages this came from:\n${messages}` : ''}${around ? `\n\n${AROUND} (may be stale; check before relying on it):\n${around}` : ''}`;
 }
 
+/** How long after a failed sorting it is tried again (minutes). After the last one, or with no AI connected, you get them as they are. */
+const AGAIN_MIN = [1, 3, 10, 20];
+const tries = new Map<string, number>();
+async function later(rows: Row[], why: string) {
+  const nobody = why === tr('askAi.nothingConnected');
+  const again: string[] = [];
+  let wait = 0;
+  for (const s of rows) {
+    const n = tries.get(s.id) ?? 0;
+    if (nobody || n >= AGAIN_MIN.length) { tries.delete(s.id); set(s.id, 'note', null, tr('watchers.sortingFailed', { why: clip(why, 200) })); continue; }
+    tries.set(s.id, n + 1); wait = Math.max(wait, AGAIN_MIN[n]!); again.push(s.id);
+  }
+  if (again.length) retryTimer(again, wait * 60_000);
+}
+/** For the test: runs the retry itself. */
+export const sortAgain = { due: [] as { ids: string[]; ms: number }[], held: false };
+function retryTimer(ids: string[], ms: number) {
+  if (sortAgain.held) { sortAgain.due.push({ ids, ms }); return; }
+  setTimeout(() => void routeSignals(ids).catch((e) => log.warn('sorting again:', e)), ms).unref?.();
+}
+
 let routing: Promise<unknown> = Promise.resolve();
 /** One routing pass at a time: two sources finishing together must not route the same rows twice. */
 const routeNew = () => (routing = routing.then(() => routeOnce(), () => routeOnce()));
@@ -507,13 +558,8 @@ async function routeOnce(ids?: string[], classify = classifySignals) {
       // A not-yet-started review task just gets its PR list refreshed; a running one hears about the new PR.
       if (s.kind === 'review_request' && (t.state === 'proposed' || t.state === 'ready')) {
         refreshReviewTasks();
-        // Auto-review on: a new request on a suggested review task puts it in the queue.
-        if (t.state === 'proposed' && getSettings().autoReview && getTask(t.id)?.template === 'pr-review') {
-          db.prepare("UPDATE tasks SET state = 'ready' WHERE id = ? AND state = 'proposed'").run(t.id);
-          taskEvent(t.id, 'state', L('自动评审：有人请你评审，已加入队列', 'Auto review: someone asked for your review, queued'), null);
-        }
         linkMentions(s, t.id);
-        set(s.id, 'routed', t.id, L(`同一张工单已有任务 ${t.id}，已加入它的 PR 列表`, `${t.id} already covers this ticket; added to its PR list`));
+        set(s.id, 'routed', t.id, tr('watchers.alreadyCoversThisTicket', { id: t.id }));
         continue;
       }
       if (s.kind === 'review_request') linkMentions(s, t.id);
@@ -523,16 +569,16 @@ async function routeOnce(ids?: string[], classify = classifySignals) {
     if (s.kind === 'review_request') {
       const ticket = s.source_key?.startsWith('review:') ? s.source_key.slice(7) : null;
       const { task } = await createTask({
-        title: `Review ${ticket ?? s.url?.split('/').slice(-3).join('/') ?? ''}`.trim(), template: 'pr-review', start: getSettings().autoReview,
+        title: `Review ${ticket ?? s.url?.split('/').slice(-3).join('/') ?? ''}`.trim(), template: 'pr-review', start: false,
         goal: `${s.author ?? 'Someone'} asked ${ME} to review: ${s.url}\nRequest: ${s.title}${ticket ? `\nTicket: ${ticket}. Review every PR of this ticket listed below together (main PR and its ports).` : ''}`,
-        sourceUrl: s.url, sourceKey: s.source_key,
+        sourceUrl: s.url, sourceKey: s.source_key, fromMessage: true,
         priority: URGENT.test(s.title) ? 'now' : 'today',
       });
       // Before anything else is awaited: the session that starts reads its related tasks in its kickoff.
       linkMentions(s, task.id);
       if (ticket) refreshReviewTasks();
       titleReview(task.id);
-      set(s.id, 'task', task.id, getSettings().autoReview ? L('新的评审请求，自动评审已开启，已加入队列', 'New review request; auto review is on, queued') : L('新的评审请求，已创建为建议任务，等你点「开始」', 'New review request, made into a suggested task; waiting for you to press Start'));
+      set(s.id, 'task', task.id, tr('watchers.newReviewRequestMade'));
       continue;
     }
     ask.push(s);
@@ -542,26 +588,37 @@ async function routeOnce(ids?: string[], classify = classifySignals) {
     const groups = cluster(ask);
     const ctx = await contextFor(ask).catch(() => new Map<string, string>());
     const decisions = await classify(groups.map((g) => ({ id: g.id, signals: g.rows.map((r) => toSignal(r)), context: g.rows.map((r) => ctx.get(r.id)).filter(Boolean).join('\n') })), history())
-      .catch((e) => { console.warn('signal routing failed', e); return null; });
+      .catch((e: Error) => { log.warn('signal routing failed', e); return e; });
+    // No answer (no connection, a limit reached, a login that ran out): they stay new and are asked about again.
+    if (decisions instanceof Error) {
+      await later(ask.filter(stillNew), decisions.message);
+      for (const [task, g] of toTask) await deliver(task, g.rows, g.why);
+      if (rows.length) { changed('signals'); changed('tasks'); }
+      return;
+    }
+    for (const s of ask) tries.delete(s.id);
     const made = new Map<string, string>();
     for (const g of groups) {
-      let d = decisions?.find((x) => x.id === g.id);
+      // Dealt with by the user in the meantime: nothing is made of it.
+      g.rows = g.rows.filter(stillNew);
+      if (!g.rows.length) continue;
+      let d = decisions.find((x) => x.id === g.id);
       // The classifier may not send a message on one ticket to a task on another with no thread or PR between them:
       // a shared person or group DM is only a hint. It is decided as new work instead.
       // GitHub mentions that ask for a review become a review task, so auto review can take them. Activity on your own
       // PR and assignments carry the same review:<ticket> key but are not review requests.
       if (d?.intent === 'route' && d.task && onOtherTicket(g.rows, d.task)) {
         const review = g.rows.every((s) => s.source === 'github' && s.kind === 'mention' && REVIEW_ASK.test(s.text ?? ''));
-        d = { ...d, intent: 'new', task: undefined, template: d.template ?? (review ? 'pr-review' : undefined), why: L(`消息中的工单不属于 ${d.task}，没有转过去，按新的事项处理`, `The message is about another ticket than ${d.task}'s, so it was not sent there and is treated as new`) + (d.why ? ` · ${d.why}` : '') };
+        d = { ...d, intent: 'new', task: undefined, template: d.template ?? (review ? 'pr-review' : undefined), why: tr('watchers.theMessageIsAbout', { task: d.task }) + (d.why ? ` · ${d.why}` : '') };
       }
-      if (!d) { for (const s of g.rows) set(s.id, 'note', null, decisions ? L('LazyWhale 无法判断，先交给你查看', 'I could not decide, so I am showing it to you') : L('分派出错，先交给你查看', 'Dispatch failed, so I am showing it to you')); continue; }
+      if (!d) { for (const s of g.rows) set(s.id, 'note', null, tr('watchers.iCouldNotDecide')); continue; }
       // An existing task, or the task an earlier group of this batch just became. A route target must be a live task
       // that is not resident; anything else is shown to the user, never filed as seen.
       const named = d.intent === 'route' && d.task ? getTask(d.task) : null;
       const routable = !!named && !named.resident && !['dropped', 'archived'].includes(named.state);
       const target = routable ? named!.id : d.intent === 'new' && d.with && made.get(d.with) ? made.get(d.with)! : null;
       if (d.intent === 'route' && !target) {
-        for (const s of g.rows) set(s.id, 'note', null, L(`目标任务 ${d.task ?? '?'} 已不存在或无法接收，先交给你查看`, `${d.task ?? 'The task'} it was meant for is gone or cannot take messages, so I am showing it to you`) + (d.why ? ` · ${d.why}` : ''));
+        for (const s of g.rows) set(s.id, 'note', null, tr('watchers.otherItWasMeant', { task: d.task, hasTask: d.task != null }) + (d.why ? ` · ${d.why}` : ''));
         continue;
       }
       const same = !target && (d.intent === 'new' || d.intent === 'ask') ? alreadyOn(d) : null;
@@ -572,26 +629,25 @@ async function routeOnce(ids?: string[], classify = classifySignals) {
       } else if ((d.intent === 'new' || d.intent === 'ask') && recentlyDropped(g.rows)) {
         // You turned this down in the last day: show it, don't suggest it again.
         const was = recentlyDropped(g.rows)!;
-        for (const s of g.rows) set(s.id, 'note', null, L(`你在 24 小时内取消过同一件事的任务 ${was}，这次只供你查看`, `You dropped ${was}, a task on the same thing, in the last 24 hours, so this is only shown to you`) + (d.why ? ` · ${d.why}` : ''));
+        for (const s of g.rows) set(s.id, 'note', null, tr('watchers.youDroppedATask', { was }) + (d.why ? ` · ${d.why}` : ''));
       } else if (d.intent === 'ask') {
         // Someone asked the user directly and waits for the answer: a reply task puts a draft reply on the user's page
         // as a card held by the gate. As a note, a direct question in a group DM on 2026-11-16 went unanswered. It
-        // starts at once unless the autoReply setting is off; then it waits for Start like any suggested task.
+        // waits for Start like any suggested task, unless the autoReply setting is on: then it starts at once and only
+        // reads until the user takes part (core/outside.ts).
         const first = g.rows[0];
         const auto = getSettings().autoReply;
-        const { task } = await createTask({ title: d.title || first.title.slice(0, 60), goal: goalFor(d, g.rows, ctx), template: 'reply', start: auto, sourceUrl: first.url, sourceKey: first.source_key, priority: d.priority });
+        const { task } = await createTask({ title: d.title || first.title.slice(0, 60), goal: goalFor(d, g.rows, ctx), template: 'reply', start: auto, outside: true, fromMessage: true, sourceUrl: first.url, sourceKey: first.source_key, priority: d.priority });
         made.set(g.id, task.id);
         for (const s of g.rows) set(s.id, 'task', task.id, d.why ?? (auto
-          ? L('有人直接向你提问：LazyWhale 先查清楚，再起草回复等你批准', 'Someone asked you directly: LazyWhale is checking the facts and drafting a reply for your OK')
-          : L('有人直接向你提问：回复任务已创建，等你点「开始」', 'Someone asked you directly: a reply task is ready for you to start')));
+          ? tr('watchers.someoneAskedYouDirectly')
+          : tr('watchers.someoneAskedYouDirectlyA')));
         if (d.priority === 'now') await notifyUrgent(task.id);
       } else if (d.intent === 'new') {
         const first = g.rows[0];
-        // A review asked for in Slack or Jira counts too when auto-review is on.
-        const auto = d.template === 'pr-review' && getSettings().autoReview;
-        const { task } = await createTask({ title: d.title || first.title.slice(0, 60), goal: goalFor(d, g.rows, ctx), template: d.template, start: auto, sourceUrl: first.url, sourceKey: first.source_key, priority: d.priority });
+        const { task } = await createTask({ title: d.title || first.title.slice(0, 60), goal: goalFor(d, g.rows, ctx), template: d.template, start: false, fromMessage: true, sourceUrl: first.url, sourceKey: first.source_key, priority: d.priority });
         made.set(g.id, task.id);
-        for (const s of g.rows) set(s.id, 'task', task.id, auto ? L(`${d.why ?? '评审请求'}（自动评审已开启，已加入队列）`, `${d.why ?? 'Review request'} (auto review is on, queued)`) : d.why ?? L('已创建为建议任务，等你点「开始」', 'Made into a suggested task; waiting for you to press Start'));
+        for (const s of g.rows) set(s.id, 'task', task.id, d.why ?? tr('watchers.madeIntoASuggested'));
         if (d.priority === 'now') await notifyUrgent(task.id);
       } else for (const s of g.rows) {
         // Needs nothing from you (and every GitHub non-task): filed, not shown. The verdict stays for the history.
@@ -618,11 +674,11 @@ function markHandled(items: Handled[]) {
       if (h.kind === 'slack' && s.source === 'slack' && s.source_key?.startsWith(`slack:${h.channel}/`) && Number(h.ts) > Number(s.id.split('/').pop())) {
         const thread = s.source_key.slice(`slack:${h.channel}/`.length);
         // A reply in the same thread, or (in a DM) anything you sent after it.
-        if (h.threadTs === thread || (!h.threadTs && (h.channel.startsWith('D') || /DM/.test(s.title)))) how = L('你已在 Slack 回复', 'You already replied in Slack');
-      } else if (h.kind === 'gmail' && s.source === 'gmail' && s.source_key === `gmail:${h.thread}` && Date.parse(h.at) > Date.parse(s.at)) how = L('你已回复这封邮件', 'You already replied to this email');
-      else if (h.kind === 'mail' && s.source_key === h.key && Date.parse(h.at) > Date.parse(s.at)) how = L('你已回复这封邮件', 'You already replied to this email');
-      else if (h.kind === 'jira' && s.source === 'jira' && s.source_key === `jira:${h.key}` && Date.parse(h.at) > Date.parse(s.at)) how = L('你已在 Jira 留言', 'You already commented in Jira');
-      else if (h.kind === 'review-gone' && s.kind === 'review_request' && s.url === h.url) how = L('你已评审（或请求已撤回）', 'You already reviewed it (or the request was withdrawn)');
+        if (h.threadTs === thread || (!h.threadTs && (h.channel.startsWith('D') || /DM/.test(s.title)))) how = tr('watchers.youAlreadyRepliedIn');
+      } else if (h.kind === 'gmail' && s.source === 'gmail' && s.source_key === `gmail:${h.thread}` && Date.parse(h.at) > Date.parse(s.at)) how = tr('watchers.youAlreadyRepliedTo');
+      else if (h.kind === 'mail' && s.source_key === h.key && Date.parse(h.at) > Date.parse(s.at)) how = tr('watchers.youAlreadyRepliedTo');
+      else if (h.kind === 'jira' && s.source === 'jira' && s.source_key === `jira:${h.key}` && Date.parse(h.at) > Date.parse(s.at)) how = tr('watchers.youAlreadyCommentedIn');
+      else if (h.kind === 'review-gone' && s.kind === 'review_request' && s.url === h.url) how = tr('watchers.youAlreadyReviewedIt');
       if (how) { done.push({ row: s, how }); break; }
     }
   }
@@ -636,7 +692,7 @@ function markHandled(items: Handled[]) {
     // only the review request itself going away (reviewed, or withdrawn) drops a review task.
     if (t.template === 'pr-review' && !done.filter((d) => d.row.task === task).every((d) => d.row.kind === 'review_request')) continue;
     const open = (db.prepare(`SELECT COUNT(*) AS c FROM signals WHERE task = ? AND state IN ${OPEN}`).get(task) as { c: number }).c;
-    if (!open) void import('../../tasks.ts').then((m) => m.dropTask(task, L(`无需处理：${done.find((d) => d.row.task === task)!.how}`, `No longer needed: ${done.find((d) => d.row.task === task)!.how}`)));
+    if (!open) void import('../../tasks.ts').then((m) => m.dropTask(task, tr('watchers.noLongerNeeded', { how: done.find((d) => d.row.task === task)!.how })));
   }
   if (done.length) { changed('signals'); changed('tasks'); }
 }
@@ -664,15 +720,15 @@ export function markGone(p: import('../../signals/types.ts').Present) {
   }
   kv.set(MISSING, missing);
   if (!gone.length) return;
-  const why = L('对方已删除这条消息', 'The sender deleted this message');
+  const why = tr('watchers.theSenderDeletedThis');
   for (const s of gone) db.prepare("UPDATE signals SET state = 'handled', why = ? WHERE id = ?").run(why, s.id);
   for (const task of new Set(gone.map((s) => s.task).filter(Boolean) as string[])) {
     const t = getTask(task);
     if (!t || ['done', 'dropped', 'archived'].includes(t.state)) continue;
     const mine = gone.filter((s) => s.task === task);
     const open = (db.prepare(`SELECT COUNT(*) AS c FROM signals WHERE task = ? AND state IN ${OPEN}`).get(task) as { c: number }).c;
-    if (t.state === 'proposed' && !open && !isObserving(task)) { dropTask(task, L('无需处理：对方已删除消息', 'No longer needed: the sender deleted the message')); taskEvent(task, 'state', L('已自动撤下：来源消息已被对方删除', 'Withdrawn automatically: the sender deleted the source message'), null); }
-    else taskEvent(task, 'note', L(`对方删除了 ${mine.length} 条发给你的消息`, `The sender deleted ${mine.length} ${mine.length === 1 ? 'message' : 'messages'} sent to you`), mine.map((s) => `${s.title}: ${s.text}`.slice(0, 300)).join('\n'));
+    if (t.state === 'proposed' && !open && !isObserving(task)) { dropTask(task, tr('watchers.noLongerNeededThe')); taskEvent(task, 'state', tr('watchers.withdrawnAutomaticallyTheSender'), null); }
+    else taskEvent(task, 'note', tr('watchers.theSenderDeletedOne', { n: mine.length }), mine.map((s) => `${s.title}: ${s.text}`.slice(0, 300)).join('\n'));
   }
   changed('signals'); changed('tasks');
 }
@@ -681,19 +737,17 @@ export function markGone(p: import('../../signals/types.ts').Present) {
 
 /** A source to watch: its label, whether it is on, and its poll (which must pass `signal` to what it runs). */
 interface Source { id: WatchId; label: string; on: () => boolean; poll: (ctx: LookContext) => Promise<PollResult>; firstMs: number }
-/** Turned on in the Connections page, or by the config file while nobody touched the switch (settings.ts). */
-const chan = (id: SignalSource) => getSettings().channels?.[id] !== false;
+/** The message watcher looks at it: turned on in Settings → Message watcher, or by the config file while nobody touched its switch (settings.ts). */
+export const watched = (id: WatchId) => getSettings().watching && getSettings().channels?.[id] !== false;
 
-const SOURCES: Source[] = [
-  { id: 'slack', label: 'Slack', on: () => chan('slack') && connectorOn('slack'), poll: (ctx) => lookAt('slack', ctx), firstMs: 20_000 },
-  { id: 'gmail', label: 'Gmail', on: () => chan('gmail') && connectorOn('gmail'), poll: (ctx) => lookAt('gmail', ctx), firstMs: 60_000 },
-  { id: 'mygmail', label: SOURCE_LABEL.mygmail, on: () => chan('mygmail') && !!boxAddress('mygmail') && connectorOn('mygmail'), poll: (ctx) => lookAt('mygmail', ctx), firstMs: 25_000 },
-  { id: 'qqmail', label: SOURCE_LABEL.qqmail, on: () => chan('qqmail') && !!boxAddress('qqmail') && connectorOn('qqmail'), poll: (ctx) => lookAt('qqmail', ctx), firstMs: 35_000 },
-  { id: 'github', label: 'GitHub', on: () => chan('github') && connectorOn('github'), poll: (ctx) => lookAt('github', ctx), firstMs: 8000 },
-  { id: 'jira', label: 'Jira', on: () => chan('jira') && connectorOn('jira'), poll: (ctx) => lookAt('jira', ctx), firstMs: 12_000 },
-  { id: 'confluence', label: 'Confluence', on: () => chan('confluence') && connectorOn('confluence'), poll: (ctx) => lookAt('confluence', ctx), firstMs: 40_000 },
-  { id: 'channels', label: L('Slack 频道', 'Slack channels'), on: () => chan('slack') && config.signals.slackChannels.length > 0 && connectorOn('channels'), poll: (ctx) => lookAt('channels', ctx), firstMs: 30_000 },
-];
+/** There is something to look at: what it needs to know was filled in, a mailbox has its address, a part that reads from a list (Slack's watched channels) has entries in it. */
+const ready = (p: Part) => needed(p) !== 0 && !needsSetup(p.app) && (!isBox(p.app) || !!boxAddress(p.app));
+/** Called what its messages are called; one whose messages are shown as another's has the app's name and its own. */
+const watchLabel = (p: Part) => { const t = watchTitle(p); return p.source === p.id ? labelOf(p.id) : pick(t); };
+/** Everything the plugins say can be watched, one after the other at the start. */
+const allSources = (): Source[] => watchable().map((p, i) => ({
+  id: p.id, label: watchLabel(p), on: () => watched(p.id) && connectorOn(p.id) && ready(p), poll: (ctx) => lookAt(p.id, ctx), firstMs: 8000 + 6000 * i,
+}));
 
 const WATCH = 'signals.watch';
 
@@ -714,7 +768,7 @@ export function ingest(source: WatchId, r: PollResult): number {
       // A channel message is for nobody in particular: it is kept as a note and never goes to the router by itself.
       const state = r.baseline ? 'seen' : s.kind === 'channel' ? 'note' : 'new';
       const added = ins.run(s.id, s.source, s.kind, s.title, s.text, s.url, s.author, s.at, s.sourceKey, state,
-        r.baseline ? L('LazyWhale 开始监听之前就已存在', 'Already there before I started watching') : s.kind === 'channel' ? L('关注的频道中的消息，仅收集', 'A message in a watched channel: collected only') : null, now(), priorityOf(s), categoryOf(s), s.bot == null ? null : s.bot ? 1 : 0).changes > 0;
+        r.baseline ? tr('watchers.alreadyThereBeforeI') : s.kind === 'channel' ? tr('watchers.aMessageInA') : null, now(), priorityOf(s), categoryOf(s), s.bot == null ? null : s.bot ? 1 : 0).changes > 0;
       if (!added) continue;
       addMessage(s);
       if (!r.baseline) fresh.push(s);
@@ -744,7 +798,7 @@ function publish(all: Arrival) {
   // them on the bus.
   const a = { ...all, fresh: all.fresh.filter((s) => s.kind !== 'channel') };
   if (all.fresh.length) busPublish(TOPIC.messagesArrived, { source: all.source, ids: all.fresh.map((x) => x.id) });
-  for (const l of listeners) void Promise.resolve().then(() => l.f(a)).catch((e) => console.warn(`signals listener ${l.name}:`, (e as Error).message));
+  for (const l of listeners) void Promise.resolve().then(() => l.f(a)).catch((e) => log.warn(`signals listener ${l.name}:`, e));
 }
 
 // 1. A notification per conversation: its newest message that is still open and urgent enough, with how many came before.
@@ -805,12 +859,22 @@ onArrival('review-tasks', async ({ source }) => {
 onArrival('summaries', async ({ fresh }) => { if (fresh.length) await summarizeDue(); });
 
 function notifyWatch(h: WatchHealth, down: boolean, downMs = 0) {
+  // The app no longer takes the login: the user has to do something, and the page to do it on is the Connectors one.
+  // Nothing to say about one that was never signed in.
+  if (down && h.problem === 'sign-in') {
+    if (h.lastOkAt) void desktopNotify({
+      title: 'LazyWhale', subtitle: tr('watchers.messageWatch'),
+      body: tr('watchers.needsYouToSign', { label: h.label }),
+      tag: `watch:${h.source}`, link: { page: 'settings', section: 'connectors' },
+    });
+    return;
+  }
   const mins = Math.max(1, Math.round(downMs / 60_000));
   void desktopNotify({
-    title: 'LazyWhale', subtitle: L('消息监听', 'Message watch'),
+    title: 'LazyWhale', subtitle: tr('watchers.messageWatch'),
     body: down
-      ? L(`${h.label} 监听连续 ${h.failures} 次失败：${h.error ?? '?'}。LazyWhale 会继续重试。`, `${h.label} watch failed ${h.failures} times in a row: ${h.error ?? '?'}. LazyWhale keeps retrying.`)
-      : L(`${h.label} 监听已恢复（中断约 ${mins} 分钟），这段时间的消息会补上。`, `${h.label} watch is back after about ${mins} min; messages from that time are caught up.`),
+      ? tr('watchers.watchFailedTimesIn', { label: h.label, failures: h.failures, error: h.error, hasError: h.error != null })
+      : tr('watchers.watchIsBackAfter', { label: h.label, mins }),
     tag: `watch:${h.source}`, link: { page: 'inbox', tab: 'signals' },
   });
 }
@@ -818,7 +882,7 @@ function notifyWatch(h: WatchHealth, down: boolean, downMs = 0) {
 let hub: WatchHub<PollResult> | null = null;
 
 /** The hub for these sources (a test passes its own polls and clock). */
-export function makeHub(sources: Source[] = SOURCES, opts: Partial<HubOptions<PollResult>> = {}): WatchHub<PollResult> {
+export function makeHub(sources: Source[] = allSources(), opts: Partial<HubOptions<PollResult>> = {}): WatchHub<PollResult> {
   const h = new WatchHub<PollResult>({
     accept: (id, r) => ({ fresh: ingest(id, r), active: !!r.active && !r.baseline && !r.skip }),
     onHealth: (all) => { kv.set(WATCH, all); changed('signal-watch'); },
@@ -828,7 +892,7 @@ export function makeHub(sources: Source[] = SOURCES, opts: Partial<HubOptions<Po
     ...opts,
   });
   for (const s of sources) {
-    const c = config.signals.cadence[s.id];
+    const c = cadenceOf(s.id);
     h.add({
       id: s.id, label: s.label, enabled: s.on, deadlineMs: c.deadlineSec * 1000, firstMs: s.firstMs, look: s.poll,
       everyMs: (at, quiet) => cadenceMs(s.id, at, quiet), rangeMs: (at) => cadenceRangeMs(s.id, at),
@@ -840,25 +904,27 @@ export function makeHub(sources: Source[] = SOURCES, opts: Partial<HubOptions<Po
 /**
  * How often a source looks. The wait starts at the minimum after a look that brought something new (or after you sent
  * a message there) and grows `factor` times with each quiet look, up to the maximum (shorter ranges in work hours).
- * Slack and GitHub bring what notifies you (DMs, mentions, review requests) and keep their pace; Jira, Confluence and
- * Gmail look UNSEEN_SLOWER times less often while no LazyWhale page is visible (core/viewers.ts), still never past the
- * maximum, and at once when you come back if a look is overdue.
+ * What the plugin declares as `unseenSlower` looks that many times less often while no LazyWhale page is visible
+ * (core/viewers.ts): Jira, Confluence and Gmail, not Slack and GitHub, which bring what notifies you. Still never past the
+ * maximum, and at once when you come back if a look is overdue. An interval the user picked on the page
+ * (settings.watchEvery) is kept as it is, at any hour.
  */
-const UNSEEN_SLOWER: Partial<Record<WatchId, number>> = { jira: 5, confluence: 5, gmail: 3 };
-export function cadenceRangeMs(src: WatchId, at: Date): { min: number; max: number } {
-  const c = config.signals.cadence[src];
+const unseenSlower = (id: WatchId) => partOf(id)?.watch?.unseenSlower ?? 1;
+export function cadenceRangeMs(src: WatchId, at: Date, picked = getSettings().watchEvery[src]): { min: number; max: number } {
+  if (picked) return { min: picked * 60_000, max: picked * 60_000 };
+  const c = cadenceOf(src);
   const work = inWorkHours(at, config.signals.workHours);
   return { min: (work ? c.workMin : c.offMin) * 60_000, max: (work ? c.workMax : c.offMax) * 60_000 };
 }
 export function cadenceMs(src: WatchId, at: Date, quiet = 0, seen = looking()): number {
   const { min, max } = cadenceRangeMs(src, at);
-  const grown = min * config.signals.cadence[src].factor ** Math.min(quiet, 50);
-  return Math.round(Math.min(max, seen ? grown : grown * (UNSEEN_SLOWER[src] ?? 1)));
+  const grown = min * cadenceOf(src).factor ** Math.min(quiet, 50);
+  return Math.round(Math.min(max, seen ? grown : grown * unseenSlower(src)));
 }
 onLooking((seen) => {
   if (!seen || !hub) return;
   for (const w of hub.health()) {
-    if (!UNSEEN_SLOWER[w.source] || w.state === 'off' || w.running) continue;
+    if (unseenSlower(w.source) === 1 || w.state === 'off' || w.running) continue;
     const last = Date.parse(w.lastLookAt ?? '') || 0;
     if (Date.now() - last > cadenceMs(w.source, new Date(), w.quiet ?? 0, true)) void hub.checkNow(w.source).catch(() => undefined);
   }
@@ -869,23 +935,35 @@ export function startSignals() {
   hub.start();
 }
 
+/** The user changed what is watched or how often (Settings → Message watcher). */
+export function watchingChanged(before: Settings, next: Settings) {
+  const on = (s: Settings, id: WatchId) => s.watching && s.channels[id] !== false;
+  const ids = watchIds().filter((id) => before.watchEvery[id] !== next.watchEvery[id]);
+  for (const id of ids) hub?.retime(id);
+  const flipped = watchIds().filter((id) => on(before, id) !== on(next, id));
+  if (flipped.length) changed('signal-watch');
+  // One that is looked at again may read through a connector nobody checked while it was off.
+  if (flipped.some((id) => on(next, id))) void checkConnectorsNow().catch((e: Error) => log.warn('connectors after a change of what is watched:', e));
+}
+
 /** Look now (the Check now button, the Sync button); waits for the looks. */
 export const checkNow = (source?: WatchId) => (hub ? hub.checkNow(source) : Promise.resolve());
 
 // ---------- connectors: which claude.ai connector each source reads through, and whether it is set up ----------
 
 const USE = 'signals.connectorUse';
-/** The connector each turned-on source reads through now; none for a source read with an API token. */
+/** The connector each turned-on source reads through now; none for a source read another way. */
 export async function connectorsInUse(): Promise<Partial<Record<SignalSource, ConnectorId>>> {
-  const reads = (id: 'slack' | 'gmail' | 'jira' | 'confluence') => chan(id);
   const out: Partial<Record<SignalSource, ConnectorId>> = {};
-  if (reads('slack') && !(await slackViaApi())) out.slack = 'slack';
-  if (reads('gmail')) out.gmail = 'gmail';
-  if ((reads('jira') || reads('confluence')) && await jiraVia() === 'claude') {
-    if (reads('jira')) out.jira = 'atlassian';
-    if (reads('confluence')) out.confluence = 'atlassian';
+  for (const a of apps()) {
+    const id = claudeConnector(a.id), on = id ? a.parts.filter((p) => p.watch && p.source === p.id && watched(p.id)) : [];
+    if (on.length && await wayOf(a) === 'claude') for (const p of on) out[p.id] = id!;
   }
   return out;
+}
+/** The app answers again (a test went through, its connector is back): what stopped or failed looks at once. */
+export function lookAgain(app: string) {
+  for (const h of hub?.health() ?? []) if (partOf(h.source)?.app === app && (h.state === 'down' || h.state === 'retrying')) void checkNow(h.source).catch(() => undefined);
 }
 
 /**
@@ -913,12 +991,13 @@ function warning(src: WatchId): string | null {
   return noteOf(src) ?? (src === 'jira' || src === 'confluence' ? tokenProblem() : null);
 }
 
+const labelNow = (h: WatchHealth) => { const p = partOf(h.source); return p ? watchLabel(p) : h.label; };
 /** Each watcher's health, with its connector's last check; before the hub starts, what the last run saved. */
 export const watchHealth = (): WatchHealth[] => {
   const use: Partial<Record<WatchId, ConnectorId>> = kv.get<Partial<Record<SignalSource, ConnectorId>>>(USE) ?? {};
   const conn = connectorHealth();
   return (hub?.health() ?? kv.get<WatchHealth[]>(WATCH) ?? []).map((h) => ({
-    ...h, error: h.error ?? (h.state === 'off' ? null : warning(h.source)), connector: use[h.source] ? conn[use[h.source]!] ?? null : null,
+    ...h, label: labelNow(h), error: h.error ?? (h.state === 'off' ? null : warning(h.source)), connector: use[h.source] ? conn[use[h.source]!] ?? null : null,
   }));
 };
 

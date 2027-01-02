@@ -1,8 +1,12 @@
 import type { SignalSource, SyncResult } from '@ws/shared';
-import { L } from './i18n.ts';
+import { tr } from './i18n.ts';
+import { every } from './languages.ts';
 import { config } from './config.ts';
 import { db, kv, now } from './db.ts';
 import { changed } from './bus.ts';
+import { logger } from './core/log.ts';
+
+const inboxLog = logger('inbox');
 
 /*
  * The inbox: one durable table that every event lands in before LazyWhale deals with it.
@@ -79,9 +83,9 @@ async function tickOnce(flush: boolean): Promise<number> {
       const where = (id: string) => db.prepare('SELECT state, task FROM signals WHERE id = ?').get(id) as { state: string; task: string | null } | undefined;
       finish(sigEvents.map((r) => r.id), 'done', (id) => { const s = where(sigId(sigEvents.find((r) => r.id === id)!)); return s ? `${s.state}${s.task ? ` ${s.task}` : ''}` : null; });
     } catch (e) {
-      console.warn('inbox: routing failed', e);
+      inboxLog.warn('routing failed', e);
       // Never leave a message stuck as "being dispatched": show it to the user.
-      for (const r of sigEvents) db.prepare("UPDATE signals SET state = 'note', why = ? WHERE id = ? AND state = 'new'").run(L('分派出错，先交给你查看', 'Dispatch failed, so I am showing it to you'), sigId(r));
+      for (const r of sigEvents) db.prepare("UPDATE signals SET state = 'note', why = ? WHERE id = ? AND state = 'new'").run(tr('common.dispatchFailedSoI'), sigId(r));
       finish(sigEvents.map((r) => r.id), 'failed', () => String((e as Error).message).slice(0, 300));
       changed('signals');
     }
@@ -92,7 +96,7 @@ async function tickOnce(flush: boolean): Promise<number> {
     try {
       const how = woken.has(r.task) ? 'merged with new messages' : await (await import('./follow.ts')).run(r.task!);
       finish([r.id], 'done', () => how);
-    } catch (e) { console.warn(`inbox: follow-up of ${r.task} failed`, e); finish([r.id], 'failed', () => String((e as Error).message).slice(0, 300)); }
+    } catch (e) { inboxLog.warn(`follow-up of ${r.task} failed`, e); finish([r.id], 'failed', () => String((e as Error).message).slice(0, 300)); }
   }
   // The daily memory consolidation (memory.ts) can take minutes: it runs beside the loop and closes its event when done.
   for (const r of due.filter((x) => x.kind === 'consolidate')) {

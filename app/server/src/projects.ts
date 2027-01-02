@@ -2,7 +2,7 @@ import { accessSync, constants, existsSync, mkdirSync, readdirSync, realpathSync
 import { join, resolve } from 'node:path';
 import type { Projects } from '@ws/shared';
 import { config } from './config.ts';
-import { L } from './i18n.ts';
+import { tr } from './i18n.ts';
 import { getSettings, keepProjects } from './settings.ts';
 
 /*
@@ -31,7 +31,7 @@ export function projects(): Projects {
 /** Made when it is missing; throws what is wrong with it. */
 function usable(path: string) {
   try { mkdirSync(path, { recursive: true }); readdirSync(path); accessSync(path, constants.W_OK); }
-  catch (e) { const why = (e as NodeJS.ErrnoException).code ?? String(e); throw new Error(L(`懒鲸无法使用 ${shown(path)}（${why}）。请换一个文件夹，或在「系统设置 → 隐私与安全性」中允许访问。`, `LazyWhale cannot use ${shown(path)} (${why}). Pick another folder, or allow access to it in System Settings → Privacy & Security.`)); }
+  catch (e) { throw new Error(tr('projects.cannotBeUsed', { path: shown(path), why: (e as NodeJS.ErrnoException).code ?? String(e) })); }
 }
 
 /** Another folder for the projects; '' goes back to the first one. What is in the old one stays there. */
@@ -39,10 +39,10 @@ export function setProjects(said: string): Projects {
   const text = said.trim();
   if (!text) { keepProjects(''); return projects(); }
   const wide = text === '~' ? config.home : text.replace(/^~\//, config.home + '/');
-  if (!wide.startsWith('/')) throw new Error(L('请填写完整路径，以 ~/ 或 / 开头。', 'Write the whole path, starting with ~/ or /.'));
+  if (!wide.startsWith('/')) throw new Error(tr('projects.fullPath'));
   const path = resolve(wide), at = real(path);
-  if (at === '/' || at === real(config.home)) throw new Error(L('请选择专门存放项目的文件夹，不要使用整个个人文件夹。', 'Pick a folder for projects, not your whole home folder.'));
-  if ([config.root, config.dataDir, config.workspace.taskRoot, config.workspace.repo].some((d) => inside(at, real(d)))) throw new Error(L('那里存放着懒鲸自己的文件，请换一个文件夹。', 'LazyWhale keeps its own files there. Pick another folder.'));
+  if (at === '/' || at === real(config.home)) throw new Error(tr('projects.tooWide'));
+  if ([config.root, config.dataDir, config.workspace.taskRoot, config.workspace.repo].some((d) => inside(at, real(d)))) throw new Error(tr('projects.lazywhalesOwn'));
   usable(path);
   keepProjects(path === config.workspace.projects ? '' : path);
   return projects();

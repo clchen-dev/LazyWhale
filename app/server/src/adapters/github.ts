@@ -1,8 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { L } from '../i18n.ts';
+import { tr } from '../i18n.ts';
 import { ME } from '../config.ts';
 import type { ActionAdapter, Verdict } from '../core/classify.ts';
+import { simpleCommands } from '../core/shellParts.ts';
+import { executed } from '../core/executed.ts';
+import { ghApi, ghCalls, reviewVerdict } from '../core/ghWords.ts';
 
 /**
  * The text a gh command sends: its --body-file / -F file (relative to the session's folder), a heredoc fed to --body,
@@ -38,8 +41,23 @@ export function newPr(cmd: string): { target: string | null; summary: string } {
   const base = /(?:--base|-B)[ =]["']?([^\s"']+)/.exec(cmd)?.[1] ?? null;
   const repo = /(?:^|\s)(?:-R|--repo)[ =]["']?([\w.-]+\/[\w.-]+)/.exec(cmd)?.[1] ?? null;
   const name = repo ? `${repo.split('/').pop()} ` : '';
-  return { target: base && repo ? `${repo}:${base}` : base, summary: L(`创建 PR ${name}→ ${base ?? '?'}`, `Open PR ${name}→ ${base ?? '?'}`) };
+  return { target: base && repo ? `${repo}:${base}` : base, summary: tr('github.openPrOther', { name, base, hasBase: base != null }) };
 }
+
+/**
+ * A `gh api` call that changes something: another method than GET, or fields, which make it a POST unless it says GET.
+ * Each command of the line is read by itself: the -f of a later `rm -f` is not a field. A GraphQL call is told by its
+ * query; one that is not written out is held by the second look (core/gateHarden.ts).
+ */
+export const ghApiWrites = (cmd: string): boolean => simpleCommands(cmd).some((p) => {
+  if (!/\bgh\s+api\b/.test(p)) return false;
+  const method = /\s(?:-X|--method)[\s=]*["']?([A-Za-z]+)/.exec(p)?.[1]?.toUpperCase();
+  if (method) return method !== 'GET' && method !== 'HEAD';
+  return /\bgraphql\b/.test(p) ? /mutation/.test(p) : /\s(?:-[fF]|--(?:raw-)?field\b|--input\b)/.test(p);
+});
+
+/** Whether a `gh pr review` approves: by its own options; by the words after it when the command cannot be read that way. */
+export const reviewApproves = (cmd: string, after: string): boolean => { const v = reviewVerdict(cmd); return v ? v === 'approve' : /--approve|-a\b/.test(after); };
 
 /** `gh api` options that take a value, so the word after one is not the endpoint. */
 const API_VALUE_OPTS = /^(-X|--method|-f|--raw-field|-F|--field|-H|--header|-q|--jq|-t|--template|--input|--hostname|--cache|-p|--preview)$/;
@@ -67,7 +85,9 @@ export function ghApiPath(cmd: string): string | null {
  */
 export function ghApiReview(cmd: string): { pr: string; approve: boolean } | null {
   const n = /(?:^|\/)pulls\/(\d+)\/reviews$/.exec(ghApiPath(cmd) ?? '')?.[1];
-  const event = /event=["']?(APPROVE|COMMENT|REQUEST_CHANGES)\b/i.exec(cmd)?.[1];
+  // The event from the call's own fields: the review's text may hold "event=APPROVE" too.
+  const api = ghCalls(cmd).map(ghApi).find((a) => a && /\/pulls\/\d+\/reviews$/.test(a.path));
+  const event = /event=["']?(APPROVE|COMMENT|REQUEST_CHANGES)\b/i.exec(api ? api.fields.filter((f) => /^event=/i.test(f)).at(-1) ?? '' : cmd)?.[1];
   return n && event ? { pr: n, approve: event.toUpperCase() === 'APPROVE' } : null;
 }
 
@@ -79,12 +99,12 @@ export function ghApiReview(cmd: string): { pr: string; approve: boolean } | nul
  * to the gate's ordinary handling.
  */
 export function reviewFormReason(shell: string): string | null {
-  const parts = shell.split(/\n|&&|\|\||;/);
+  const parts = executed(shell).split(/\n|&&|\|\||;/);
   const hit = parts.map((p) => ({ p, r: ghApiReview(p) })).find((x) => x.r);
   if (!hit?.r) return null;
   const repo = /repos\/([\w.-]+\/[\w.-]+)\/pulls\//.exec(ghApiPath(hit.p) ?? '')?.[1] ?? '<owner>/<repo>';
-  const event = /event=["']?(APPROVE|COMMENT|REQUEST_CHANGES)\b/i.exec(hit.p)![1]!.toUpperCase();
-  const flag = event === 'APPROVE' ? '--approve' : event === 'REQUEST_CHANGES' ? '--request-changes' : '--comment';
+  const verdict = reviewVerdict(hit.p);
+  const flag = hit.r.approve ? '--approve' : verdict === 'request_changes' ? '--request-changes' : '--comment';
   return `LazyWhale rule: a PR review is posted with \`gh pr review\` only, not through \`gh api …/reviews\`. Run instead: gh pr review ${hit.r.pr} -R ${repo} ${flag} --body-file <file with the review text>. It applies to the PR's current head: read the head first and do not post if it is not the commit you reviewed.`;
 }
 
@@ -106,26 +126,26 @@ export const github: ActionAdapter = {
     // gets what (A-219 approved 8 PRs from a for-loop with --body-file $f, so the card showed only the command).
     if (/\bgh\s+(pr\s+(review|comment|edit|create)|issue\s+(comment|create|edit)|api\b[^\n]*-X\s*(POST|PATCH|PUT))/.test(cmd)
       && (/\b(for|while|until)\b[^\n]*\bdo\b|\bxargs\b/.test(cmd) || /\bgh\s+(pr|issue)\s+\w+\s+["']?\$/.test(cmd) || /--body-file[ =]["']?[^\s"']*\$/.test(cmd))) {
-      return { cls: 'code.batch', target: null, summary: '', payload: '', reason: L(`LazyWhale 规则：GitHub 写入操作一次只处理一个 PR，PR 号和正文文件都要写成字面值（不用循环、不用 $变量），每个操作先调用 propose_action 附上完整正文，这样 ${ME} 在卡片上能看到每个 PR 将要发送的内容。请拆成单独的调用重新发送。`, `LazyWhale rule: a GitHub write goes to one PR at a time, with the PR number and the body file written literally (no loops, no $variables), and a propose_action with the full body before each one, so ${ME} can see on the card what goes to each PR. Split it into one call per PR and send again.`) };
+      return { cls: 'code.batch', target: null, summary: '', payload: '', reason: tr('common.lazywhaleRuleAGithub', { yourName: ME }) };
     }
     const prRef = (re: RegExp) => re.exec(cmd)?.[1] ?? null;
     let m: RegExpExecArray | null;
     if ((m = /\bgh\s+pr\s+review\b([^\n;&|]*)/.exec(cmd))) {
-      const approve = /--approve|-a\b/.test(m[1]!);
+      const approve = reviewApproves(cmd, m[1]!);
       const pr = prRef(/gh\s+pr\s+review\s+(\S+)/);
       return held(approve ? 'code.approve' : 'code.review', pr, approve ? `approve PR ${pr ?? ''}` : `PR review ${pr ?? ''}`);
     }
-    if (/\bgh\s+pr\s+comment\b/.test(cmd)) { const pr = prRef(/gh\s+pr\s+comment\s+(\S+)/); return held('code.comment', pr, L(`PR 评论 ${pr ?? ''}`, `PR comment ${pr ?? ''}`)); }
+    if (/\bgh\s+pr\s+comment\b/.test(cmd)) { const pr = prRef(/gh\s+pr\s+comment\s+(\S+)/); return held('code.comment', pr, tr('github.prCommentOther', { pr, hasPr: pr != null })); }
     if (/\bgh\s+pr\s+create\b/.test(cmd)) { const p = newPr(cmd); return held('code.open', p.target, p.summary); }
     // Closing a PR is held like a comment: one click, never on its own.
     if ((m = /\bgh\s+pr\s+(edit|ready|reopen|close)\b/.exec(cmd))) { const pr = prRef(/gh\s+pr\s+\w+\s+(\S+)/); return held(m[1] === 'close' ? 'code.comment' : 'code.edit', pr, `PR ${m[1]} ${pr ?? ''}`); }
-    if (/\bgh\s+issue\s+(create|comment|edit|close)\b/.test(cmd)) return held('code.issue', null, L('GitHub issue 写入操作', 'GitHub issue write'));
-    if (/\bgh\s+api\b/.test(cmd) && (/(-X|--method)\s*(POST|PATCH|PUT|DELETE)/i.test(cmd) || /\s-(f|F)\s/.test(cmd) || /mutation/.test(cmd))) {
+    if (/\bgh\s+issue\s+(create|comment|edit|close)\b/.test(cmd)) return held('code.issue', null, tr('common.githubIssueWrite'));
+    if (ghApiWrites(cmd)) {
       // A review sent through the API is the same act as `gh pr review`: the same class, and the PR as its target.
       const review = ghApiReview(cmd);
       if (review) return held(review.approve ? 'code.approve' : 'code.review', review.pr, review.approve ? `approve PR ${review.pr}` : `PR review ${review.pr}`);
       const path = ghApiPath(cmd);
-      return held('code.api', path, L(`GitHub API 写入操作 ${path ?? ''}`, `GitHub API write ${path ?? ''}`));
+      return held('code.api', path, tr('github.githubApiWriteOther', { path, hasPath: path != null }));
     }
     return null;
   },
@@ -146,5 +166,6 @@ export const github: ActionAdapter = {
     { tool: 'Bash', input: { command: 'for p in 1 2; do gh pr comment $p --body x; done' }, expect: 'code.batch' },
     { tool: 'Bash', input: { command: 'gh pr view 3018 --json state' }, expect: 'allow' },
     { tool: 'Bash', input: { command: 'gh api repos/o/r/pulls/1' }, expect: 'allow' },
+    { tool: 'Bash', input: { command: 'gh api -X GET search/issues -f q=x; rm -f out.txt' }, expect: 'allow' },
   ],
 };

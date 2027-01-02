@@ -1,12 +1,14 @@
-import { join } from 'node:path';
 import { waitLevelOf, type QueueItem, type TaskFollow, type TaskLinks } from '@ws/shared';
-import { L } from './i18n.ts';
+import { tr, LANG, type Key } from './i18n.ts';
+import { every } from './languages.ts';
 import { config, ME, ROLE } from './config.ts';
 import { db, kv, now } from './db.ts';
 import { changed } from './bus.ts';
-import { run as sh } from './sh.ts';
-import { getSettings } from './settings.ts';
+import { askAi } from './core/askAi.ts';
 import { people } from './memory.ts';
+import { logger } from './core/log.ts';
+
+const log = logger('follow');
 
 /*
  * Follow-up: a task that was not reported fully done is never left alone.
@@ -69,7 +71,7 @@ export function setFollow(task: string, hours: number, waitingOn?: string | null
   const at = inHours(Math.min(Math.max(hours, 0.25), 24 * 30));
   db.prepare('UPDATE tasks SET follow = 1, follow_at = ?, follow_on = COALESCE(?, follow_on) WHERE id = ?').run(at, waitingOn?.trim() || null, task);
   if (waitingOn?.trim() || onUser !== undefined) kv.set(WHO(task), onUser === undefined ? null : onUser ? 'you' : 'other');
-  void import('./tasks.ts').then((t) => t.taskEvent(task, 'state', by === 'you' ? L(`你设定了下次跟进：${fmt(at)}`, `You set the next follow-up: ${fmt(at)}`) : L(`下次跟进：${fmt(at)}`, `Next follow-up: ${fmt(at)}`), waitingOn?.trim() ? L(`正在等待：${waitingOn.trim()}`, `Waiting for: ${waitingOn.trim()}`) : null));
+  void import('./tasks.ts').then((t) => t.taskEvent(task, 'state', by === 'you' ? tr('follow.youSetTheNext', { at: fmt(at) }) : tr('follow.nextFollowUp', { at: fmt(at) }), waitingOn?.trim() ? tr('follow.waitingFor', { waitingOn: waitingOn.trim() }) : null));
   changed('tasks');
   return { ok: true, at };
 }
@@ -93,7 +95,7 @@ export function touched(task: string) {
 /** The user: stop following this task (he handles it), or follow it again. */
 export function setOn(task: string, on: boolean) {
   db.prepare('UPDATE tasks SET follow = ?, follow_at = NULL, follow_n = 0 WHERE id = ?').run(on ? 1 : 0, task);
-  void import('./tasks.ts').then((t) => t.taskEvent(task, 'state', on ? L('已重新交给 LazyWhale 跟进', 'LazyWhale follows this task again') : L('由你自行跟进，LazyWhale 不再主动跟进这个任务', 'You follow this task yourself; LazyWhale stops chasing it'), null));
+  void import('./tasks.ts').then((t) => t.taskEvent(task, 'state', on ? tr('follow.lazywhaleFollowsThisTask') : tr('follow.youFollowThisTask'), null));
   changed('tasks');
 }
 
@@ -104,8 +106,8 @@ export function setKeep(task: string, keep: boolean): boolean {
   if (keepOf(r) === keep && r.follow_keep != null) return true;
   db.prepare('UPDATE tasks SET follow_keep = ? WHERE id = ?').run(keep ? 1 : 0, task);
   void import('./tasks.ts').then((t) => t.taskEvent(task, 'state', keep
-    ? L('你勾选了跟进：这部分完成后任务保留，LazyWhale 继续跟进', 'You ticked Follow up: the task stays after its part is done and LazyWhale follows it up')
-    : L('你取消了跟进：这部分完成、只剩他人的事项时，任务就会结束', 'You unticked Follow up: the task ends once its part is done and only other people\'s part is left'), null));
+    ? tr('follow.youTickedFollowUp')
+    : tr('follow.youUntickedFollowUp'), null));
   changed('tasks');
   return true;
 }
@@ -132,7 +134,7 @@ export async function tick(): Promise<number> {
   const rows = db.prepare("SELECT * FROM tasks WHERE follow = 1 AND resident = 0 AND state IN ('sleeping','running','waiting')").all() as Row[];
   // A set time that passed while the session was awake anyway, or while a card waits on the user: nothing to chase.
   for (const r of rows) if (r.state !== 'sleeping' && r.follow_at && r.follow_at <= now()) db.prepare('UPDATE tasks SET follow_at = NULL WHERE id = ?').run(r.id);
-  await endQuiet(rows).catch((e) => console.warn('follow-up: ending quiet tasks failed', (e as Error).message));
+  await endQuiet(rows).catch((e) => log.warn('follow-up: ending quiet tasks failed', e));
   const lone = rows.filter((r) => r.state === 'sleeping' && !r.follow_at && getRow(r.id)?.state === 'sleeping').sort((a, b) => a.updated_at.localeCompare(b.updated_at));
   if (lone.length) {
     // The first time, everything already asleep is spread out, longest untouched first, so they do not all wake at once.
@@ -162,20 +164,17 @@ export interface Seen { text: string; mark: string; settled: boolean; open: stri
 const PR_ENDED = ['MERGED', 'CLOSED'];
 let reader = async (task: string): Promise<Seen> => {
   try {
-    const { taskLinks, prRefs } = await import('./taskLinks.ts');
-    const seen = seenOf(await taskLinks(task, true));
-    // A PR that could not be read (GitHub refused, the network) is not a PR that ended.
-    if (seen.settled && (await taskLinks(task)).prs.length < prRefs(task).length) seen.settled = false;
-    return seen;
+    return seenOf(await (await import('./taskLinks.ts')).taskLinks(task, true));
   } catch { return { text: '', mark: '', settled: false, open: [] }; }
 };
-export function seenOf(l: { tickets: { key: string; status: string; statusCategory: string | null; assignee: string | null; title: string }[]; prs: { repo: string; n: string; state: string; reviewDecision: string | null; myReview: string | null; base: string; title: string }[] }): Seen {
+export function seenOf(l: { tickets: { key: string; status: string; statusCategory: string | null; assignee: string | null; title: string }[]; prs: { repo: string; n: string; state: string; reviewDecision: string | null; myReview: string | null; base: string; title: string }[]; unread?: string[] }): Seen {
   const text = [...l.tickets.map((t) => `- ticket ${t.key} [${t.status}${t.assignee ? `, assignee ${t.assignee}` : ''}] ${t.title}`),
     ...l.prs.map((p) => `- PR ${p.repo}#${p.n} [${p.state}${p.reviewDecision ? `, ${p.reviewDecision}` : ''}${p.myReview ? `, ${ME}'s review: ${p.myReview}` : ''}] → ${p.base}: ${p.title}`)].join('\n');
   const mark = [...l.tickets.map((t) => `${t.key}=${t.status}`), ...l.prs.map((p) => `${p.repo}#${p.n}=${p.state}/${p.reviewDecision ?? ''}`)].sort().join(' ');
   // Jira's own category says a status is an end state (Released, QA Verified, Duplicate, ...), whatever a workflow names it.
   const open = l.tickets.filter((t) => t.statusCategory !== 'done').map((t) => t.key);
-  const settled = l.tickets.length + l.prs.length > 0 && !open.length && l.prs.every((p) => PR_ENDED.includes(p.state));
+  // A ticket or PR that could not be read (signed out, refused, the network) is not one that ended.
+  const settled = !l.unread?.length && l.tickets.length + l.prs.length > 0 && !open.length && l.prs.every((p) => PR_ENDED.includes(p.state));
   return { text, mark, settled, open };
 }
 /** Tests replace the read of Jira and GitHub. */
@@ -187,11 +186,10 @@ const schema = {
   required: ['wake', 'why'],
 };
 let asker = async (r: Row, left: string, known: string): Promise<{ wake: boolean; why: string; again_hours?: number }> => {
-  const zh = getSettings().lang === 'zh';
-  const prompt = `You work inside LazyWhale, the task cockpit of ${ME}, ${ROLE}. A task is open but its Claude session is asleep. It is time to follow up on it. Waking the session costs real money, so decide whether that is needed now.
+  const prompt = `You work inside LazyWhale, the task cockpit of ${ME}, ${ROLE}. A task is open but its session is asleep. It is time to follow up on it. Waking the session costs real money, so decide whether that is needed now.
 - wake = true: something it waited for seems to have happened (a PR merged or closed, a ticket moved or closed, a review came), or it has waited long enough that someone should be nudged, or the facts below cannot tell.
 - wake = false: it is plainly still waiting for the same thing and nothing changed; looking again later is enough. Give again_hours (4 to 168).
-"why": one short sentence in ${zh ? 'Chinese' : 'English'}.
+"why": one short sentence in ${LANG()}.
 
 ${people()}
 Task ${r.id}: ${r.title}
@@ -201,11 +199,7 @@ Waiting for: ${r.follow_on ?? '(not stated)'}
 Last activity: ${r.updated_at.slice(0, 16)}Z (now ${now().slice(0, 16)}Z). Follow-ups so far with nothing new: ${r.follow_n}.
 What LazyWhale read just now:
 ${known || '(no ticket or PR found for this task)'}`;
-  const out = await sh(config.claude, ['-p', '--model', config.dispatchModel, '--output-format', 'json', '--tools', '', '--strict-mcp-config', '--json-schema', JSON.stringify(schema), prompt],
-    { cwd: join(config.dataDir, 'dispatch'), timeoutMs: 120_000 });
-  const j = JSON.parse(out.stdout) as { structured_output?: { wake: boolean; why: string; again_hours?: number } };
-  if (!j.structured_output) throw new Error('no answer');
-  return j.structured_output;
+  return await askAi<{ wake: boolean; why: string; again_hours?: number }>({ prompt, schema, worth: 'quick', timeoutMs: 120_000 });
 };
 /** Tests replace the model call. */
 export const setAsker = (f: typeof asker) => { asker = f; };
@@ -214,7 +208,8 @@ const leftOf = (task: string) => (db.prepare("SELECT next FROM events WHERE task
 
 // ---------- why a task is asleep ----------
 /*
- * A sleeping task is asleep for one of three reasons, and each has one place where it shows: it waits on someone else or on a date (followed up, above), it waits on the user (a card on the 等你
+ * A sleeping task is asleep for one of three reasons, and each has one place where it shows (docs/DESIGN.md "Why a
+ * task sleeps"): it waits on someone else or on a date (followed up, above), it waits on the user (a card on the 等你
  * page, below), or it waits for nothing, and then it ends. Before this the only tool was "look again later": on 12-10,
  * 64 tasks were asleep, 17 of them over things that had already happened and 11 over a decision of the user's that
  * no card showed.
@@ -293,8 +288,8 @@ async function endQuiet(rows: Row[]) {
       // Handed over: its latest next step is not the session's own (it reported, and what is left is someone's).
       const owner = (db.prepare('SELECT owner FROM events WHERE task = ? AND next IS NOT NULL ORDER BY id DESC LIMIT 1').get(r.id) as { owner: string | null } | undefined)?.owner;
       const handed = owner === 'you' || owner === 'none';
-      if (idle || (handed && quiet < before(3600_000))) endByWhale(r.id, L('这个任务自己的部分已完成，剩下的是他人的事项；评审和回复类任务不保留跟进', 'Its own part is done and what is left is someone else\'s; a review or a reply is not kept for follow-up'));
-    } else if (idle && !r.follow_on?.trim()) endByWhale(r.id, L(`会话已 ${days} 天没有活动，也没有说明在等谁`, `Its session has been quiet for ${days} days and it named nothing it waits for`));
+      if (idle || (handed && quiet < before(3600_000))) endByWhale(r.id, tr('follow.itsOwnPartIs'));
+    } else if (idle && !r.follow_on?.trim()) endByWhale(r.id, tr('follow.itsSessionHasBeen', { days }));
   }
 }
 /** Tests run the pass now. */
@@ -324,18 +319,18 @@ export function yoursQueue(items: readonly QueueItem[]): QueueItem[] {
     if (blocked.has(r.id) || !waitsOnYou(r)) continue;
     const w = waitOf(r);
     out.push({
-      id: `yours:${r.id}`, kind: 'yours', urgency: 3, task: r.id, title: L(`${r.id} 在等你：${r.title}`, `${r.id} waits on you: ${r.title}`),
-      body: [w.on, r.summary?.trim() ? L(`目前进展：${r.summary.trim().slice(0, 500)}`, `So far: ${r.summary.trim().slice(0, 500)}`) : ''].filter(Boolean).join('\n\n'),
+      id: `yours:${r.id}`, kind: 'yours', urgency: 3, task: r.id, title: tr('follow.waitsOnYou', { id: r.id, title: r.title }),
+      body: [w.on, r.summary?.trim() ? tr('follow.soFar', { summary: r.summary.trim().slice(0, 500) }) : ''].filter(Boolean).join('\n\n'),
       source: 'LazyWhale', createdAt: w.at,
-      options: [{ id: 'done', label: L('已处理，结束任务', 'Handled: close the task') }, { id: 'self', label: L('我自己跟进，不用提醒', "I'll follow it myself")}],
+      options: [{ id: 'done', label: tr('follow.handledCloseTheTask') }, { id: 'self', label: tr('follow.illFollowItMyself')}],
     });
   }
   const stale = staleSleepers();
   if (stale.length) out.push({
-    id: STALE, kind: 'yours', urgency: 3, task: null, title: L(`${stale.length} 个任务等待同一件事已超过 ${config.follow.staleDays} 天`, `${stale.length} task(s) have waited on the same thing for over ${config.follow.staleDays} days`),
-    body: stale.map((x) => L(`- ${x.r.id} ${x.r.title}（${x.days} 天）：正在等待 ${x.on.slice(0, 120)}`, `- ${x.r.id} ${x.r.title} (${x.days} days): waiting for ${x.on.slice(0, 120)}`)).join('\n'),
+    id: STALE, kind: 'yours', urgency: 3, task: null, title: tr('follow.taskSHaveWaited', { n: stale.length, staleDays: config.follow.staleDays }),
+    body: stale.map((x) => tr('follow.daysWaitingFor', { id: x.r.id, title: x.r.title, days: x.days, waitingOn: x.on.slice(0, 120) })).join('\n'),
     source: 'LazyWhale', createdAt: new Date(Date.parse(waitOf(stale[0]!.r).at) + config.follow.staleDays * 864e5).toISOString(), meta: { digest: true, tasks: stale.map((x) => x.r.id) },
-    options: [{ id: 'keep', label: L('全部保留，两周后再问', 'Keep them all; ask again in two weeks'), recommended: true }, { id: 'end', label: L('全部结束', 'Close them all')}],
+    options: [{ id: 'keep', label: tr('follow.keepThemAllAsk'), recommended: true }, { id: 'end', label: tr('follow.closeThemAll')}],
   });
   return out;
 }
@@ -345,7 +340,7 @@ export async function resolveYours(id: string, optionId?: string, text?: string)
   const tasks = await import('./tasks.ts');
   if (id === STALE) {
     const stale = staleSleepers();
-    if (optionId === 'end') for (const x of stale) tasks.reportDone(x.r.id, L(`等待 ${x.days} 天没有变化，你选择了结束`, `Waited ${x.days} days with no change; you chose to close it`), null, { byYou: true });
+    if (optionId === 'end') for (const x of stale) tasks.reportDone(x.r.id, tr('follow.waitedDaysWithNo', { days: x.days }), null, { byYou: true });
     else for (const x of stale) kv.set(SINCE(x.r.id), { on: x.on, at: now() });
     changed('tasks');
     return true;
@@ -354,7 +349,7 @@ export async function resolveYours(id: string, optionId?: string, text?: string)
   const r = getRow(task);
   if (!r) return false;
   if (text?.trim()) await tasks.sendToTask(task, text.trim());
-  else if (optionId === 'done') tasks.reportDone(task, L('需要你处理的一步已经完成，任务结束', 'You handled the step it waited on you for; closed'), null, { byYou: true });
+  else if (optionId === 'done') tasks.reportDone(task, tr('follow.youHandledTheStep'), null, { byYou: true });
   else if (optionId === 'self') setOn(task, false);
   else return false;
   changed('tasks');
@@ -394,15 +389,15 @@ export async function run(task: string, opts: { force?: boolean } = {}): Promise
       // Facts, no model: every ticket is in an end state and every PR merged or closed. A task that is not kept (a
       // review, a reply) ends here; any other is woken once to wrap up, since only its session knows what else is left.
       if (!keepOf(r) && !(await blocking(task))) {
-        endByWhale(task, L('相关工单都已结束，PR 都已合并或关闭', 'Every ticket it is about has ended and every PR is merged or closed'), known);
+        endByWhale(task, tr('follow.everyTicketItIs'), known);
         return 'ended: all settled';
       }
       wrapUp = true;
       j = { wake: true, why: 'settled' };
     } else if (same) {
       // Nothing moved since the last look: no model call, no wake. Each look on the same state waits longer.
-      j = { wake: false, why: L('工单和 PR 的状态与上次查看时相同', 'The tickets and PRs are as they were at the last look') };
-    } else j = await asker(r, left, known).catch((e) => { console.warn(`follow-up read for ${task} failed`, (e as Error).message); return null; });
+      j = { wake: false, why: tr('follow.theTicketsAndPrs') };
+    } else j = await asker(r, left, known).catch((e) => { log.warn(`follow-up read for ${task} failed`, e); return null; });
     if (j && !j.wake) {
       const on = r.follow_on?.trim() ?? '';
       if (on) {
@@ -415,7 +410,7 @@ export async function run(task: string, opts: { force?: boolean } = {}): Promise
         if (w < config.follow.maxTries) {
           kv.set(WAITS(task), { on, n: w });
           db.prepare('UPDATE tasks SET follow_at = ? WHERE id = ?').run(at, task);
-          taskEvent(task, 'state', L(`LazyWhale 跟进：仍在等待「${on.slice(0, 80)}」（第 ${w} 次查看），未唤醒 Agent，${fmt(at)} 再查看`, `LazyWhale follow-up: still waiting for "${on.slice(0, 80)}" (look ${w}), session not woken; looking again ${fmt(at)}`), j.why);
+          taskEvent(task, 'state', tr('follow.lazywhaleFollowUpStill', { waitingOn: on.slice(0, 80), w, at: fmt(at) }), j.why);
           return 'postponed';
         }
         kv.set(WAITS(task), { on, n: 0 });
@@ -423,13 +418,13 @@ export async function run(task: string, opts: { force?: boolean } = {}): Promise
       } else {
         const at = inHours(Math.min(Math.max(j.again_hours ?? defaultDelay(n), 4), 168));
         db.prepare('UPDATE tasks SET follow_n = ?, follow_at = ? WHERE id = ?').run(n, at, task);
-        taskEvent(task, 'state', L(`LazyWhale 跟进（第 ${n} 次）：仍在等待，未唤醒 Agent，${fmt(at)} 再查看`, `LazyWhale follow-up ${n}: still waiting, session not woken; looking again ${fmt(at)}`), j.why);
+        taskEvent(task, 'state', tr('follow.lazywhaleFollowUpStillWaiting', { n, at: fmt(at) }), j.why);
         return 'postponed';
       }
     }
   }
   db.prepare('UPDATE tasks SET follow_n = ?, follow_at = NULL WHERE id = ?').run(opts.force || remind ? r.follow_n : n, task);
-  taskEvent(task, 'state', opts.force ? L('你让 LazyWhale 立即跟进', 'You had LazyWhale follow up now') : L(`LazyWhale 跟进（第 ${n} 次）：已唤醒 Agent 查看当前进展`, `LazyWhale follow-up ${n}: woke the session to check where things stand`), known || null);
+  taskEvent(task, 'state', opts.force ? tr('follow.youHadLazywhaleFollow') : tr('follow.lazywhaleFollowUpWoke', { n }), known || null);
   kv.set(wokeKey(task), now());
   await sendToTask(task, `LazyWhale follow-up${opts.force ? ` (${ME} asked for it now)` : ` #${n}`}: this task is still open and nobody has touched it since ${r.updated_at.slice(0, 16).replace('T', ' ')} UTC.
 What was left: ${left || '(you did not say)'}
@@ -458,7 +453,7 @@ const askedAbout = (r: Row) => kv.get<string>(ASKED(r.id)) === stuckOn(r);
 async function weekly(r: Row): Promise<string> {
   const at = inHours(168);
   db.prepare('UPDATE tasks SET follow_at = ? WHERE id = ?').run(at, r.id);
-  (await import('./tasks.ts')).taskEvent(r.id, 'state', L(`LazyWhale 跟进：没有新进展，已经问过你一次，不再询问；${fmt(at)} 再查看`, `LazyWhale follow-up: nothing new, and you were asked once already; looking again ${fmt(at)}`), null);
+  (await import('./tasks.ts')).taskEvent(r.id, 'state', tr('follow.lazywhaleFollowUpNothing', { at: fmt(at) }), null);
   return 'weekly';
 }
 
@@ -469,12 +464,12 @@ async function askUser(r: Row): Promise<string> {
   const left = r.follow_on ?? leftOf(r.id);
   const id = ask({
     task: r.id, source: 'LazyWhale', blocking: false,
-    question: L(`${r.id} 跟进 ${r.follow_n} 次都没有新进展，如何处理？`, `${r.id} was followed up ${r.follow_n} times with nothing new. What now?`),
-    detail: L(`${r.title}${left ? `\n\n剩余事项：${left}` : ''}`, `${r.title}${left ? `\n\nLeft: ${left}` : ''}`),
+    question: tr('follow.wasFollowedUpTimes', { id: r.id, follow_n: r.follow_n }),
+    detail: tr('follow.leftOther', { title: r.title, left, hasLeft: !!left }),
     options: [
-      { label: L('继续跟进', 'Keep following up'), recommended: true },
-      { label: L('结束这个任务', 'Close this task') },
-      { label: L('由你自行处理', 'You handle it yourself'), description: L('任务保留，LazyWhale 不再主动跟进', 'The task stays; LazyWhale stops chasing it') },
+      { label: tr('follow.keepFollowingUp'), recommended: true },
+      { label: tr('follow.closeThisTask') },
+      { label: tr('follow.youHandleItYourself'), description: tr('follow.theTaskStaysLazywhale') },
     ],
   });
   kv.set(ASK(id), r.id);
@@ -487,13 +482,13 @@ export async function onAnswer(askId: string, answer: string | null): Promise<bo
   const task = kv.get<string>(ASK(askId));
   if (!task) return false;
   const tasks = await import('./tasks.ts');
-  const a = (answer ?? '').trim();
-  if (/^(结束这个任务|close this task)$/i.test(a)) tasks.reportDone(task, L('多次跟进没有新进展，你选择了结束', 'Followed up several times with nothing new; you chose to close it'), null, { byYou: true });
-  else if (/^(由你自行处理|你自己处理|我自己处理|you handle it yourself|i will handle it myself)$/i.test(a)) setOn(task, false);
+  const a = (answer ?? '').trim(), is = (key: Key) => Object.values(every(key)).some((x) => x.toLowerCase() === a.toLowerCase());
+  if (is('follow.closeThisTask')) tasks.reportDone(task, tr('follow.followedUpSeveralTimes'), null, { byYou: true });
+  else if (is('follow.youHandleItYourself') || /^(你自己处理|我自己处理|i will handle it myself)$/i.test(a)) setOn(task, false);
   else {
     db.prepare('UPDATE tasks SET follow_n = 0, follow_at = NULL WHERE id = ?').run(task);
     // His own words instead of an option are an instruction for the task.
-    if (a && !/^(继续跟进|keep following up)$/i.test(a)) await tasks.sendToTask(task, a).catch(() => undefined);
+    if (a && !is('follow.keepFollowingUp')) await tasks.sendToTask(task, a).catch(() => undefined);
   }
   changed('tasks');
   return true;

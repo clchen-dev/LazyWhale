@@ -25,8 +25,8 @@ https://raw.githubusercontent.com/clchen-dev/LazyWhale/main/docs/INSTALL-FOR-AGE
 
 - 一台 Mac，系统为 macOS 13 或更高版本。目前只在 macOS 上测试过，Windows、Ubuntu 等其他系统尚未测试，暂不支持。
 - 一个包含编程助手的订阅：**Claude**（Pro、Max、Team、Enterprise；免费版不包含 Claude Code），或者包含 Codex 的
-  **ChatGPT**。使用 Claude 时，全部功能可用。只有 ChatGPT 时，任务由 Codex 执行，但对话、摘要和连接（Slack、Gmail、Jira）
-  无法使用，这些功能需要 Claude。
+  **ChatGPT**。任选一个就够，对话、后台工作和任务都能用。只有通过 claude.ai
+  连接器读取的应用（Slack、Gmail、Jira、Confluence）需要 Claude；Slack 和 Jira 也可以用你自己的令牌。
 - 几分钟时间，大部分在等待下载。
 
 不需要提前安装别的东西。缺少的 Node 24、tmux、git 和助手的命令行程序，安装脚本都会补上。装有 Homebrew 时用它安装；没有时，
@@ -35,8 +35,9 @@ https://raw.githubusercontent.com/clchen-dev/LazyWhale/main/docs/INSTALL-FOR-AGE
 ## 安装前请了解
 
 - **懒鲸只在你的 Mac 上运行**，地址是 http://localhost:8860，使用你自己的登录。登录 Mac 后自动启动。
-- **任务不会每一步都问你。** 任务可以在你的 Mac 上读写文件、运行命令；凡是对外的操作（发消息、推送代码、提交 pull request），
-  都会先变成一张卡片，等你在页面上批准。
+- **任务会在你的 Mac 上读写文件、运行命令。** 使用 Claude Code 时默认先问你；设置向导和「设置 → 自动驾驶」中还可以选
+  「只问危险的」或「全部放行（Bypass）」。懒鲸识别出的对外操作（发消息、推送代码、提交 pull request）都会先变成一张卡片，等你批准。
+  它看不到哪些情况：[SECURITY.md](SECURITY.md)（英文）。
 - **任务使用你的订阅额度。** 后台工作（摘要、记忆，以及连接之后读取 Slack、Jira）也会使用。
 - 懒鲸不会合并任何 pull request。
 
@@ -67,9 +68,9 @@ scripts/setup.sh
 
 ## 开始使用
 
-1. 打开 http://localhost:8860。页面默认是英文，在 Settings → General 中可切换为中文。
-2. 使用 Claude Code 时：在对话框中写下要做的事，懒鲸会为它建立任务。只有 Codex 时：点击 **+** 旁边的箭头。
-3. 需要 Slack、Gmail、Jira 等应用时，在「连接」页中连接。它们一开始都是关闭的。
+1. 打开 http://localhost:8860。页面跟随这台 Mac 的语言，在「设置 → 通用」中可以切换。
+2. 设置向导会自己打开。走完后，在对话框中写下要做的事，懒鲸会为它建立任务。
+3. 需要 Slack、Gmail、Jira 等应用时，在「设置 → 连接器」中连接。它们一开始都是关闭的。
 4. 需要在 GitHub 上提交 pull request 时：先安装 [`gh`](https://cli.github.com)，再运行 `gh auth login`。
 
 语音输入、令牌、多个账号和其他设置：[AFTER-INSTALL.md](AFTER-INSTALL.md)（英文）。
@@ -98,6 +99,8 @@ cd ~/lazywhale && git pull && scripts/setup.sh && scripts/service.sh restart
 重启期间，正在运行的任务不会中断。
 
 ## 卸载
+
+先在页面上删掉模型 API（设置 → 模型）和添加的工具（设置 → 连接器），这样它们的密钥会从钥匙串中删除。
 
 ```sh
 cd ~/lazywhale

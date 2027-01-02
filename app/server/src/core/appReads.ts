@@ -7,7 +7,7 @@ import { lookingNow } from './appConnectors.ts';
 import { readBox, type BoxId } from './mailbox.ts';
 
 /*
- * How a plugin reads the app it connects: LazyWhale makes the read, so the plugin never holds a
+ * How a plugin reads the app it connects (docs/CONNECTIONS.md): LazyWhale makes the read, so the plugin never holds a
  * login. The plugin says what it wants to know; which tools, which model and how long are set here, by app.
  */
 

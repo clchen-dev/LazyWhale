@@ -21,7 +21,7 @@ export function serviceOf(verb: ActionVerb): Service {
  * plain "outward" arrow.
  */
 export function ServiceIcon({ service }: { service: Service }) {
-  const name = SERVICE_NAME[service] || tr('对外操作', 'Outward action');
+  const name = SERVICE_NAME[service] || tr('what.outwardAction');
   const p = { className: `svc svc-${service}`, viewBox: '0 0 24 24', width: 15, height: 15, role: 'img' as const, 'aria-label': name };
   const title = <title>{name}</title>;
   switch (service) {
@@ -57,11 +57,11 @@ export function ServiceIcon({ service }: { service: Service }) {
  * tint, and with `count` the "×n" on the tone's full colour.
  */
 export function Verb({ verb, title, count }: { verb: ActionVerb; title?: string; count?: number }) {
-  const v = ACTION_VERBS[verb] ?? ACTION_VERBS.other;
+  const known = verb in ACTION_VERBS ? verb : 'other', v = ACTION_VERBS[known];
   return (
     <span className="verb-wrap" title={title}>
       <span className="verb-ico"><ServiceIcon service={serviceOf(verb)} /></span>
-      <span className={`chip verb tone-${v.tone}`}>{tr(v.zh, v.en)}</span>
+      <span className={`chip verb tone-${v.tone}`}>{tr(`verb.${known}`)}</span>
       {count !== undefined && <span className={`chip verb verb-n tone-${v.tone}`}><b>×{count}</b></span>}
     </span>
   );

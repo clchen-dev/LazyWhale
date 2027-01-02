@@ -5,7 +5,10 @@
 #   LazyWhale-<version>-macos-<arch>.dmg   the app, with the engine inside; an installed app updates itself from it too
 # A version is the day and which release of that day: 20270101.1, 20270101.2, …
 # The engine is LazyWhale with its own Node and tmux, so the Mac needs neither. Everything it takes from outside has a
-# fixed version and checksum below. The app is signed "ad hoc" (no Apple account), so macOS asks at the first opening.
+# fixed version and checksum below.
+# LAZYWHALE_SIGN_ID="Developer ID Application: … (TEAM)" signs everything for Apple's check (scripts/mac-notarize.sh).
+# Without it the app is signed "ad hoc" (no Apple account), and macOS asks at the first opening. Both run under macOS'
+# hardened runtime, so what it forbids shows in every build.
 set -euo pipefail
 VERSION=${1:?version} OUT=${2:?out folder}
 [[ $VERSION =~ ^[0-9]{8}\.[1-9][0-9]*$ ]] || { echo "A version is the day and a number, such as 20270101.1"; exit 64; }
@@ -21,6 +24,8 @@ esac
 TMPDIR=${TMPDIR:-/tmp}; W=$(mktemp -d "${TMPDIR%/}/lazywhale-mac.XXXXXX"); trap 'rm -rf "$W"' EXIT
 E=$W/engine; mkdir -p "$E/bin" "$E/lib/node_modules" "$E/lazywhale/app" "$W/lib"
 step() { echo; echo "== $*"; }
+ID=${LAZYWHALE_SIGN_ID:--}
+sign() { if [[ $ID = - ]]; then codesign -f -s - --options runtime "$@"; else codesign -f -s "$ID" --options runtime --timestamp "$@"; fi; }
 
 fetch() { # <url> <sha256> : downloaded, checked, unpacked into $W/src/<name>
   local f=$W/${1##*/}
@@ -32,7 +37,7 @@ fetch() { # <url> <sha256> : downloaded, checked, unpacked into $W/src/<name>
 step "Node $NODE_V"
 fetch "https://nodejs.org/dist/v$NODE_V/node-v$NODE_V-darwin-$ARCH.tar.gz" "$NODE_SUM"
 N=$W/src/node-v$NODE_V-darwin-$ARCH
-cp "$N/bin/node" "$E/bin/node"; strip -x "$E/bin/node" 2>/dev/null; codesign -f -s - "$E/bin/node"
+cp "$N/bin/node" "$E/bin/node"; strip -x "$E/bin/node" 2>/dev/null || true; sign --entitlements "$ROOT/app/mac/signing/node.plist" "$E/bin/node"
 cp -R "$N/lib/node_modules/npm" "$E/lib/node_modules/npm"; rm -rf "$E/lib/node_modules/npm/"{docs,man}
 ln -s ../lib/node_modules/npm/bin/npm-cli.js "$E/bin/npm"   # plugins add their own programs with it
 cp "$N/LICENSE" "$E/bin/node.LICENSE"
@@ -67,7 +72,7 @@ set +e
   make -j4
 ) > "$W/tmux.log" 2>&1; rc=$?; set -e
 [[ $rc = 0 ]] || { tail -40 "$W/tmux.log"; exit 1; }
-cp "$W/src/tmux-$TMUX_V/tmux" "$E/bin/tmux"; strip "$E/bin/tmux"; codesign -f -s - "$E/bin/tmux"
+cp "$W/src/tmux-$TMUX_V/tmux" "$E/bin/tmux"; strip "$E/bin/tmux"; sign "$E/bin/tmux"
 for l in tmux-$TMUX_V/COPYING libevent-$LIBEVENT_V-stable/LICENSE utf8proc-$UTF8PROC_V/LICENSE.md jemalloc-$JEMALLOC_V/COPYING; do echo "--- $l"; cat "$W/src/$l"; done > "$E/bin/tmux.LICENSE"
 if otool -L "$E/bin/tmux" | tail -n +2 | grep -v '^[[:space:]]*/usr/lib/'; then echo "tmux needs something macOS does not have"; exit 1; fi
 "$E/bin/tmux" -V
@@ -75,8 +80,8 @@ if otool -L "$E/bin/tmux" | tail -n +2 | grep -v '^[[:space:]]*/usr/lib/'; then 
 step "LazyWhale $VERSION"
 cd "$ROOT"
 [[ -d app/web/dist && -d app/node_modules/tsx ]] || { echo "First: cd app && npm ci && npm run build"; exit 1; }
-rsync -a --exclude node_modules --exclude .git --exclude .DS_Store --exclude '/app/web/src' --exclude '/app/server/test' --exclude '/app/mac' \
-  app plugins scripts LICENSE README.md "$E/lazywhale/"
+rsync -a --exclude node_modules --exclude .git --exclude .DS_Store --exclude '/app/web/src' --exclude '/app/*/test' --exclude '/app/packages/*/test' --exclude '/plugins/*/test' --exclude '/app/mac' \
+  app languages plugins scripts LICENSE README.md "$E/lazywhale/"
 echo "$VERSION" > "$E/lazywhale/app/VERSION"
 # Only the packages needed at run time. tsx (it runs the TypeScript) is a development package by name, so it is added.
 (cd app
@@ -89,6 +94,10 @@ while read -r p; do
 done < "$W/packages"
 ln -sfn ../app/node_modules "$E/lazywhale/plugins/node_modules"
 find "$E/lazywhale/app/node_modules" \( -name 'win32*' -o -name 'linux*' -o -name "darwin-$OTHER*" \) -path '*prebuilds*' -prune -exec rm -rf {} +
+# Every program and library the packages bring, or Apple refuses the whole.
+find "$E/lazywhale" "$E/lib" -type f \( -perm -u+x -o -name '*.node' -o -name '*.dylib' \) -print0 | while IFS= read -r -d '' f; do
+  [[ $(file -b "$f") != *Mach-O* ]] || sign "$f"
+done
 du -sh "$E" | cut -f1; du -sm "$E"/lib/* "$E"/bin/node "$E"/lazywhale/* "$E"/lazywhale/app/* | sort -rn | head -8 | sed "s#$E/##"
 
 step "The engine starts on a Mac with nothing else"
@@ -110,7 +119,7 @@ ditto "$TARGET/release/bundle/macos/LazyWhale.app" "$A"
 cp "$W/engine.txz" "$A/Contents/Resources/engine.txz"
 # Tauri wants three numbers; what macOS shows is the version itself.
 plutil -replace CFBundleShortVersionString -string "$VERSION" "$A/Contents/Info.plist"
-codesign -f -s - "$A"; codesign --verify --deep --strict "$A"
+sign --entitlements "$ROOT/app/mac/signing/app.plist" "$A"; codesign --verify --deep --strict "$A"
 
 step "The app opens LazyWhale's page"
 mkdir -p "$T/home2"
@@ -124,4 +133,7 @@ for try in 1 2 3 4 5; do
   [[ $try -lt 5 ]] || exit 1
   sleep $((try * 3))
 done
+[[ $ID = - ]] || sign "$OUT/LazyWhale-$VERSION-macos-$ARCH.dmg"
+# Apple looks into disk images and zips, not into the .txz the engine is packed in: it gets the programs beside it.
+[[ $ID = - ]] || ditto -c -k "$E" "$OUT/engine-$VERSION-macos-$ARCH.zip"
 step "Done"; (cd "$OUT" && ls -lh ./*"$VERSION-macos-$ARCH"* | awk '{print $5, $9}')

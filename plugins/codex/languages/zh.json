@@ -1,0 +1,21 @@
+{
+  "$language": {
+    "name": "简体中文",
+    "english": "Simplified Chinese",
+    "locale": "zh-CN"
+  },
+  "and": "、",
+  "codexDoesNotRun": "Codex 没有按懒鲸的限制运行，所以没有启动：{what}",
+  "codexGaveNoUsage": "Codex 暂未提供用量。使用 API key 登录时无法读取，使用 ChatGPT 账号登录才有。",
+  "codexHasNotBeen": "懒鲸尚未测试过 Codex {version}，已测试的版本是 {TESTED}。",
+  "codexHasNotBeenTested": "懒鲸尚未测试过 Codex {version}。",
+  "codexIsNotInstalled": "这台 Mac 上没有安装 Codex。",
+  "codexIsNotSigned": "Codex 还没登录。请打开设置向导，点它的「登录」。",
+  "manifest.description": "由 Codex 执行任务。它在断网的沙箱中工作，每一步都先经过懒鲸；对外发送的内容仍需你批准。",
+  "manifest.displayName": "Codex",
+  "noAnswerInTime": "Codex 没有及时回答。",
+  "notConnectedToThis": "尚未连接这个 Codex。",
+  "notSignedInInTime": "10 分钟内没有完成登录，请再试一次。",
+  "signInDidNotWork": "ChatGPT 那边没有完成登录，请再试一次。",
+  "theCodexProcessStopped": "Codex 的进程已停止。发送消息即可重新启动。"
+}

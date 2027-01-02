@@ -4,6 +4,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useLiveEvents } from './api';
 import { PetDesktop } from './components/Pet';
 import { setClientKind } from './lib/notify';
+import { languageReady } from './lib/lang';
+import { checkBrowser } from './lib/browser';
 import './styles.css';
 
 /*
@@ -24,8 +26,8 @@ class ReloadOnError extends Component<{ children: ReactNode }, { failed: boolean
 }
 function PetWindow() { useLiveEvents(); useEffect(() => { document.title = 'LazyWhale'; }, []); return <PetDesktop />; }
 
-createRoot(document.getElementById('root')!).render(
+void Promise.all([languageReady, checkBrowser()]).then(() => createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}><ReloadOnError><PetWindow /></ReloadOnError></QueryClientProvider>
   </StrictMode>,
-);
+));

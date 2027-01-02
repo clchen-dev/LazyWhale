@@ -1,5 +1,5 @@
 // Reading large files without stopping the server. One Node process serves the page, every terminal and the hooks, so
-// anything synchronous and slow freezes them all: in an earlier tool the page and its terminals froze for 25 s every 5
+// anything synchronous and slow freezes them all: once the page and its terminals froze for 25 s every 5
 // minutes while a pass read every transcript with readFileSync. Claude transcripts run to hundreds of MB, so new code
 // reads them here: line by line from a stream, or just their first or last bytes. (sessions.ts keeps its capped
 // synchronous read for a single transcript's tail; anything that walks many files uses these.)

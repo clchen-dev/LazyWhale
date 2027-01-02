@@ -1,27 +1,33 @@
+import { ownLanguages } from '../languages.ts';
 import { mkdirSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { PluginInfo, QueueItem, QueueKind } from '@ws/shared';
-import type { Caller, Card, GateCall, NewTask, SessionEvent, TaskInfo } from '@lazywhale/plugin-sdk';
-import { commandsOf, discover, ExtensionHost, settingValue, type Found, type PluginStatus } from '@lazywhale/plugin-host';
+import type { AgentInstall, Caller, Card, GateCall, NewTask, PageName, SessionEvent, TaskInfo } from '@lazywhale/plugin-sdk';
+import { commandsOf, discover, ExtensionHost, partIds, settingValue, type Found, type PluginStatus } from '@lazywhale/plugin-host';
 import { broadcast, changed, onChanged } from '../bus.ts';
 import { config, ME, ROLE } from '../config.ts';
 import { db } from '../db.ts';
-import { L, lang } from '../i18n.ts';
+import { tr, LANG, lang } from '../i18n.ts';
 import { childPath } from '../sh.ts';
 import { createTask, dropTask, lineUp, taskEvent, teardown } from '../tasks.ts';
-import { getSettings, savePluginOn, savePluginSettings } from '../settings.ts';
+import { getSettings, rereadSettings, savePluginOn, savePluginSettings } from '../settings.ts';
 import { slackTerms } from '../signals/words.ts';
 import { PICKABLE } from '../templates.ts';
 import * as bus from './bus.ts';
 import { TOPIC } from './contracts.ts';
 import { liveOf, onExecutorEvent, sessionRow } from '../sessions.ts';
 import { askApp, getApp, viaOf } from './appReads.ts';
+import { remoteSeen, setRemote } from './remote.ts';
+import { petKey } from './browsers.ts';
 import { askGate, setExecutors, specOf, type Provided } from './executors.ts';
 import { setAppConnectors } from './appConnectors.ts';
+import { pluginRoots, setConnectorList } from './connectorList.ts';
 import { setExtensions } from './plugins.ts';
 import { conversationList, conversationPage, saveConversationFile, saveConversationOriginal } from './talkRead.ts';
 import { aboutTask, askModel, ownSettings, unknownValue, valuesFor, workTexts } from './pluginServices.ts';
+import { record } from './log.ts';
+import { countCall, savePluginCalls, usageOf } from './pluginUsage.ts';
 
 /*
  * The plugins that run in the extension host (docs/PLUGIN-SPEC.md): plugins/<name>/ at the top of the repo, each a
@@ -29,12 +35,13 @@ import { aboutTask, askModel, ownSettings, unknownValue, valuesFor, workTexts } 
  * older plugins in app/server/src/plugins still run inside the server (core/plugins.ts) until they are moved.
  */
 
-const ROOT = resolve(import.meta.dirname, '../../../..');
 let found: Found[] = [];
 let host: ExtensionHost | null = null;
 /** The last cards each plugin gave: they stay while the host restarts. */
 const cards = new Map<string, QueueItem[]>();
 const held = new Map<string, string>();
+/** What a plugin that runs says it still needs from the user. */
+const needs = new Map<string, string>();
 
 const manifest = (id: string) => host!.found(id)!.manifest;
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what); }
@@ -71,13 +78,19 @@ const execSession = (plugin: string, id: unknown) => {
 
 /** A plugin reads only the apps whose connector is its own. */
 const ownApp = (plugin: string, id: unknown): string => {
-  need(typeof id === 'string' && manifest(plugin).contributes?.connectors?.some((c) => c.id === id), `${String(id)} is not an app of ${plugin}`);
+  need(typeof id === 'string' && partIds(manifest(plugin)).includes(id), `${String(id)} is not an app of ${plugin}`);
   return id as string;
 };
 
 const API: Record<string, (plugin: string, ...a: unknown[]) => unknown> = {
   'cards.set': setCards,
   changed: (plugin) => { broadcast({ type: 'plugin', id: plugin }); },
+  'health.set': (plugin, problem) => {
+    const next = typeof problem === 'string' ? problem.trim().slice(0, 300) : '';
+    if (next === (needs.get(plugin) ?? '')) return;
+    if (next) needs.set(plugin, next); else needs.delete(plugin);
+    broadcast({ type: 'plugin', id: '*' });
+  },
   'tasks.types': () => PICKABLE().map((t) => ({ id: t.id, label: t.label })),
   'tasks.get': (_p, ids) => {
     need(Array.isArray(ids) && ids.length <= 5000, 'ids must be a list of at most 5000');
@@ -96,6 +109,10 @@ const API: Record<string, (plugin: string, ...a: unknown[]) => unknown> = {
   'models.json': (p, q, signal) => askModel(short(p), q, signal as AbortSignal),
   'work.texts': (p, source, from) => workTexts(p, source, from),
   'work.slackTerms': (_p, signal) => slackTerms(signal as AbortSignal),
+  'remote.set': (p, r) => setRemote(p, r),
+  'remote.seen': () => remoteSeen(),
+  // Only for the window LazyWhale's own plugin opens: any other program asks the user (core/browsers.ts).
+  'page.key': (p) => { need(p === 'lazywhale.pets', 'page.key is for the pet window'); return petKey(); },
   'conversations.list': () => conversationList(),
   'conversations.read': (p, id, from, mask, signal) => conversationPage(p, id, from, mask, signal as AbortSignal),
   'conversations.save': (p, ref, to) => saveConversationFile(dataOf(p), ref, to),
@@ -131,15 +148,16 @@ const API: Record<string, (plugin: string, ...a: unknown[]) => unknown> = {
 Object.assign(API, {
   'executors.live': async (p) => (await liveOf((manifest(p).contributes?.executors ?? []).map((e) => e.id))).map(specOf),
   'executors.event': (p, id, e) => onExecutorEvent(execSession(p, id).id, e as SessionEvent),
-  'executors.askGate': (p, id, c) => askGate(execSession(p, id), c as GateCall),
+  // "Outside the sandbox" is for LazyWhale's own tool to say (modelPort.ts), which also runs the command there.
+  'executors.askGate': (p, id, c) => { const { outside: _, ...call } = c as GateCall & { outside?: boolean }; return askGate(execSession(p, id), call as GateCall); },
 } satisfies typeof API);
 setExecutors({
-  list: () => found.filter((f) => host?.offered(f.id)).flatMap((f) => (f.manifest.contributes?.executors ?? []).map((e): Provided => ({ id: e.id, title: e.title, plugin: f.id }))),
-  call: ((e: Provided, method: string, args: unknown[]) => callPlugin(e.plugin, 'executor', e.id, { method, args })) as Parameters<typeof setExecutors>[0]['call'],
+  list: () => found.filter((f) => host?.offered(f.id)).flatMap((f) => (f.manifest.contributes?.executors ?? []).map((e): Provided => ({ id: e.id, title: e.title, plugin: f.id, box: !!e.box, hosts: e.box && e.box !== true ? e.box.hosts : undefined }))),
+  call: ((e: Provided, method: string, args: unknown[], signal?: AbortSignal, ms?: number) => callPlugin(e.plugin, 'executor', e.id, { method, args }, undefined, signal, ms)) as Parameters<typeof setExecutors>[0]['call'],
 });
 
 setAppConnectors({
-  plugin: (id) => { const f = found.find((x) => !x.problem && x.manifest.contributes?.connectors?.some((c) => c.id === id)); return f ? { id: f.id, on: wanted(f.id) && !held.has(f.id), connectors: f.manifest.contributes!.connectors!.map((c) => c.id) } : null; },
+  plugin: (id) => { const f = found.find((x) => !x.problem && partIds(x.manifest).includes(id)); return f ? { id: f.id, on: wanted(f.id) && !held.has(f.id), connectors: partIds(f.manifest) } : null; },
   call: (plugin, id, args, signal) => callPlugin(plugin, 'connector', id, args, undefined, signal),
 });
 
@@ -147,42 +165,51 @@ setAppConnectors({
 
 const short = (id: string) => id.replace(/^lazywhale\./, '');
 const dataOf = (id: string) => join(config.dataDir, 'plugins', id);
+/** A plugin that is on turns this page of LazyWhale's on (contributes.pages). */
+export const pageOn = (page: PageName) => found.some((f) => host?.offered(f.id) && f.manifest.contributes?.pages?.includes(page));
+/** Every plugin that runs a coding agent, on or not, with what its manifest says on how to get the agent (guide.ts). `dir`: the plugin's data folder. */
+export interface AgentPlugin { id: string; title: string; plugin: string; on: boolean; needsApi: boolean; service?: string; install?: AgentInstall; dir: string }
+export const agentPlugins = (): AgentPlugin[] => found.filter((f) => !f.problem).flatMap((f) => (f.manifest.contributes?.executors ?? []).map((e): AgentPlugin =>
+  ({ id: e.id, title: e.title, plugin: f.id, on: !!host?.offered(f.id), needsApi: e.box === true, service: e.service, install: e.install, dir: dataOf(f.id) })));
 /** Where a file the page sends waits for the plugin's command. */
 export const incomingDir = (id: string) => { need(host?.has(id), `No plugin ${id}`); return join(dataOf(id), 'incoming'); };
 /** On or off: the switch on the page, else `"plugins": { "<id>": false }` in the config file (a built-in one also by its short name), else the plugin's own default. */
 const wanted = (id: string) => getSettings().plugins[id] ?? config.plugins[id] ?? config.plugins[short(id)] ?? manifest(id).enabledByDefault !== false;
 
-export interface StartOptions { log?: (level: 'info' | 'warn' | 'error', text: string) => void; roots?: { dir: string; builtIn: boolean }[]; tune?: Partial<ConstructorParameters<typeof ExtensionHost>[1]> }
+export interface StartOptions { log?: ConstructorParameters<typeof ExtensionHost>[1]['log']; roots?: { dir: string; builtIn: boolean }[]; tune?: Partial<ConstructorParameters<typeof ExtensionHost>[1]> }
 
 /** How this Mac reaches the internet, when it goes through a proxy. */
 const PROXY = Object.fromEntries(['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY'].flatMap((k) => [k, k.toLowerCase()]).map((k) => [k, process.env[k]]));
 
 /** Reads the plugins' manifests: what they offer is known from here on. None of their code runs yet. */
 export function loadExtensions(o: StartOptions = {}) {
-  const log = o.log ?? ((level, t) => console[level](t));
-  // LAZYWHALE_PLUGIN_DIRS: folders of plugins being written, besides the built-in ones.
-  const extra = (process.env.LAZYWHALE_PLUGIN_DIRS ?? '').split(':').filter(Boolean);
-  found = discover(o.roots ?? [{ dir: join(ROOT, 'plugins'), builtIn: true }, ...extra.map((dir) => ({ dir: resolve(dir), builtIn: false }))]);
+  const log = o.log ?? ((level, text, { plugin, ...about }) => record({ level, from: plugin ?? 'plugins', text, ...about }));
+  found = discover(o.roots ?? pluginRoots(), ownLanguages());
   held.clear();
   for (const f of found) f.problem ??= unknownValue(f.manifest);
+  setConnectorList(found);
+  rereadSettings();
   host = new ExtensionHost(found, {
     api: (plugin, method, args, signal) => API[method]!(plugin, ...args, signal),
     env: () => ({ lang: lang(), me: ME, role: ROLE }),
     values: (f) => valuesFor(f.manifest),
     dataDir: (id) => { const d = dataOf(id); mkdirSync(d, { recursive: true }); return d; },
-    log, onState: () => { changed('queue'); broadcast({ type: 'plugin', id: '*' }); },
+    log, onCall: countCall,
+    onState: () => { for (const s of host?.status() ?? []) if (s.state !== 'running' && s.state !== 'starting') needs.delete(s.id); changed('queue'); broadcast({ type: 'plugin', id: '*' }); },
     group: (id) => config.pluginProcesses[id] ?? config.pluginProcesses[short(id)] ?? 'main',
     // Not the server's environment: it can hold keys and session variables no plugin asked for.
-    processEnv: Object.fromEntries(Object.entries({ PATH: childPath, HOME: homedir(), TMPDIR: tmpdir(), LANG: process.env.LANG, TZ: process.env.TZ, NODE_ENV: process.env.NODE_ENV,
+    processEnv: Object.fromEntries(Object.entries({ PATH: childPath, HOME: homedir(), TMPDIR: tmpdir(), LANG: process.env.LANG, TZ: process.env.TZ, ICU_TIMEZONE_FILES_DIR: process.env.ICU_TIMEZONE_FILES_DIR,
       // A test's stand-in for the desktop pet's Electron.
       LAZYWHALE_ELECTRON: process.env.LAZYWHALE_ELECTRON,
+      // A test's stand-in for the tailscale command.
+      LAZYWHALE_TAILSCALE: process.env.LAZYWHALE_TAILSCALE,
       // Where gh keeps its settings, when that is not its usual place.
       GH_CONFIG_DIR: process.env.GH_CONFIG_DIR, GH_HOST: process.env.GH_HOST, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, ...PROXY }).filter(([, v]) => v !== undefined)),
     ...o.tune,
   });
   const safe = process.env.LAZYWHALE_NO_PLUGINS === '1';
   for (const f of found) {
-    if (f.problem) { log('warn', `plugin ${f.id}: ${f.problem}`); continue; }
+    if (f.problem) { log('warn', f.problem, { plugin: f.id }); continue; }
     // What a page sent when LazyWhale stopped.
     rmSync(incomingDir(f.id), { recursive: true, force: true });
     const why = safe ? 'safe mode (LAZYWHALE_NO_PLUGINS=1)' : config.observe && !f.manifest.readOnly ? 'watch-only mode: this plugin could change something' : null;
@@ -199,7 +226,7 @@ export function startExtensions() {
   undo = [() => { on = false; if (timer) clearTimeout(timer); }, bus.on(TOPIC.settingsChanged, () => host?.event('settings'))];
   host?.start();
 }
-export async function stopExtensions() { for (const u of undo.splice(0)) u(); await host?.close(); }
+export async function stopExtensions() { for (const u of undo.splice(0)) u(); savePluginCalls(); await host?.close(); }
 
 // ----- what the server and the page use -----
 
@@ -221,8 +248,8 @@ const offeredTools = () => found.filter((f) => host?.offered(f.id)).flatMap((f) 
 /** The plugins' tools for a session (mcp-stdio.ts asks once, when the session starts). */
 export const pluginTools = () => offeredTools().map((t) => ({ ...t, description: t.description.replaceAll('{{me}}', ME), instruction: t.instruction?.replaceAll('{{me}}', ME) ?? null }));
 
-const refuse = (code: number, zh: string, en: string) => Object.assign(new Error(L(zh, en)), { code });
-const known = (id: string) => { const f = host?.found(id); if (!f) throw refuse(404, `没有找到插件 ${id}`, `No plugin ${id}`); return f; };
+const refuse = (code: number, why: string) => Object.assign(new Error(why), { code });
+const known = (id: string) => { const f = host?.found(id); if (!f) throw refuse(404, tr('extensions.noPlugin', { id })); return f; };
 /** Turning a plugin on, off and on again quickly: one step after the other. */
 let turn: Promise<unknown> = Promise.resolve();
 const inTurn = <T>(f: () => Promise<T>) => { const p = turn.then(f); turn = p.catch(() => undefined); return p; };
@@ -232,7 +259,7 @@ export async function restartExtensions(id?: string) {
   if (!id) return inTurn(() => host!.restart());
   known(id);
   return inTurn(async () => {
-    if (!wanted(id) || held.has(id)) throw refuse(409, '这个插件已关闭', 'This plugin is off');
+    if (!wanted(id) || held.has(id)) throw refuse(409, tr('extensions.thisPluginIsOff'));
     await host!.disable(id, 'restart');
     host!.enable(id);
   });
@@ -242,10 +269,12 @@ export async function restartExtensions(id?: string) {
 export async function setPluginOn(id: string, on: boolean) {
   const f = known(id);
   return inTurn(async () => {
-    if (on && f.problem) throw refuse(409, `这个插件无法使用：${f.problem}`, `This plugin cannot be used: ${f.problem}`);
+    if (on && f.problem) throw refuse(409, tr('extensions.thisPluginCannotBe', { problem: f.problem }));
     const busy = on ? [] : await liveOf((f.manifest.contributes?.executors ?? []).map((e) => e.id));
-    if (busy.length) throw refuse(409, `还有 ${busy.length} 个任务正在使用它，请先停止这些任务再关闭`, `${busy.length} running ${busy.length === 1 ? 'task uses' : 'tasks use'} it; stop ${busy.length === 1 ? 'it' : 'them'} first`);
+    if (busy.length) throw refuse(409, tr('extensions.runningOneOtherIt', { n: busy.length }));
     savePluginOn(id, on);
+    // Whatever the plugin still does, its door is shut.
+    if (!on) setRemote(id, null);
     if (f.problem || held.has(id)) return;
     if (!on) await host!.disable(id);
     else if (!host!.offered(id)) host!.enable(id);
@@ -258,12 +287,18 @@ export function setPluginSettings(id: string, patch: unknown) {
   const next: Record<string, boolean | number | string> = {};
   for (const [k, v] of Object.entries((patch ?? {}) as Record<string, unknown>)) {
     const d = defs.find((x) => x.key === k), ok = d && settingValue(d, v);
-    if (ok === undefined) throw refuse(400, `设置 ${k} 的值无效`, `The setting ${k} does not take this value`);
+    if (ok === undefined) throw refuse(400, tr('extensions.theSettingDoesNot', { setting: k }));
     next[k] = ok;
   }
   savePluginSettings(id, next);
   host!.event('settings');
   broadcast({ type: 'plugin', id: '*' });
+}
+/** What a plugin did in the last days, and what its programs use now. */
+export function pluginUsage(id: string) {
+  known(id);
+  const all = extensionStatus(), me = all.find((s) => s.id === id)!;
+  return usageOf(id, dataOf(id), me.state === 'running' ? me.pid : null, all.filter((s) => s.id !== id && s.group === me.group && s.state === 'running').length);
 }
 export const extensionStatus = (): PluginStatus[] => host?.status() ?? [];
 
@@ -274,8 +309,8 @@ setExtensions({
     return {
       id: s.id, name: f.manifest.displayName, description: f.manifest.description, core: false, on: wanted(s.id), settings: ownSettings(f.manifest),
       // Idle: it starts with its first call; to the user that is running.
-      state: s.state === 'off' ? 'off' : s.state === 'failed' ? 'failed' : 'running', error: s.error ?? held.get(s.id) ?? null,
-      offers: commandsOf(f.manifest).map((x) => x.name), listens: [], routes: [], settingsFile: null, tools: (c.tools ?? []).map((t) => t.name), cards: c.cards ?? [], requires: [], agents: (c.executors ?? []).map((e) => ({ id: e.id, title: e.title })), connectors: (c.connectors ?? []).map((e) => e.id),
+      state: s.state === 'off' ? 'off' : s.state === 'failed' ? 'failed' : 'running', error: s.error ?? held.get(s.id) ?? null, needs: needs.get(s.id) ?? null,
+      offers: commandsOf(f.manifest).map((x) => x.name), listens: [], routes: [], settingsFile: null, tools: (c.tools ?? []).map((t) => t.name), cards: c.cards ?? [], requires: [], agents: (c.executors ?? []).map((e) => ({ id: e.id, title: e.title })), connectors: partIds(f.manifest),
       hosted: { version: f.version, builtIn: f.builtIn, process: s.group, pid: s.pid, lastError: s.lastError, permissions: f.manifest.permissions ?? [] },
     };
   }),

@@ -10,6 +10,7 @@ import { fmtTime, STATE_LABEL } from '../lib/format';
 import { taskWords } from '../lib/taskWords';
 import { shownState, StateDot } from './Board';
 import { tr } from '../lib/i18n';
+import { withBase } from '../lib/base';
 import { doingInWords, noticeInWords, stepName, stepsInWords } from '../lib/steps';
 import { useChatBox } from '../lib/chatBox';
 import { setDraft, useDraft } from '../lib/drafts';
@@ -18,9 +19,9 @@ import { ReplyBox } from './ReplyBox';
 import { SentImages, splitImages } from './Attach';
 
 /** Your message: its text, then the images you pasted, shown as images rather than their [Image: …] lines. */
-function YourText({ text, md = false }: { text: string; md?: boolean }) {
-  const s = splitImages(text);
-  return <>{s.text && (md ? <Markdown text={s.text} /> : s.text)}<SentImages urls={s.images} files={s.files} /></>;
+function YourText({ text, md = false, pictures = [] }: { text: string; md?: boolean; /** Pasted in the agent's terminal: in the text they are [Image #2]. */ pictures?: string[] }) {
+  const s = splitImages(pictures.length ? text.replace(/\[Image #\d+\] ?/g, '') : text);
+  return <>{s.text && (md ? <Markdown text={s.text} /> : s.text)}<SentImages urls={[...pictures.map(withBase), ...s.images]} files={s.files} /></>;
 }
 
 /** Keeps the log at its end as messages arrive, unless you scrolled up to read. `last`: a part at the end that is read from its top when it is taller than the log. */
@@ -75,7 +76,7 @@ function TaskCard({ id }: { id: string }) {
   if (!t) return <TaskLink id={id} arrow />;
   const state = shownState(t);
   return (
-    <Link to="/task/$id" params={{ id }} className="chat-task" title={tr('打开任务', 'Open the task')}>
+    <Link to="/task/$id" params={{ id }} className="chat-task" title={tr('common.openTheTask')}>
       <b><StateDot state={state} />{taskWords(t.title)}</b>
       <small>{taskWords(id)} · {STATE_LABEL[state]}</small>
     </Link>
@@ -94,11 +95,11 @@ export function ChatLog({ entries, newestFirst = false, task }: { entries: Dispa
         <div key={e.id} className={`msg ${e.role === 'you' ? 'me' : 'them'} ${e.pending ? 'pending' : ''}`}>
           <div className="bubble">
             {e.role === 'you' ? <YourText text={e.text} md />
-              : e.pending && /^[.…\s]*$/.test(e.text) ? <span className="typing" role="status"><span className="typing-dots" aria-hidden><i /><i /><i /></span>{tr('LazyWhale 正在处理', 'LazyWhale is working on it')}</span>
+              : e.pending && /^[.…\s]*$/.test(e.text) ? <span className="typing" role="status"><span className="typing-dots" aria-hidden><i /><i /><i /></span>{tr('chat.lazywhaleIsWorkingOn')}</span>
               : <>{<Markdown text={e.text} />}{e.pending && <span className="typing-dots tail" aria-hidden><i /><i /><i /></span>}</>}
             {e.detail && (
               <details className="small session-said">
-                <summary>{tr('查看 Agent 的原话', "See the session's own words")}</summary>
+                <summary>{tr('chat.seeTheSessionsOwn')}</summary>
                 <Markdown text={e.detail} />
               </details>
             )}
@@ -118,19 +119,20 @@ export function ChatLog({ entries, newestFirst = false, task }: { entries: Dispa
  * Where the box sits is the user's setting (lib/chatBox): at the bottom with the history oldest first above it, or on
  * top with the newest turn first below it. The box takes the cursor when the page opens.
  */
-export function WhaleChat({ entries, quote, onClearQuote, waiting }: { entries: DispatchEntry[]; quote: Quote | null; onClearQuote: () => void; waiting?: React.ReactNode }) {
+export function WhaleChat({ entries, quote, onClearQuote, waiting, notice }: { entries: DispatchEntry[]; quote: Quote | null; onClearQuote: () => void; waiting?: React.ReactNode; notice?: React.ReactNode }) {
   const where = useChatBox();
   const { ref, onScroll } = useStickToBottom(entries.length + (entries.at(-1)?.text ?? ''));
   const ask = (
     <div className="lazywhale-ask">
+      {notice}
       {quote && (
         <div className="lazywhale-quote">
-          <div className="lazywhale-quote-h"><span className="dim small">{tr('关于', 'About')}</span> <TaskLink id={quote.task} className="linky small" />{quote.label && <b className="small">{quote.label}</b>}<span className="grow" />
-            <button type="button" className="plainbtn dim" aria-label={tr('移除引用', 'Remove the quote')} onClick={onClearQuote}>×</button></div>
+          <div className="lazywhale-quote-h"><span className="dim small">{tr('common.about')}</span> <TaskLink id={quote.task} className="linky small" />{quote.label && <b className="small">{quote.label}</b>}<span className="grow" />
+            <button type="button" className="plainbtn dim" aria-label={tr('chat.removeTheQuote')} onClick={onClearQuote}>×</button></div>
           {quote.text && <div className="lazywhale-quote-t small">{quote.text.length > 600 ? `${quote.text.slice(0, 600)}…` : quote.text}</div>}
         </div>
       )}
-      <ReplyBox draft="chat:lazywhale" chat autoFocus minRows={1} placeholder={quote ? tr('关于这部分，你想让 LazyWhale 做什么？', 'What should LazyWhale do about this part') : tr('告诉 LazyWhale 要做什么，也可以直接粘贴链接', 'Tell LazyWhale; pasting a link works too')}
+      <ReplyBox draft="chat:lazywhale" chat autoFocus minRows={1} placeholder={quote ? tr('chat.whatShouldLazywhaleDo') : tr('chat.tellLazywhalePastingA')} short={tr('phoneView.tellLazywhale')}
         onSend={async (t) => {
           if (!quote) return void await api.dispatch(t);
           onClearQuote();
@@ -140,13 +142,13 @@ export function WhaleChat({ entries, quote, onClearQuote, waiting }: { entries: 
   );
   const history = (
     <div className="lazywhale-history">
-      {entries.length === 0 && <p className="dim empty-note">{tr('你好，我是 LazyWhale。有事直接告诉我就好，不用选类型，也不用填标题。我会判断是新建任务，还是交给正在进行的任务。', 'Hi, I am LazyWhale. Just tell me what you need: no type to pick, no title to fill in. I work out whether it is a new task or belongs to one already running.')}</p>}
+      {entries.length === 0 && <p className="dim empty-note">{tr('chat.hiIAmLazywhale')}</p>}
       {where === 'top' && waiting}
       <ChatLog entries={entries} newestFirst={where === 'top'} />
       {where !== 'top' && waiting}
     </div>
   );
-  const label = tr('主会话', 'Main chat');
+  const label = tr('common.mainChat');
   if (where === 'top') return <div className="pane"><section className="lazywhale-tab" aria-label={label}>{ask}{history}</section></div>;
   return (
     <section className="lazywhale-chat" aria-label={label}>
@@ -206,7 +208,7 @@ export function SaidRows({ list, working = false }: { list: SessionMessage[]; wo
     const timed = you || (next ? next.role === 'user' : !working);
     return (
       <div key={m.seq} className={`msg ${you ? 'me' : 'them'}`} title={timed ? undefined : fmtTime(m.at)}>
-        <div className="bubble">{you ? <YourText text={m.text} md /> : <Markdown text={m.text} />}</div>
+        <div className="bubble">{you ? <YourText text={m.text} pictures={m.pictures} md /> : <Markdown text={m.text} />}</div>
         {timed && <span className="when">{fmtTime(m.at)}</span>}
       </div>
     );
@@ -221,7 +223,7 @@ export interface Asks { n: number; key: string; cards: React.ReactNode }
  * What you type goes to it directly, not through LazyWhale's chat. For an agent without a terminal (Codex) it is the
  * only view; for Claude the other one is its terminal (`onTerminal`), where its own questions are answered.
  */
-export function SessionTalk({ taskId, session, agent, closed, top, asks, onTerminal }: { taskId: string; session: SessionSummary | undefined; agent: string; closed: boolean; top?: React.ReactNode; asks: Asks; onTerminal?: () => void }) {
+export function SessionTalk({ taskId, session, agent, closed, top, asks, onTerminal }: { taskId: string; session: SessionSummary | undefined; agent: string; closed: boolean; top?: React.ReactNode; asks: Asks; /** `computer`: its terminal is not on this page. */ onTerminal?: (() => void) | 'computer' }) {
   const [n, setN] = useState(PAGE);
   const { data, error, isFetching } = useMessages(session?.id, n);
   const activity = useSessionActivity(session?.id);
@@ -258,29 +260,29 @@ export function SessionTalk({ taskId, session, agent, closed, top, asks, onTermi
   }, [any, ref]);
   const said = list.filter((m) => m.role === 'user' || m.role === 'assistant').length;
   return (
-    <section className="lazywhale-chat" aria-label={tr(`跟 ${agent} 对话`, `Conversation with ${agent}`)}>
+    <section className="lazywhale-chat" aria-label={tr('chat.conversationWith', { agent })}>
       {top}
       <div className="lazywhale-log" ref={ref} onScroll={onScroll}>
         <div className="lazywhale-history">
           {error && <p className="empty-note">{errorText(error)}</p>}
-          {said >= n && <button type="button" className="btn quiet sm talk-more" disabled={isFetching} onClick={() => setN(n * 4)}>{tr('查看更早的消息', 'Show earlier')}</button>}
-          {!data && !error && session && <p className="dim empty-note">{tr('读取中…', 'Loading…')}</p>}
-          {!list.length && !waiting.length && !error && (data || !session) && <p className="dim empty-note">{tr('在下方输入要做的事。它的每一步都会显示在这里；需要对外发送的内容会先等你批准。', 'Say below what to do. Each step it takes shows here; anything to be sent out waits for your approval first.')}</p>}
+          {said >= n && <button type="button" className="btn quiet sm talk-more" disabled={isFetching} onClick={() => setN(n * 4)}>{tr('common.showEarlier')}</button>}
+          {!data && !error && session && <p className="dim empty-note">{tr('common.loading2')}</p>}
+          {!list.length && !waiting.length && !error && (data || !session) && <p className="dim empty-note">{tr('chat.sayBelowWhatTo')}</p>}
           <SaidRows list={list} working={working} />
           {waiting.map((u) => (
             <div key={`u${u.at}`} className="msg me pending">
               <div className="bubble"><YourText text={u.text} md /></div>
-              <span className="when">{u.sent ? tr('已发送，它完成手上这一步后就会看到', 'Sent; read after the current step') : tr('正在发送…', 'Sending…')}</span>
+              <span className="when">{u.sent ? tr('chat.sentReadAfterThe') : tr('common.sending')}</span>
             </div>
           ))}
           {working && <div className="msg activity"><span className="typing" role="status"><span className="typing-dots" aria-hidden><i /><i /><i /></span>{doingInWords(activity)}</span></div>}
-          {any && <div className="talk-asks" ref={asksRef} role="group" aria-label={tr('待处理', 'Waiting for you')}>{asks.cards}</div>}
-          {onTerminal && !any && session?.state === 'waiting' && <div className="msg note">{tr(`${agent} 已暂停，正在终端里等你回答。`, `${agent} has stopped and asks you something in the terminal.`)} <button type="button" className="btn sm" onClick={onTerminal}>{tr('打开终端', 'Open the terminal')}</button></div>}
+          {any && <div className="talk-asks" ref={asksRef} role="group" aria-label={tr('chat.waitingForYou')}>{asks.cards}</div>}
+          {onTerminal && !any && session?.state === 'waiting' && <div className="msg note">{tr('chat.hasStoppedAndAsks', { agent })} {onTerminal === 'computer' ? tr('phoneView.answerItOnYour') : <button type="button" className="btn sm" onClick={onTerminal}>{tr('chat.openTheTerminal')}</button>}</div>}
         </div>
       </div>
       <div className="lazywhale-ask">
-        {any && !inView && <button type="button" className="asks-jump" onClick={() => asksRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })}>{tr(`有 ${asks.n} 件事待处理`, `${asks.n} thing${asks.n === 1 ? '' : 's'} waiting for you`)} <span aria-hidden>↓</span></button>}
-        <ReplyBox draft={`session:${taskId}`} chat autoFocus onStop={working && session ? () => api.interrupt(session.id) : undefined} minRows={1} placeholder={closed ? tr('这个任务已清理，发送消息即可重新开启', 'This task is cleaned up; say something and it reopens') : tr('给这个任务发消息', 'Message this task')} onSend={send} />
+        {any && !inView && <button type="button" className="asks-jump" onClick={() => asksRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })}>{tr('chat.thingOneOtherWaiting', { n: asks.n })} <span aria-hidden>↓</span></button>}
+        <ReplyBox draft={`session:${taskId}`} chat autoFocus onStop={working && session ? () => api.interrupt(session.id) : undefined} minRows={1} placeholder={closed ? tr('chat.thisTaskIsCleaned') : tr('chat.messageThisTask')} short={closed ? tr('phoneView.writeToReopenIt') : undefined} onSend={send} />
       </div>
     </section>
   );

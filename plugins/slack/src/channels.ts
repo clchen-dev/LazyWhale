@@ -1,4 +1,4 @@
-import type { LookResult, Message, PluginContext } from '@lazywhale/plugin-sdk';
+import { RateLimited, SignInNeeded, type LookResult, type Message, type PluginContext } from '@lazywhale/plugin-sdk';
 import { keepPeople, people, slackCall, type People, type SlackCall } from './search.ts';
 import { permalink, tsTime, type State as Slack } from './slack.ts';
 
@@ -59,10 +59,10 @@ const newer = (a: string, b: string | undefined) => (num(b) > num(a) ? b! : a);
 
 /** `slack`: the state of the plugin's other look. `call`: the Slack Web API, given by a test. `at`: now, in seconds. */
 export async function lookChannels(ctx: PluginContext, last: State | null, signal?: AbortSignal, slack?: Slack | null, call?: SlackCall, at = Date.now() / 1000): Promise<LookResult> {
-  const channels = ctx.config.get<Watched[]>('signals.slackChannels'), { l } = ctx;
+  const channels = ctx.config.get<Watched[]>('signals.slackChannels'), { tr } = ctx;
   if (!channels.length) return { skip: true, messages: [], baseline: false, state: last ?? {} };
   if (!call) {
-    if (await ctx.apps.via('channels') !== 'token') throw new Error(l('读取频道需要 Slack 用户 token（signals.slackVia），目前没有', 'Reading channels needs the Slack user token (signals.slackVia); there is none'));
+    if (await ctx.apps.via('channels') !== 'token') throw new Error(tr('readingChannelsNeedsThe'));
     call = slackCall(ctx, 'channels');
   }
   const slackApi = call;
@@ -89,7 +89,7 @@ export async function lookChannels(ctx: PluginContext, last: State | null, signa
     }
     return { msgs: out.filter((m) => !m.thread_ts || m.thread_ts === m.ts), full, forward };
   };
-  for (const c of channels) {
+  const readOne = async (c: (typeof channels)[number]) => {
     const was = state[c.id];
     if (!was) {
       // First look: remember where the channel and its threads stand, bring nothing in.
@@ -98,7 +98,7 @@ export async function lookChannels(ctx: PluginContext, last: State | null, signa
       const threads: Record<string, string> = {};
       for (const m of scan.msgs) if (m.latest_reply) threads[m.ts] = m.latest_reply;
       next[c.id] = { top: newest.messages[0]?.ts ?? at.toFixed(6), threads, scanAt: at };
-      continue;
+      return;
     }
     const now = { top: was.top, threads: { ...was.threads }, scanAt: was.scanAt ?? 0 };
     // New top-level messages: from where the last look ended, forward.
@@ -106,7 +106,7 @@ export async function lookChannels(ctx: PluginContext, last: State | null, signa
     for (const m of fresh.msgs) if (num(m.ts) > num(was.top)) { now.top = newer(now.top, m.ts); if (!NOISE.has(m.subtype ?? '')) found.push({ c, m, thread: null }); }
     // More arrived than one look reads. Paged forward, the rest comes with the next look; paged backward, what lies
     // between was skipped, and the watcher's chip says so.
-    if (!fresh.full && !fresh.forward) cut = l(`#${c.name ?? c.id} 一次收到的消息太多，中间一段没有读取到`, `#${c.name ?? c.id} had more new messages than one look reads; some in between were skipped`);
+    if (!fresh.full && !fresh.forward) cut = tr('hadMoreNewMessages', { name: c.name ?? c.id });
     // Threads: every SCAN_EVERY_S the last day of top-level messages is listed again, to see which got new replies.
     let behind: ChannelMsg[] = fresh.msgs.filter((m) => m.latest_reply);
     if (at - now.scanAt >= SCAN_EVERY_S) {
@@ -130,7 +130,22 @@ export async function lookChannels(ctx: PluginContext, last: State | null, signa
       now.threads[t.ts] = read;
     }
     next[c.id] = now;
+  };
+  // One that cannot be read (archived, left, or Slack asks to slow down) keeps its place and does not stop the others.
+  const failed: { name: string; error: Error }[] = [];
+  for (const c of channels) {
+    const before = found.length;
+    try { await readOne(c); } catch (e) {
+      signal?.throwIfAborted();
+      if (e instanceof SignInNeeded) throw e;
+      found.length = before;
+      if (state[c.id]) next[c.id] = state[c.id]!;
+      failed.push({ name: `#${c.name ?? c.id}`, error: e as Error });
+      if (e instanceof RateLimited) { for (const x of channels.slice(channels.indexOf(c) + 1)) if (state[x.id]) next[x.id] = state[x.id]!; break; }
+    }
   }
+  if (failed.length && failed.length === channels.length) throw failed[0]!.error;
+  if (failed.length) cut = tr('channelNotRead', { names: failed.map((f) => f.name).join(', '), error: failed[0]!.error.message.slice(0, 160) });
   const who = await people(slackApi, { ...slack?.people, ...last?.people }, found.map((f) => f.m.user), signal);
   const messages: Message[] = [];
   for (const { c, m, thread } of found) {
@@ -144,7 +159,7 @@ export async function lookChannels(ctx: PluginContext, last: State | null, signa
     const where = `#${c.name ?? c.id}`;
     messages.push({
       id: `slack:${c.id}/${m.ts}`, kind: 'channel', category: c.category, bot,
-      title: thread ? l(`${author} 在 ${where} 的讨论串中回复`, `${author} replied in a ${where} thread`) : l(`${author} 在 ${where} 发送了消息`, `${author} posted in ${where}`),
+      title: thread ? tr('repliedInAThread', { author, where }) : tr('postedIn', { author, where }),
       text, url: permalink(domain, c.id, m.ts, thread), author, at: tsTime(m.ts), sourceKey: `slack:${c.id}/${thread ?? m.ts}`,
     });
   }

@@ -1,44 +1,90 @@
-// Settings → Models: every coding agent a task can run on, in one list. Claude Code runs from the core and
+// Settings → Models: every coding agent a task can run on, in one list (docs/MODEL-ACCESS.md). Claude Code runs from the core and
 // is always there; the others come from plugins that provide an executor, each with its own switch here.
 import { Link } from '@tanstack/react-router';
-import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ExecutorInfo, PluginInfo } from '@ws/shared';
-import { api } from '../api';
-import { useExecutors } from '../queries';
+import { api, errorText } from '../api';
+import { useExecutors, usePluginState } from '../queries';
 import { ModelApis } from '../components/ModelApis';
 import { UsageLine } from '../components/AgentUsage';
-import { tr } from '../lib/i18n';
+import { tr, pick } from '../lib/i18n';
+import { confirmed } from '../lib/confirmed';
 import { SettingsIcon } from '../components/SettingsIcon';
-import { Row } from '../components/SettingsRow';
+import { Row, Switch } from '../components/SettingsRow';
+import { toast } from '../store';
+import { GUIDE, GuideRow } from '../components/GuideButton';
 import { PluginSwitch, isAgent, sectionOf, trouble, usePlugins } from './PluginSettings';
 
 /** What the settings' search finds this page by. */
 export const modelsWords = () => 'Claude Code Codex AI agent API key OpenAI Anthropic Gemini Grok DeepSeek Kimi Qwen 通义千问 MiniMax GLM 智谱 OpenRouter Ollama LM Studio';
 
-function ClaudeRow() {
+/** The one choice: what does the work, for every task. */
+export function InUseNow() {
+  const qc = useQueryClient(), key = ['in-use'];
+  const { data: d, isError } = useQuery({ queryKey: key, queryFn: api.inUse, staleTime: 10_000 });
+  const [busy, setBusy] = useState(false);
+  const save = async (x: { id?: string; auto?: boolean }) => {
+    setBusy(true);
+    try {
+      const now = await api.setInUse(x);
+      qc.setQueryData(key, now);
+      if (x.id) toast(tr('models.nowInUse', { title: now.choices.find((c) => c.id === now.id)?.title ?? '' }));
+    } catch (e) { toast(errorText(e), true); void qc.invalidateQueries({ queryKey: key }); } finally { setBusy(false); }
+  };
+  const at = d?.choices.find((c) => c.id === d.id), nothing = !!d && d.choices.every((c) => c.problem && !c.answers);
+  return (
+    <section className="plug-group">
+      <div className="set-card">
+        <Row label={tr('models.inUse')} hint={<>{tr('models.everyTaskFollows')}{at?.answers ? <><br />{tr('guide.withoutOpencode')}</> : at?.problem && <><br /><span className="bad">{nothing ? tr('guide.nothingToAnswer') : at.problem}</span></>}{isError && <><br /><span className="bad">{tr('models.cannotBeRead')}</span></>}</>}>
+          <select value={at && !nothing ? d!.id : ''} disabled={!d || busy} aria-label={tr('models.inUse')} onChange={(e) => void save({ id: e.target.value })}>
+            {(!at || nothing) && <option value="">{!d ? tr('common.checking') : nothing ? tr('guide.nothingConnected') : tr('models.cannotBeUsedNow')}</option>}
+            {d?.choices.map((c) => <option key={c.id} value={c.id} disabled={!!c.problem && !c.answers && (nothing || c.id !== d.id)}>{c.title}{c.model ? ` · ${c.model}` : ''}{c.problem ? ` (${tr(c.answers ? 'models.onlyAnswers' : 'models.notReady')})` : ''}</option>)}
+          </select>
+        </Row>
+        <Row label={tr('models.changeByItself')} hint={tr('models.changeByItselfHint')}>
+          <Switch on={!!d?.auto} disabled={!d || busy} label={tr('models.changeByItself')} onFlip={(auto) => void save({ auto })} />
+        </Row>
+      </div>
+    </section>
+  );
+}
+
+/** An agent that is not set up is no fault: another one may be all the user wants. Red is for one that should work. */
+function ClaudeRow({ problem, setup }: { problem: string | null; setup: boolean }) {
   const { data: d, isError } = useQuery({ queryKey: ['accounts'], queryFn: api.accounts, staleTime: 30_000 });
+  const guide = usePluginState(GUIDE) === 'running';
   const n = d?.list.length ?? 0, out = d?.list.filter((a) => !a.signedIn).length ?? 0;
-  const state = isError ? tr('无法读取账号。', 'The accounts cannot be read.') : !d ? tr('正在检查…', 'Checking…')
-    : n === 0 ? tr('没有已登录的账号；如果使用 API key，则无需处理。', 'No account signed in. With an API key you need nothing here.')
-      : tr(`${n} 个账号${out ? `，${out} 个需要重新登录` : '，已登录'}`, `${n} account${n === 1 ? '' : 's'}${out ? `, ${out} to sign in again` : ', signed in'}`);
+  const state = problem ? problem : isError ? tr('models.theAccountsCannotBe') : !d ? tr('common.checking')
+    : n === 0 ? tr('models.noAccountSignedIn')
+      : tr('models.accountOneOtherTo', { n, out, hasOut: !!out });
   return (
     <Row label={<span className="plug-name"><SettingsIcon id="claude" />Claude Code</span>} hint={<>
-      <span className={out ? 'bad' : undefined}>{state}</span><br />{tr('懒鲸自己的后台工作也依赖它，所以始终开启。', "LazyWhale's own background work uses it too, so it is always on.")}
+      <span className={(problem ? !setup : out) ? 'bad' : undefined}>{state}</span><br />{tr('guide.aboutClaude')}
     </>}>
-      <Link to="/settings/$section" params={{ section: 'accounts' }} className="btn sm">{tr('账号与用量', 'Accounts and usage')}</Link>
+      {problem && guide && <Link to="/guide" className="btn sm">{tr('guide.setUp')}</Link>}
+      <Link to="/settings/$section" params={{ section: 'accounts' }} className="btn sm">{tr('models.accountsAndUsage')}</Link>
     </Row>
   );
 }
 
-function AgentRow({ p, title, e, asking, again }: { p: PluginInfo; title: string; e: ExecutorInfo | undefined; asking: boolean; again: () => void }) {
+function AgentRow({ id, p, title, e, asking, again }: { id: string; p: PluginInfo; title: string; e: ExecutorInfo | undefined; asking: boolean; again: () => void }) {
+  const guide = usePluginState(GUIDE) === 'running', [leaving, setLeaving] = useState(false);
+  const signOut = async () => {
+    if (!await confirmed(tr('models.signOutOf', { title, who: e?.who ?? '' }), { yes: tr('models.signOut'), bad: true })) return;
+    setLeaving(true);
+    try { await api.guideDo(id, 'sign-out'); } catch (x) { toast(errorText(x), true); } finally { setLeaving(false); again(); }
+  };
   const bad = trouble(p) ?? (p.on ? e?.problem : null);
-  const state = !p.on ? tr('已关闭', 'Off') : asking ? tr('正在检查…', 'Checking…') : bad ?? (e ? tr(`可用${e.version ? ` · ${e.version}` : ''}`, `Ready${e.version ? ` · ${e.version}` : ''}`) : tr('暂不可用', 'Cannot be used now'));
+  const state = !p.on ? tr('common.off') : asking ? tr('common.checking') : bad ?? (e ? tr('models.readyOther', { version: e.version ? e.version : '', hasVersion: !!e.version }) + (e.who ? ` · ${e.who}` : '') : tr('models.cannotBeUsedNow'));
   return (
     <Row label={<span className="plug-name"><SettingsIcon id={sectionOf(p)} />{title}</span>} hint={<>
-      <span className={bad && !asking ? 'bad' : undefined}>{state}</span>{p.on && !bad && e && <UsageLine id={e.id} />}<br />{tr(p.description.zh, p.description.en)}
+      <span className={bad && !asking && !e?.setup ? 'bad' : undefined}>{state}</span>{p.on && !bad && e && <UsageLine id={e.id} />}<br />{pick(p.description)}
     </>}>
-      {p.on && (bad || !e) && <button type="button" className="btn sm" disabled={asking} onClick={again}>{tr('重新检查', 'Check again')}</button>}
-      <Link to="/settings/$section" params={{ section: sectionOf(p) }} className="btn sm quiet">{p.settings?.length ? tr('设置', 'Settings') : tr('详情', 'Details')}</Link>
+      {p.on && (bad || !e) && <button type="button" className="btn sm" disabled={asking} onClick={again}>{tr('common.checkAgain')}</button>}
+      {p.on && bad && !asking && guide && <Link to="/guide" className="btn sm">{tr('guide.setUp')}</Link>}
+      {p.on && !bad && e?.who && <button type="button" className="btn sm quiet" disabled={asking || leaving} onClick={() => void signOut()}>{tr('models.signOut')}</button>}
+      <Link to="/settings/$section" params={{ section: sectionOf(p) }} className="btn sm quiet">{p.settings?.length ? tr('common.settings') : tr('common.details')}</Link>
       <PluginSwitch p={p} />
     </Row>
   );
@@ -47,14 +93,21 @@ function AgentRow({ p, title, e, asking, again }: { p: PluginInfo; title: string
 export function Models() {
   const agents = usePlugins()?.filter(isAgent);
   const { data, isFetching, refetch } = useExecutors();
+  const claude = data?.find((x) => x.id === 'claude');
+  // Codex first, then Claude Code, then the others: the order of the choice above too (core/inUse.ts).
+  const rows = (agents ?? []).flatMap((p) => p.agents!.map((a) => ({ ...a, p })));
+  const row = ({ id, title, p }: (typeof rows)[number]) => <AgentRow key={id} id={id} p={p} title={title} e={data?.find((x) => x.id === id)} asking={isFetching} again={() => void refetch()} />;
   return (<>
+    <InUseNow />
+    <section className="plug-group"><div className="set-bare"><GuideRow /></div></section>
     <section className="plug-group">
-      <h3 className="set-group-h">{tr('编程 Agent', 'Coding agents')}</h3>
+      <h3 className="set-group-h">{tr('models.codingAgents')}</h3>
       <div className="set-card">
-        <ClaudeRow />
-        {(agents ?? []).flatMap((p) => p.agents!.map((a) => <AgentRow key={a.id} p={p} title={a.title} e={data?.find((x) => x.id === a.id)} asking={isFetching} again={() => void refetch()} />))}
+        {rows.filter((a) => a.id === 'codex').map(row)}
+        <ClaudeRow problem={claude?.problem ?? null} setup={!!claude?.setup} />
+        {rows.filter((a) => a.id !== 'codex' && a.id !== 'grok').map(row)}
+        {rows.filter((a) => a.id === 'grok').map(row)}
       </div>
-      <p className="dim small">{tr('接下来支持：OpenCode，然后是 Grok 和 Gemini。', 'Coming next: OpenCode, then Grok and Gemini.')}</p>
     </section>
     <ModelApis />
   </>);

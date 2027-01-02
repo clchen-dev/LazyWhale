@@ -71,10 +71,9 @@ Then tell them, in their language:
 
 and, in a line each:
 
-- With Claude: write in the chat what should be done, and it becomes a task. With Codex only: the arrow beside **+**
-  starts a task.
-- The page is in English; Settings → General switches it to 中文.
-- Slack, Gmail, Jira and others are off until they connect them on the Connections page.
+- Write in the chat what should be done, and it becomes a task.
+- The page is in the Mac's language, English or 中文; Settings → General switches it.
+- GitHub, Slack, Gmail, Jira and others are off until they connect them under Settings → Connectors.
 
 ## Rules
 
