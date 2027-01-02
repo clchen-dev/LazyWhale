@@ -51,16 +51,17 @@ const prog = (v: string) => Buffer.from(`#!/bin/bash\necho ${v}\n`);
 const ONE = packed('tgz', 'package/bin/pal.br', brotliCompressSync(prog('1.0.0'))), TWO = packed('zip', 'pal', prog('2.0.0'));
 const install = (version: string, b: Buffer, file: string, url: string, kind?: string): AgentInstall => ({ version, command: 'get pal', arm64: pkg(url, b, file, kind), x64: pkg(url, b, file, kind) });
 const first = install('1.0.0', ONE, 'package/bin/pal.br', 'https://pal.example/1.tgz'), second = install('2.0.0', TWO, 'pal', 'https://pal.example/2.zip', 'sha256');
-function plugin(name: string, executor: object, code: string) {
+function plugin(name: string, executor: object, code: string, second?: object) {
   const d = join(root, 'p', name); mkdirSync(d, { recursive: true });
-  writeFileSync(join(d, 'package.json'), JSON.stringify({ name, version: '1.0.0', type: 'module', main: 'index.ts', engines: { lazywhale: '^0.1.11' }, lazywhale: { id: `test.${name}`, displayName: { en: name, zh: name }, description: { en: 'x', zh: 'x' }, activationEvents: ['onStartup'], permissions: ['executors.provide'], contributes: { executors: [executor] } } }));
+  writeFileSync(join(d, 'package.json'), JSON.stringify({ name, version: '1.0.0', type: 'module', main: 'index.ts', engines: { lazywhale: '^0.1.11' }, lazywhale: { id: `test.${name}`, displayName: { en: name, zh: name }, description: { en: 'x', zh: 'x' }, activationEvents: ['onStartup'], permissions: ['executors.provide'], contributes: { executors: [executor, ...(second ? [second] : [])] } } }));
   writeFileSync(join(d, 'index.ts'), `import { definePlugin } from '@lazywhale/plugin-sdk';\nimport fs from 'node:fs';\nimport { join } from 'node:path';\nexport default definePlugin({ async activate(ctx) {\n  const flags = () => JSON.parse(fs.readFileSync(${JSON.stringify(FLAGS)}, 'utf8')), no = async () => { throw new Error('nothing here'); };\n${code}\n} });\n`);
 }
 plugin('pal', { id: 'pal', title: 'Pal', install: first }, `
   let at: any = { state: 'idle', url: null, error: null };
   ctx.executors.provide('pal', { launchSpec: no, open: no, send: no, interrupt: no, close: no,
     check: async () => flags().broken ? { ok: false, problem: 'It broke' } : !fs.existsSync(join(ctx.dataDir, 'bin/pal')) ? { ok: false, need: 'install', problem: 'No Pal' } : flags().old ? { ok: false, need: 'version', version: '0.1.0', problem: 'Old' } : flags().in ? { ok: true, version: '1.0.0' } : { ok: false, need: 'signIn', version: '1.0.0', problem: 'Signed out' },
-    signIn: async (_h: any, act: string) => { if (act === 'start') at = flags().refuse ? { state: 'failed', url: null, error: 'Refused' } : { state: 'open', url: 'https://pal.example/in', error: null }; if (act === 'cancel') at = { state: 'idle', url: null, error: null }; return at; } } as any);`);
+    signIn: async (_h: any, act: string) => { if (act === 'start') at = flags().refuse ? { state: 'failed', url: null, error: 'Refused' } : { state: 'open', url: 'https://pal.example/in', error: null }; if (act === 'cancel') at = { state: 'idle', url: null, error: null }; return at; } } as any);
+  ctx.executors.provide('paltoo', { launchSpec: no, open: no, send: no, interrupt: no, close: no, check: async () => fs.existsSync(join(ctx.dataDir, 'bin/pal')) ? { ok: true, version: '1.0.0' } : { ok: false, need: 'install', problem: 'No Pal' } } as any);`, { id: 'paltoo', title: 'Pal, another way', install: first });
 // One that has neither a way to be fetched nor a sign-in of its own here.
 plugin('bare', { id: 'bare', title: 'Bare' }, `
   ctx.executors.provide('bare', { launchSpec: no, open: no, send: no, interrupt: no, close: no, check: async () => flags().bare ?? { ok: false, need: 'install', problem: 'No Bare' } } as any);`);
@@ -157,6 +158,13 @@ step('1. it shows by itself on a new LazyWhale, once, when asked to start over, 
   go = null; answer(ONE, { hold: true }); G.guideInstall('pal'); (await until('it to wait', () => go) as () => void)();
   assert.equal((await over('pal')).error, null); assert.equal(runs(), '1.0.0', 'unpacked, from a packed file'); assert.deepEqual(left(), ['1.0.0']);
   assert.match(readlinkSync(bin), /^\.\.\//, 'a link inside its own folder');
+  // Two agents that are one program: pressed on either, it is the one install, and both show it.
+  rmSync(bin); rmSync(join(dir, 'program'), { recursive: true }); go = null; asked = 0; answer(ONE, { hold: true });
+  G.guideInstall('paltoo'); await until('it to wait', () => go); G.guideInstall('pal');
+  const both = await G.guideWork(); assert.ok(both.pal?.doing === 'install' && both.paltoo?.doing === 'install', JSON.stringify(both)); assert.equal(asked, 1, 'fetched once');
+  await G.guideCancel('pal'); assert.equal((await G.guideWork()).paltoo, null, 'stopped for both'); await until('nothing of it to be left', () => !left().length);
+  go = null; answer(ONE, { hold: true }); G.guideInstall('paltoo'); (await until('it to wait', () => go) as () => void)(); assert.equal((await over('pal')).error, null);
+  assert.equal(runs(), '1.0.0'); assert.equal((await agent('paltoo')).state, 'ready');
 
   // What goes wrong, with one that works there already.
   const fails = async (i: AgentInstall, want: RegExp) => { I.installAgent('pal', i, dir, () => undefined); const { error } = await over('pal'); assert.match(error ?? 'nothing', want); assert.equal(runs(), '1.0.0', 'the one before still works'); assert.deepEqual(left(), ['1.0.0']); };

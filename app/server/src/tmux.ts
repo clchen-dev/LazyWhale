@@ -49,7 +49,10 @@ const exact = (args: string[]) => {
   const end = args.indexOf('--');
   return args.map((a, i) => (args[i - 1] === '-t' && (end < 0 || i < end) ? exactTarget(a).replace(/:$/, args[i - 2] === 'new-session' ? '' : ':') : a));
 };
-export const tmux = (args: string[], input?: string) => run('tmux', [...tmuxBase, ...exact(args)], { timeoutMs: 10_000, input });
+let program = 'tmux';
+/** Tests only: another program in tmux's place. */
+export const useProgram = (p: string) => { program = p; };
+export const tmux = (args: string[], input?: string) => run(program, [...tmuxBase, ...exact(args)], { timeoutMs: 10_000, input });
 /**
  * The tmux command line of the page's terminal on window `win` of session `sess`: a grouped view session of its own, named
  * `view`, that goes when the tab closes. It has no status bar: the page already names the task, and the bar was a loud

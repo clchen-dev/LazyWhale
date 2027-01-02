@@ -475,8 +475,12 @@ details.raw > summary { cursor: pointer; color: var(--work); }
 .tabs { display: flex; flex: none; align-items: center; gap: 8px; min-height: 43px; padding: 0 24px 0 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
 /* The conversation and what is kept about the task, one row, always there. */
 .task-h:has(+ .tabs) { border-bottom: 0; padding-bottom: 2px; }
-.tab-list { display: flex; gap: 2px; align-self: stretch; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.tab-list::-webkit-scrollbar { display: none; }
+.tab-list { position: relative; display: flex; flex: 1; gap: 2px; align-self: stretch; min-width: 0; }
+.tab-row { display: flex; gap: 2px; min-width: 0; }
+/* What did not fit (components/TabRow.tsx), and the unseen copy that is measured. */
+.tab-more { position: relative; display: flex; }
+.tab-more .more-menu button { display: flex; gap: 6px; align-items: center; }
+.tab-ruler { position: absolute; left: 0; top: 0; height: 0; overflow: hidden; visibility: hidden; display: flex; width: max-content; pointer-events: none; }
 @media (max-width: 760px) { .app .tabs { min-height: 0; padding: 0 8px; } .app .tab { flex: none; min-height: 42px; padding: 8px 7px; } }
 .tab { border: 0; background: none; padding: 8px 12px; cursor: pointer; color: var(--dim); border-bottom: 2px solid transparent; display: flex; gap: 6px; align-items: center; white-space: nowrap; }
 .tab.on { color: var(--fg); border-bottom-color: var(--fg); font-weight: 600; }

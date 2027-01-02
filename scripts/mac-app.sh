@@ -4,7 +4,7 @@
 # Needs app/ installed (npm ci) and built (npm run build), Node 24, Rust and Xcode's command line tools. Leaves in <out>:
 #   LazyWhale-<version>-macos-<arch>.dmg   the app, with the engine inside; an installed app updates itself from it too
 # A version is the day and which release of that day: 20270101.1, 20270101.2, …
-# The engine is LazyWhale with its own Node and tmux, so the Mac needs neither. Everything it takes from outside has a
+# The engine is LazyWhale with its own Node, tmux and ripgrep, so the Mac needs none of them. Everything it takes from outside has a
 # fixed version and checksum below.
 # LAZYWHALE_SIGN_ID="Developer ID Application: … (TEAM)" signs everything for Apple's check (scripts/mac-notarize.sh).
 # Without it the app is signed "ad hoc" (no Apple account), and macOS asks at the first opening. Both run under macOS'
@@ -15,10 +15,12 @@ VERSION=${1:?version} OUT=${2:?out folder}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 export MACOSX_DEPLOYMENT_TARGET=13.0
-NODE_V=24.24.0 LIBEVENT_V=2.1.13 UTF8PROC_V=2.12.0 JEMALLOC_V=5.4.0 TMUX_V=3.8b TAURI_V=2.13.1
+NODE_V=24.24.0 LIBEVENT_V=2.1.13 UTF8PROC_V=2.12.0 JEMALLOC_V=5.4.0 TMUX_V=3.8b RG_V=16.0.0 TAURI_V=2.13.1
 case $(uname -m) in
-  arm64) ARCH=arm64 OTHER=x64 NODE_SUM=a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14 ;;
-  x86_64) ARCH=x64 OTHER=arm64 NODE_SUM=584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272 ;;
+  arm64) ARCH=arm64 OTHER=x64 NODE_SUM=a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14
+    RG=aarch64 RG_SUM=5a145656d5067144001bfce6648767fd3254599aa736f1ffdb7fb907760b8ca1 ;;
+  x86_64) ARCH=x64 OTHER=arm64 NODE_SUM=584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272
+    RG=x86_64 RG_SUM=aa9183b0e0bfac03c5818895ad18b75001c402d230063898abfe5a58cd413caa ;;
   *) echo "unknown chip"; exit 1 ;;
 esac
 TMPDIR=${TMPDIR:-/tmp}; W=$(mktemp -d "${TMPDIR%/}/lazywhale-mac.XXXXXX"); trap 'rm -rf "$W"' EXIT
@@ -46,6 +48,8 @@ step "tmux $TMUX_V"
 fetch "https://github.com/libevent/libevent/releases/download/release-$LIBEVENT_V-stable/libevent-$LIBEVENT_V-stable.tar.gz" f7e9383b8c0baa81b687e5b5eecc01beefaf1b19b64151d95ed61647fe7a315c
 fetch "https://github.com/JuliaStrings/utf8proc/releases/download/v$UTF8PROC_V/utf8proc-$UTF8PROC_V.tar.gz" a393fbef160835fb315bc3e91ba8d86f7a73a7cec9e6198b6c60b848b498bfeb
 # tmux asks for it on macOS, whose own calloc does not always hand out zeroed memory.
+# Linked in this way it must be told to register itself with macOS (-u _je_zone_register, below): without that, macOS hands
+# out part of the memory and jemalloc is asked to free it, which ends tmux at its first session.
 fetch "https://github.com/jemalloc/jemalloc/releases/download/$JEMALLOC_V/jemalloc-$JEMALLOC_V.tar.bz2" 200776fac271093e7c2f21edd6d62657ecd2be578d9328633f2a86bfa6ef4f1d
 fetch "https://github.com/tmux/tmux/releases/download/$TMUX_V/tmux-$TMUX_V.tar.gz" 689bbbcd98b9c70fdca7b40227548ee4d55bf158899a29e9002bdbe011e10e88
 # Its libraries go into the program itself; the rest is part of macOS. Nothing of Homebrew's is looked at.
@@ -67,7 +71,7 @@ set +e
   LIBEVENT_CFLAGS="-I$W/lib/include" LIBEVENT_LIBS="-L$W/lib/lib -levent" \
   LIBNCURSES_CFLAGS=" " LIBNCURSES_LIBS="-lncurses" \
   LIBUTF8PROC_CFLAGS="-I$W/lib/include" LIBUTF8PROC_LIBS="-L$W/lib/lib -lutf8proc" \
-  JEMALLOC_CFLAGS="-I$W/lib/include" JEMALLOC_LIBS="-L$W/lib/lib -ljemalloc" \
+  JEMALLOC_CFLAGS="-I$W/lib/include" JEMALLOC_LIBS="-L$W/lib/lib -ljemalloc -Wl,-u,_je_zone_register" \
   CPPFLAGS="-I$W/lib/include" LDFLAGS="-L$W/lib/lib" ./configure --enable-utf8proc --enable-jemalloc
   make -j4
 ) > "$W/tmux.log" 2>&1; rc=$?; set -e
@@ -76,6 +80,15 @@ cp "$W/src/tmux-$TMUX_V/tmux" "$E/bin/tmux"; strip "$E/bin/tmux"; sign "$E/bin/t
 for l in tmux-$TMUX_V/COPYING libevent-$LIBEVENT_V-stable/LICENSE utf8proc-$UTF8PROC_V/LICENSE.md jemalloc-$JEMALLOC_V/COPYING; do echo "--- $l"; cat "$W/src/$l"; done > "$E/bin/tmux.LICENSE"
 if otool -L "$E/bin/tmux" | tail -n +2 | grep -v '^[[:space:]]*/usr/lib/'; then echo "tmux needs something macOS does not have"; exit 1; fi
 "$E/bin/tmux" -V
+"$ROOT/scripts/try-tmux.sh" "$E/bin/tmux"
+
+# OpenCode searches files with it and would fetch it from GitHub at the first search, which its sandbox does not allow.
+step "ripgrep $RG_V"
+fetch "https://github.com/BurntSushi/ripgrep/releases/download/$RG_V/ripgrep-$RG_V-$RG-apple-darwin.tar.gz" "$RG_SUM"
+R=$W/src/ripgrep-$RG_V-$RG-apple-darwin
+cp "$R/rg" "$E/bin/rg"; sign "$E/bin/rg"; cp "$R/LICENSE-MIT" "$E/bin/rg.LICENSE"
+if otool -L "$E/bin/rg" | tail -n +2 | grep -v '^[[:space:]]*/usr/lib/'; then echo "ripgrep needs something macOS does not have"; exit 1; fi
+[[ $(printf 'a whale\n' | "$E/bin/rg" -o whale) = whale ]] || { echo "ripgrep does not search"; exit 1; }
 
 step "LazyWhale $VERSION"
 cd "$ROOT"

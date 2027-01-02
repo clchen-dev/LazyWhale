@@ -22,9 +22,9 @@ import { InUseNow } from './Models';
  */
 
 const CLAUDE = 'claude', KEY = ['guide'], WORK = ['guide-work'];
-const ABOUT: Record<string, () => string> = { claude: () => tr('guide.aboutClaude'), codex: () => tr('guide.aboutCodex'), opencode: () => tr('guide.aboutOpencode'), grok: () => tr('guide.aboutGrok') };
+const ABOUT: Record<string, () => string> = { claude: () => tr('guide.aboutClaude'), codex: () => tr('guide.aboutCodex'), 'opencode-go': () => tr('guide.aboutOpencodeGo'), opencode: () => tr('guide.aboutOpencode'), grok: () => tr('guide.aboutGrok') };
 /** As they are shown; one this page does not know comes after them. */
-const ORDER = ['codex', CLAUDE, 'opencode', 'grok'];
+const GO = 'opencode-go', ORDER = ['codex', CLAUDE, GO, 'opencode', 'grok'];
 const place = (a: GuideAgent) => { const i = ORDER.indexOf(a.id); return i < 0 ? ORDER.length : i; };
 const size = (bytes: number) => new Intl.NumberFormat(locale(), { style: 'unit', unit: 'megabyte', maximumFractionDigits: 0 }).format(bytes / 1e6);
 const going = (w: GuideWork | null) => !!w && !w.error;
@@ -149,11 +149,14 @@ function MoreAccounts() {
 }
 
 function Agents({ g, act, toApi }: { g: ReturnType<typeof useGuide>; act: Act; toApi: (provider?: string) => void }) {
+  // OpenCode is there once, on the account. With a key it is the next page's, and only said here once it works.
+  const shown = g.agents!.filter((a) => a.id !== 'opencode' || a.state === 'ready');
   // They are all equal. Until one is connected, the first that has a next step is the filled button on the page.
-  const lead = anyReady(g.agents!) ? undefined : g.agents!.find((a) => a.state === 'install' || a.state === 'version' || (a.state === 'signIn' && a.canSignIn))?.id;
+  const lead = anyReady(g.agents!) ? undefined : shown.find((a) => a.state === 'install' || a.state === 'version' || (a.state === 'signIn' && a.canSignIn))?.id;
   return (<>
     <ul className="gd-list set-card">
-      {g.agents!.map((a) => <AgentCard key={a.id} a={a} lead={a.id === lead} act={act} toApi={() => toApi()} again={() => void g.again()} asking={g.asking}>{a.id === CLAUDE && a.state === 'ready' && !a.work && <MoreAccounts />}</AgentCard>)}
+      {shown.map((a) => <AgentCard key={a.id} a={a} lead={a.id === lead} act={act} toApi={() => toApi()} again={() => void g.again()} asking={g.asking}>{a.id === CLAUDE && a.state === 'ready' && !a.work && <MoreAccounts />}
+        {a.id === GO && a.state !== 'ready' && !a.work && <div className="gd-more"><button type="button" className="linky" onClick={() => toApi()}>{tr('guide.orWithAKey')}</button></div>}</AgentCard>)}
       <li className="gd-agent">
         <SettingsIcon id="models" big />
         <div className="gd-main"><div className="gd-name"><b>{tr('guide.geminiAndOthers')}</b></div><p className="dim">{tr('guide.aboutGemini')}</p></div>

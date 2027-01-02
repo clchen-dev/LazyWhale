@@ -12,7 +12,7 @@ import { claudeJson } from './accountUsage.ts';
 import { CLAUDE_INSTALL, installAgent, installClaude, installing, packageOf, stopInstall } from './agentInstall.ts';
 import { agentCheck, agentSignIn, agentSignOut, CLAUDE } from './executors.ts';
 import { agentPlugins, pageOn, type AgentPlugin } from './extensions.ts';
-import { choices, settle } from './inUse.ts';
+import { choices, settle, signedOut } from './inUse.ts';
 import { taskApi, taskApis } from './modelApis.ts';
 
 /*
@@ -101,8 +101,10 @@ async function claude(): Promise<GuideAgent> {
 
 // ----- the agents of plugins -----
 
+/** Two agents of one plugin may be one program (OpenCode on an account, and on an API key): it is installed once, under the first one's name. */
+const programOf = (a: AgentPlugin): string => agentPlugins().find((x) => x.plugin === a.plugin && !!x.install && x.install.version === a.install?.version)?.id ?? a.id;
 async function pluginWork(a: AgentPlugin): Promise<GuideWork | null> {
-  const i = installing(a.id);
+  const i = installing(programOf(a));
   if (i) return { doing: 'install', percent: i.percent, url: null, error: i.error };
   if (!a.on) return null;
   const s = await agentSignIn(a.id, 'state').catch(() => null);
@@ -143,7 +145,7 @@ export function guideInstall(id: string): void {
   if (id === CLAUDE) return installClaude(() => undefined);
   const a = agentOf(id);
   if (!a.install) throw Object.assign(new Error(`${id} cannot be installed from here`), { code: 400 });
-  installAgent(id, a.install, a.dir, () => undefined);
+  installAgent(programOf(a), a.install, a.dir, () => undefined);
 }
 /** `here`: the user sits at this Mac, so the page to sign in on may open in its browser. */
 export async function guideSignIn(id: string, here: boolean): Promise<void> {
@@ -159,9 +161,10 @@ export async function guideSignIn(id: string, here: boolean): Promise<void> {
     await new Promise((r) => setTimeout(r, 250));
   }
 }
-export async function guideSignOut(id: string): Promise<void> { await agentSignOut(agentOf(id).id); await settle(); }
+export async function guideSignOut(id: string): Promise<void> { await agentSignOut(agentOf(id).id); signedOut(id); await settle(); }
 export async function guideCancel(id: string): Promise<void> {
-  if (installing(id)) return stopInstall(id);
+  const program = id === CLAUDE ? id : programOf(agentOf(id));
+  if (installing(program)) return stopInstall(program);
   if (id === CLAUDE) { if (accountsState().signIn?.again === MAC) cancelSignIn(); return; }
-  await agentSignIn(agentOf(id).id, 'cancel');
+  await agentSignIn(id, 'cancel');
 }

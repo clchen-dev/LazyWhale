@@ -11,7 +11,8 @@
  * 4. An agent that cannot start costs nothing: the old session goes on.
  * 5. To Claude Code and back.
  * 6. No quota left: one question, one answer, and the task that was cut short goes on by itself; or by itself at once.
- * 7. A task that is kept awake stays on Claude.
+ * 7. Every state follows: kept awake, asleep, at work with only a command in the background; what was written during a reply
+ *    waits for its end and goes once, to the chosen one, or stays with the reason when that one cannot start.
  *
  *   npm test -- inuse
  */
@@ -191,13 +192,17 @@ try {
   await use.use('beta');
   await sleep(300);
   assert.equal(at(t).id, old, 'nothing happens to a busy one');
-  await tasks.sendToTask(t, 'slow');
-  assert.equal(at(t).id, old, 'a message during its turn is for the old agent');
-  await sessions.interrupt(old); await idle(t);
-  const going = tasks.sendToTask(t, 'now green');
+  const before = got().length;
+  await tasks.sendToTask(t, 'now green');
+  assert.equal(at(t).id, old, 'the reply ends where it began');
+  assert.equal(got().length, before, 'and what is written meanwhile does not go into it');
+  assert.deepEqual([at(t).kept?.to, at(t).kept?.said.map((x) => x.text)], ['Beta', ['now green']], 'the page says who gets it');
+  await sessions.interrupt(old);
   await until('the old session to end', () => !workers(t).some((x) => x.id === old));
-  await Promise.all([going, tasks.sendToTask(t, 'and quick')]);
+  await tasks.sendToTask(t, 'and quick');
+  await until('both messages', () => got().length >= before + 2);
   await idle(t);
+  assert.equal(got().length, before + 2, 'each went once');
   const s = at(t);
   assert.equal(s.executor, 'beta');
   assert.equal(workers(t).length, 1); assert.equal(sessions.sessionsForTask(t).length, 2, 'two messages at once: one new session');
@@ -290,12 +295,59 @@ try {
   await idle(t);
   step('6. with no quota left the user is asked once, or it changes by itself');
 
-  // ---------- 7. kept awake ----------
-  db.prepare("INSERT INTO tasks (id, n, title, goal, template, state, priority, created_at, updated_at, tags, resident) VALUES ('M-90', 90, 'watch', 'g', 'code', 'running', 'today', ?, ?, '[]', 1)").run(now(), now());
-  await use.use('alpha');
-  assert.equal((db.prepare("SELECT executor FROM tasks WHERE id = 'M-90'").get() as { executor: string }).executor, 'claude');
-  assert.equal(tasks.changesAgent({ task: 'M-90', executor: 'claude' }), false);
-  step('7. a task that is kept awake stays on Claude');
+  // ---------- 7. every state ----------
+  const chosenFor = (id: string) => (db.prepare('SELECT executor FROM tasks WHERE id = ?').get(id) as { executor: string }).executor;
+  const SAY = async (text: string, by: string) => { const n = got().length; await tasks.sendToTask(t, text); if (by !== 'claude') await until(`"${text}" at ${by}`, () => got().length > n); assert.equal(at(t).executor, by, `"${text}" is for ${by}`); };
+  const claudeDone = () => sessions.onHook('Stop', { session_id: at(t).id, last_assistant_message: 'done' });
+  // Kept awake, in every direction; on Claude Code only a command of its own still runs.
+  db.prepare('UPDATE tasks SET resident = 1 WHERE id = ?').run(t);
+  await use.use('claude', true);
+  await SAY('first of all: the word is heron', 'claude');
+  await until('its answer', () => words(t).includes('assistant: claude: first of all: the word is heron'));
+  await claudeDone();
+  db.prepare("UPDATE sessions SET state = 'working' WHERE id = ?").run(at(t).id);
+  const watcher = at(t).id;
+  await use.use('beta', true);
+  assert.equal(chosenFor(t), 'beta', 'kept awake: it follows too');
+  await SAY('go on, beta', 'beta'); await idle(t);
+  assert.equal(await sessions.claudeRunning(watcher), false, 'the old process does not stay beside it');
+  const brief = got().at(-1)!.text;
+  for (const part of ['the word is heron', 'kept awake', 'cron_list', 'CronCreate']) assert.ok(brief.includes(part), `a kept-awake task is told: ${part}`);
+  await use.use('alpha', true); await SAY('go on, alpha', 'alpha'); await idle(t);
+  assert.ok(got().at(-1)!.text.includes('the word is heron'), 'two changes later it is still known');
+  // Asleep.
+  await sessions.sleepSessions([at(t).id]);
+  await use.use('beta', true); await SAY('awake again', 'beta'); await idle(t);
+  db.prepare('UPDATE tasks SET resident = 0 WHERE id = ?').run(t);
+  // Chosen and changed back during one reply: nothing waits, the same session goes on.
+  await tasks.sendToTask(t, 'slow');
+  const same = at(t).id;
+  await use.use('alpha', true); await use.use('beta', true);
+  await tasks.sendToTask(t, 'same one'); assert.equal(at(t).kept, undefined); await idle(t);
+  assert.equal(at(t).id, same);
+  // Written during a reply, and the chosen one cannot start: kept with the reason, said once, sent to nobody else.
+  await tasks.sendToTask(t, 'slow');
+  await use.use('alpha', true);
+  await tasks.sendToTask(t, 'do not lose me');
+  flags({ alpha: 'broken today' });
+  const n7 = got().length;
+  await sessions.interrupt(same);
+  await until('the reason', () => at(t).kept?.problem);
+  assert.match(at(t).kept!.problem!, /broken today/);
+  for (let i = 0; i < 3; i++) await sessions.deliverQueued();
+  assert.deepEqual([got().length, at(t).id, at(t).kept!.said.map((x) => x.text)], [n7, same, ['do not lose me']], 'it went to nobody');
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM events WHERE task = ? AND text LIKE '%broken today%'").get(t) as { n: number }).n, 1, 'said once');
+  flags({});
+  await use.use('alpha', true);
+  await until('the kept message', () => got().length > n7); await idle(t);
+  assert.deepEqual([got().length, at(t).executor, at(t).kept], [n7 + 1, 'alpha', undefined]);
+  assert.equal(words(t).filter((x) => x === 'user: do not lose me').length, 1, 'once in the conversation');
+  // A version before this one left some tasks on the old agent; the next start sets that right. One that is over is left as it was.
+  const row = db.prepare("INSERT INTO tasks (id, n, title, goal, template, state, priority, created_at, updated_at, tags, resident, executor) VALUES (?, ?, 'watch', 'g', 'code', ?, 'today', ?, ?, '[]', 1, 'claude')");
+  row.run('M-90', 90, 'running', now(), now()); row.run('M-91', 91, 'archived', now(), now());
+  use.alignTasks();
+  assert.deepEqual([chosenFor('M-90'), chosenFor('M-91')], ['alpha', 'claude']);
+  step('7. every state follows, and what was written during a reply goes once, to the chosen one');
 
   // ---------- 8. the one in use cannot work until it is set up ----------
   use.settleMs.again = 50;
@@ -305,6 +357,11 @@ try {
   await use.settle();
   assert.equal(use.chosen(), 'alpha', 'a passing trouble changes nothing');
   flags({ alpha: 'set up first' });
+  await use.settle();
+  assert.equal(use.chosen(), 'alpha', 'the user chose it: what they write does not go to another one');
+  await tasks.sendToTask(t, 'not elsewhere'); await idle(t);
+  assert.equal(got().at(-1)!.agent, 'alpha');
+  use.signedOut('alpha');
   await use.settle();
   assert.deepEqual([use.chosen(), agentOf(t), told8()], ['claude', 'claude', 1], 'signed out: the next one that works takes over, and it is said');
   const bin = process.env.LAZYWHALE_CLAUDE!;
@@ -316,7 +373,7 @@ try {
   await use.settle();
   assert.deepEqual([use.chosen(), agentOf(t), agentOf('M-90'), told8()], ['beta', 'beta', 'beta', 2], 'Claude Code is gone: every task follows, one that is kept awake too');
   renameSync(`${bin}.gone`, bin);
-  step('8. an agent that is not set up any more is left for one that works');
+  step('8. an agent that is not set up any more is left for one that works, unless the user chose it');
   console.log('inuse: all checks passed');
 } finally {
   await ext.stopExtensions();

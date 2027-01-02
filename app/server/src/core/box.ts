@@ -70,8 +70,11 @@ ${noGit(cwd)}
  * An agent with a sign-in of its own, which has to reach its maker (docs/MODEL-ACCESS.md). It runs no command: it starts
  * only what it is made of, and its commands go to LazyWhale's tool `run`, in the box above. Its one way out is LazyWhale's
  * port, where a proxy lets through its maker's hosts and nothing else (modelPort.ts).
+ *
+ * `listens`: its own two halves talk over a local port that it picks itself. The sandbox knows no port beforehand, so such
+ * an agent reaches every local port, like the one in the box above; nothing beyond this Mac either way.
  */
-export interface AgentBox extends Box { port: number; programs: string[]; writes: string[]; locked: string[] }
+export interface AgentBox extends Box { port: number; programs: string[]; writes: string[]; locked: string[]; listens?: boolean }
 export function agentProfileOf(b: AgentBox): string {
   const cwd = real(b.cwd), home = real(b.home), tmp = real(b.tmp), sub = (l: string[]) => [...new Set(l.flatMap(both))].map((x) => `(subpath ${s(x)})`).join(' ');
   const hidden = [config.dataDir, config.configHome, ...PRIVATE.map((x) => join(homedir(), x))];
@@ -79,7 +82,7 @@ export function agentProfileOf(b: AgentBox): string {
   return `(version 1)
 (allow default)
 (deny network*)
-(allow network-outbound (remote ip "localhost:${b.port}"))
+(allow network-outbound (remote ip "localhost:${b.listens ? '*' : b.port}"))${b.listens ? '\n(allow network-bind network-inbound (local ip "localhost:*"))' : ''}
 ${sockets.join('\n')}
 (deny mach-lookup)
 (allow mach-lookup ${SERVICES.map((x) => `(global-name ${s(x)})`).join(' ')})

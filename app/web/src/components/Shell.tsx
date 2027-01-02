@@ -8,7 +8,7 @@ import { useEffect } from 'react';
 import { Link, Outlet, useRouterState } from '@tanstack/react-router';
 import { setTheme, useTheme, type Theme } from '../lib/theme';
 import { api, errorText, useLiveEvents } from '../api';
-import { useSnapshot } from '../queries';
+import { useSavedLanguage, useSnapshot } from '../queries';
 import { useWaitCounts } from './Board';
 import { FeedbackBack } from './FeedbackButton';
 import { useGuideFirst } from './GuideButton';
@@ -110,9 +110,7 @@ export function Shell() {
   useKeyboardRoom();
   const { data } = useSnapshot();
   const l = useLang();
-  // The server's setting wins (another tab may have switched it).
-  const saved = data?.settings?.lang;
-  useEffect(() => { if (saved) void setLang(saved); }, [saved]);
+  useSavedLanguage(data?.settings?.lang);
   useShortcutSync(data?.settings?.shortcuts);
   // In the settings their own list takes the place of the tasks; "Back" returns to where you were.
   const path = useRouterState({ select: (s) => s.location.pathname });

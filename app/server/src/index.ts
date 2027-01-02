@@ -352,7 +352,7 @@ app.post('/api/in-use', async (req, reply) => {
   const b = body(req);
   try {
     if (typeof b.auto === 'boolean') inUse.setAuto(b.auto);
-    if (str(b.id)) await inUse.use(str(b.id)!);
+    if (str(b.id)) await inUse.use(str(b.id)!, true);
     return await inUse.inUse();
   } catch (e) { return fail(reply, e); }
 });
@@ -730,7 +730,7 @@ const acting: typeof every = (ms, f, first) => { if (!config.observe) every(ms, 
 every(60_000, () => collectStatus(), 500);
 // Who this Mac and each added account are signed in as (core/accounts.ts), and whether a login runs out soon (core/loginExpiry.ts). Their usage comes with the sessions' own reports.
 acting(10 * 60_000, () => accounts.checkAccounts().then(() => remindLogins()).then(() => accounts.readMissingUsage()), 2000);
-if (!config.observe) tasks.mendHandOvers();
+if (!config.observe) { tasks.mendHandOvers(); inUse.alignTasks(); }
 if (!config.observe) void accounts.dropLeftovers().catch((e) => log.error(e));
 acting(3600_000, () => dropOldCalls(), 5000);
 acting(10 * 60_000, () => followSystemLanguage(), 60_000);

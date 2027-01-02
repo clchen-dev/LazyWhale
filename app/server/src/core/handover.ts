@@ -71,6 +71,7 @@ function cards(task: string): string {
 export interface Before { from: string; messages: SessionMessage[]; cwd: string; kickoff: string; summary: string | null; notes: string[] }
 export function briefOf(task: string, b: Before): string {
   const file = keepRecord(b.cwd, b.messages), waiting = cards(task), turns = lastTurns(b.messages);
+  const awake = (db.prepare('SELECT resident FROM tasks WHERE id = ?').get(task) as { resident: number } | undefined)?.resident;
   return [
     `LazyWhale: you take this task over from another agent (${b.from}). ${ME} changed which agent does the work; for them it is one conversation that simply goes on, so do not introduce yourself, do not say that you are new, and do not start over. The folder is as the other agent left it. Its tools may have had other names than yours; a tool you do not have: say what is missing.`,
     b.kickoff.trim() && `What the task was started with (its opening steps are done):\n${b.kickoff.trim()}`,
@@ -79,6 +80,7 @@ export function briefOf(task: string, b: Before): string {
     waiting && `Cards on ${ME}'s page. They stay; do not propose them again:\n${waiting}`,
     turns && `The end of the conversation, word for word:\n${turns}`,
     file && `The whole conversation is in ${file} (in the task's folder, ignored by git). Look there when something above is not enough.`,
+    `What the other agent ran in the background and every timer inside its own process (such as CronCreate) ended with it. Start again what the task still needs.${awake ? ` This task is kept awake because it does something at set times or watches something: look above for what and how often. For work at set times use LazyWhale's automations (cron_list first, then cron_create; ${ME} turns it on), for one later look follow_up. Say in your answer what you set up again, and what you could not.` : ''}`,
     'What follows is the next message of this conversation. Act on it.',
   ].filter(Boolean).join('\n\n');
 }

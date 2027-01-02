@@ -231,6 +231,9 @@ export function SessionTalk({ taskId, session, agent, closed, top, asks, onTermi
   const [, redraw] = useState(0);
   const waiting = (unsent.get(taskId) ?? []).filter((u) => !list.some((m) => m.role === 'user' && Date.parse(m.at) >= u.at - 5000 && holds(m.text, u.text)));
   unsent.set(taskId, waiting);
+  // Kept by LazyWhale until this reply is over (another agent gets them): also the ones sent from another window.
+  const kept = session?.kept;
+  const shown = waiting.filter((u) => !kept?.said.some((k) => holds(k.text, u.text)));
   const send = async (text: string) => {
     // A command (/clear) never shows as a message.
     if (/^\/\w/.test(text)) return void await inTurn(taskId, () => api.sendToTask(taskId, text));
@@ -269,7 +272,14 @@ export function SessionTalk({ taskId, session, agent, closed, top, asks, onTermi
           {!data && !error && session && <p className="dim empty-note">{tr('common.loading2')}</p>}
           {!list.length && !waiting.length && !error && (data || !session) && <p className="dim empty-note">{tr('chat.sayBelowWhatTo')}</p>}
           <SaidRows list={list} working={working} />
-          {waiting.map((u) => (
+          {kept?.said.map((k) => (
+            <div key={`k${k.at}`} className="msg me pending">
+              <div className="bubble"><YourText text={k.text} md /></div>
+              <span className="when">{kept.problem ? tr('chat.keptProblem', { agent: kept.to }) : tr('chat.keptFor', { agent: kept.to })}</span>
+            </div>
+          ))}
+          {kept?.problem && <div className="msg said-note">{kept.problem}</div>}
+          {shown.map((u) => (
             <div key={`u${u.at}`} className="msg me pending">
               <div className="bubble"><YourText text={u.text} md /></div>
               <span className="when">{u.sent ? tr('chat.sentReadAfterThe') : tr('common.sending')}</span>

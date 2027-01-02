@@ -15,6 +15,7 @@ import { api, ApiError, errorText } from '../api';
 import { toast } from '../store';
 import { getDraft, setDraft } from './drafts';
 import { tr } from './i18n';
+import { inApp } from './notify';
 import { isLetGo, isShortcut, keyWords } from './shortcuts';
 import { composing } from './composing';
 
@@ -42,20 +43,23 @@ export interface VoiceSnap {
   fallback: string | null;
   /** An error with the recording still at hand: Retry recognizes it again (the server kept it, or the page still has it). */
   canRetry: boolean;
+  /** macOS does not give the app the microphone: the panel leads to where that is changed, and stays until it is closed. */
+  blocked: boolean;
 }
 
 const BARS = 32;
 const MAX_SECONDS = 300;
 /** A recording whose loudest moment stays below this (RMS) is silence: nothing is sent. */
 const SILENT = 0.012;
-const IDLE: VoiceSnap = { state: 'idle', held: false, seconds: 0, levels: Array(BARS).fill(0), raw: '', text: '', useRaw: false, edited: null, note: null, fallback: null, polished: false, canRetry: false };
+const IDLE: VoiceSnap = { state: 'idle', held: false, seconds: 0, levels: Array(BARS).fill(0), raw: '', text: '', useRaw: false, edited: null, note: null, fallback: null, polished: false, canRetry: false, blocked: false };
 
 /** The task the page shows (/task/<id>): the server uses its title and goal as context. */
 const pageTask = () => taskOfPath(window.location.pathname);
 
+const refused = (e: unknown) => ['NotAllowedError', 'SecurityError'].includes((e as { name?: string })?.name ?? '');
 function micError(e: unknown): string {
   const name = (e as { name?: string })?.name;
-  if (name === 'NotAllowedError' || name === 'SecurityError') return tr('voice.theBrowserBlockedThe');
+  if (refused(e)) return tr(inApp ? 'voice.macosBlocksTheMicrophone' : 'voice.theBrowserBlockedThe');
   if (name === 'NotFoundError' || name === 'OverconstrainedError') return tr('voice.noMicrophoneFound');
   if (name === 'NotReadableError') return tr('voice.anotherAppIsHolding');
   return tr('voice.couldNotOpenThe', { error: errorText(e) });
@@ -194,7 +198,7 @@ export class VoiceController {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
     } catch (e) {
       void ctx.close();
-      return this.fail(micError(e));
+      return this.fail(micError(e), inApp && refused(e));
     }
     if (this.snap.state !== 'starting' || active !== this) { stream.getTracks().forEach((t) => t.stop()); void ctx.close(); return; }
     const mime = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find((m) => MediaRecorder.isTypeSupported(m));
@@ -333,10 +337,11 @@ export class VoiceController {
   redo = () => { this.reset(); void this.start(); };
   cancel = () => this.reset();
 
-  private fail(note: string) {
+  private fail(note: string, blocked = false) {
     this.release();
-    this.set({ ...IDLE, state: 'error', note });
+    this.set({ ...IDLE, state: 'error', note, blocked });
     clearTimeout(this.errTimer);
+    if (blocked) return;
     this.errTimer = setTimeout(() => { if (this.snap.state === 'error') this.reset(); }, Math.max(6000, note.length * 80)); // long enough to read
   }
 

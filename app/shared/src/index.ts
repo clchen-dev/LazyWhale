@@ -627,6 +627,8 @@ export interface SessionSummary {
   handsOn?: boolean;
   /** Messages LazyWhale keeps for it until a slot is free (an approval, an answer). */
   queued?: number;
+  /** Your words that wait for the end of its reply: another agent (`to`) was chosen meanwhile and gets them. `problem`: why it has not got them. */
+  kept?: { to: string; said: { text: string; at: string }[]; problem?: string };
 }
 
 /** Session slots, for the status tab: who holds one, the limit, what waits (GET /api/slots). */

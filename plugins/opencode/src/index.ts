@@ -4,16 +4,25 @@ import { accessSync, constants, mkdirSync, realpathSync, writeFileSync } from 'n
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { definePlugin, type ExecutorCheck, type GateAnswer, type GateCall, type SessionEvent, type SessionRef, type SessionSpec } from '@lazywhale/plugin-sdk';
+import { account } from './account.ts';
 import { connect, list, obj, type Acp, type Obj } from './acp.ts';
-import { ENV, HOW, settings, TESTED } from './settings.ts';
-import { lineOf, stepOf, textOf } from './steps.ts';
+import { ENV, GO, goLaunch, goSettings, HOW, HOW_GO, settings, TESTED } from './settings.ts';
+import { accountStepOf, lineOf, stepOf, textOf } from './steps.ts';
 
 /*
- * OpenCode as the executor of a task, on a model API of the user's (docs/MODEL-ACCESS.md). Each session is one
- * `opencode acp` in LazyWhale's sandbox, in the task's tmux window; this plugin talks to it over the session's socket.
- * It asks before every step, and only a yes from LazyWhale's gate is a yes to OpenCode.
+ * OpenCode as the executor of a task, in two ways (docs/MODEL-ACCESS.md): `opencode-go` on the Go subscription of the
+ * user's OpenCode account, `opencode` on a model API they have a key for. Each session is one `opencode acp` in LazyWhale's
+ * sandbox, in the task's tmux window; this plugin talks to it over the session's socket. It asks before every step, and only
+ * a yes from LazyWhale's gate is a yes to OpenCode.
  */
 
+/** The instructions, in the part of its home that it cannot write itself. */
+function instructionsIn(home: string, text: string): string {
+  const dir = join(home, '.config/opencode'), file = join(dir, 'lazywhale.md');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(file, text.trim());
+  return file;
+}
 /** `own`: where LazyWhale puts the one it installs (app/server/src/core/agentInstall.ts), before the user's own. */
 function findOpenCode(own: string): string | null {
   const dirs = [own, ...(process.env.PATH ?? '').split(delimiter), '/opt/homebrew/bin', '/usr/local/bin', join(homedir(), '.opencode/bin'), join(homedir(), '.local/bin')];
@@ -27,6 +36,8 @@ const versionOf = (bin: string, home: string) => new Promise<string>((ok, no) =>
 /** What is remembered of a session: its conversation, the run of the agent it was opened in, and the request of the turn that is going on. */
 interface Memo { session: string; boot: string; turn: string | null }
 interface Talk {
+  /** On the user's account: where the task works, and the folder with their sign-in. */
+  account: { cwd: string; home: string } | null;
   acp: Acp; memo: Memo; save: () => void;
   /** What it is saying, until it is whole; and the last whole thing it said in this turn. */
   text: string; part: unknown; last: string;
@@ -53,20 +64,32 @@ export default definePlugin({
 
     // ----- can it be used -----
 
-    let checked: { at: number; result: ExecutorCheck } | null = null;
-    async function look(home: string): Promise<ExecutorCheck> {
-      const bin = findOpenCode(join(ctx.dataDir, 'bin'));
-      if (!bin) return { ok: false, problem: ctx.tr('opencodeIsNotInstalled'), need: 'install' };
-      const version = await versionOf(bin, home);
+    const bin = () => findOpenCode(join(ctx.dataDir, 'bin'));
+    async function program(home: string): Promise<ExecutorCheck> {
+      const b = bin();
+      if (!b) return { ok: false, problem: ctx.tr('opencodeIsNotInstalled'), need: 'install' };
+      const version = await versionOf(b, home);
       if (!TESTED.includes(version)) return { ok: false, version, problem: ctx.tr('opencodeHasNotBeen', { version, TESTED: TESTED.join(ctx.tr('and')) }), need: 'version' };
       return { ok: true, version };
     }
-    async function check(home: string): Promise<ExecutorCheck> {
-      if (checked && Date.now() - checked.at < (checked.result.ok ? 30_000 : 2000)) return checked.result;
-      const result = await look(home);
-      checked = { at: Date.now(), result };
-      return result;
+    /** Kept a while, for the program that was there: one that was removed or put back since is looked at again at once. */
+    function kept<T extends ExecutorCheck>(look: (home: string) => Promise<T>) {
+      let was: { bin: string | null; lang: string; at: number; result: Promise<T>; ok: boolean } | null = null;
+      return {
+        forget: () => { was = null; },
+        get(home: string): Promise<T> {
+          const b = bin();
+          if (was && was.bin === b && was.lang === ctx.env.lang && Date.now() - was.at < (was.ok ? 30_000 : 2000)) return was.result;
+          const mine = { bin: b, lang: ctx.env.lang, at: Date.now(), result: look(home), ok: true as boolean };
+          was = mine;
+          mine.result.then((c) => { mine.at = Date.now(); mine.ok = c.ok; }, () => { if (was === mine) was = null; });
+          return mine.result;
+        },
+      };
     }
+    const onApi = kept(program);
+    const mine = account(ctx, bin, () => onAccount.forget());
+    const onAccount = kept(async (home): Promise<ExecutorCheck & { models?: string[] }> => { const p = await program(home); return p.ok ? mine.look(home, p.version!) : p; });
 
     // ----- a session -----
 
@@ -78,7 +101,7 @@ export default definePlugin({
         t.acp.answer(rpcId, { outcome: o ? { outcome: 'selected', optionId: o.optionId } : { outcome: 'cancelled' } });
       };
       if (mine && t.allowed.get(key)?.asked === what) return permit('allow_once');
-      const call = mine ? stepOf(tool) : null;
+      const call = !mine ? null : t.account ? accountStepOf(tool, t.account.cwd, t.account.home) : stepOf(tool);
       const a: GateAnswer = call ? await ctx.executors.askGate(id, call).catch((e) => ({ allow: false, reason: `LazyWhale action gate: no answer (${(e as Error).message}), so this step was not let through.` })) : { allow: false, reason: UNREAD };
       if (a?.allow === true && call) { t.allowed.set(key, { asked: what, call }); return permit('allow_once'); }
       t.refused.push(a?.reason || UNREAD);
@@ -148,6 +171,7 @@ export default definePlugin({
       const early: { n: number; m: Obj }[] = [];
       let got: Obj | null = null;
       const c = await connect(s.socket, {
+        say: (key, values) => ctx.tr(key, values),
         line: (m) => { if (at.t) line(s.id, at.t, m); else got = m; },
         done: (n) => {
           if (!at.t) { if (got) early.push({ n, m: got }); got = null; return; }
@@ -174,12 +198,12 @@ export default definePlugin({
           const where = { cwd: s.cwd, mcpServers: [] };
           if (memo) await acp.request('session/load', { sessionId: memo.session, ...where }, 60_000);
           const session = memo?.session ?? (await acp.request('session/new', where, 60_000)).sessionId;
-          if (typeof session !== 'string') throw new Error('OpenCode gave no conversation');
+          if (typeof session !== 'string') throw new Error(ctx.tr('gaveNoConversation'));
           memo = { session, boot: c.boot, turn: null };
         }
-        if (at.gone) throw new Error('the connection to OpenCode closed');
+        if (at.gone) throw new Error(ctx.tr('connectionClosed'));
         const mine = memo;
-        const t: Talk = { acp, memo: mine, save: () => saveMemo(s.id, mine), text: '', part: undefined, last: '', tools: new Map(), shown: new Map(), allowed: new Map(), refused: [], stopped: false, sending: Promise.resolve() };
+        const t: Talk = { account: s.box?.proxy ? { cwd: s.cwd, home: s.home } : null, acp, memo: mine, save: () => saveMemo(s.id, mine), text: '', part: undefined, last: '', tools: new Map(), shown: new Map(), allowed: new Map(), refused: [], stopped: false, sending: Promise.resolve() };
         t.save();
         at.t = t;
         talks.set(s.id, t);
@@ -203,23 +227,34 @@ export default definePlugin({
       begin(id, t, text);
     }
 
-    ctx.executors.provide('opencode', {
-      check,
-      async launchSpec(s) {
-        const command = findOpenCode(join(ctx.dataDir, 'bin'));
-        if (!command) throw new Error('opencode is not installed');
-        const model = s.box?.model;
-        if (!s.box || !model) throw new Error(ctx.tr('thereIsNoModel'));
-        // In the part of its home that it cannot write itself.
-        const dir = join(s.home, '.config/opencode'), file = join(dir, 'lazywhale.md');
-        mkdirSync(dir, { recursive: true, mode: 0o700 });
-        writeFileSync(file, `${s.instructions}\n\n${HOW}`.trim());
-        return { command, args: ['acp'], env: { ...ENV, OPENCODE_CONFIG_CONTENT: JSON.stringify(settings({ ...s.box, model }, file)) } };
-      },
+    const talking = {
       open,
-      async send(r, text) { const t = talk(r); const p = t.sending.then(() => deliver(r.id, t, text)); t.sending = p.catch(() => undefined); await p; },
-      async interrupt(r) { const t = talk(r); if (!t.memo.turn) return; t.stopped = true; t.acp.tell('session/cancel', { sessionId: t.memo.session }); },
-      async close(r) { const t = talks.get(r.id); if (!t) return; talks.delete(r.id); t.memo.turn = null; t.save(); t.acp.close(); },
+      async send(r: SessionRef, text: string) { const t = talk(r); const p = t.sending.then(() => deliver(r.id, t, text)); t.sending = p.catch(() => undefined); await p; },
+      async interrupt(r: SessionRef) { const t = talk(r); if (!t.memo.turn) return; t.stopped = true; t.acp.tell('session/cancel', { sessionId: t.memo.session }); },
+      async close(r: SessionRef) { const t = talks.get(r.id); if (!t) return; talks.delete(r.id); t.memo.turn = null; t.save(); t.acp.close(); },
+    };
+    ctx.executors.provide('opencode', {
+      check: (home) => onApi.get(home),
+      async launchSpec(s) {
+        const command = bin(), model = s.box?.model;
+        if (!command) throw new Error(ctx.tr('opencodeIsNotInstalled'));
+        if (!s.box || !model) throw new Error(ctx.tr('thereIsNoModel'));
+        return { command, args: ['acp'], env: { ...ENV, OPENCODE_CONFIG_CONTENT: JSON.stringify(settings({ ...s.box, model }, instructionsIn(s.home, `${s.instructions}\n\n${HOW}`))) } };
+      },
+      ...talking,
+    });
+    ctx.executors.provide(GO, {
+      async check(home) { const { models: _, ...c } = await onAccount.get(home); return c; },
+      signIn: mine.signIn, signOut: mine.signOut,
+      async launchSpec(s) {
+        const command = bin(), c = await onAccount.get(s.home), model = ctx.settings.get<string>('goModel').trim().replace(`${GO}/`, '');
+        if (!command) throw new Error(ctx.tr('opencodeIsNotInstalled'));
+        if (!s.box?.proxy) throw new Error(ctx.tr('noSandbox'));
+        // Said here: OpenCode itself would go on with another one.
+        if (model && c.models && !c.models.includes(model)) throw new Error(ctx.tr('noSuchModel', { model }));
+        return goLaunch(command, s.home, s.box, goSettings(s.box, model, instructionsIn(s.home, `${s.instructions}\n\n${HOW_GO}`)));
+      },
+      ...talking,
     });
     ctx.subscriptions.push({ dispose: () => { for (const [id, t] of talks) { talks.delete(id); t.acp.close(); } } });
 

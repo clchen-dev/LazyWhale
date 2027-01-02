@@ -12,6 +12,8 @@ export interface Handlers {
   /** Its result is the answer. A throw is an error to Codex, which then does not take the step. */
   asked(method: string, params: Obj): Promise<unknown>;
   closed(): void;
+  /** What went wrong, in the user's language. */
+  say(key: 'connectionClosed' | 'doesNotAnswer' | 'doesNotListen', values?: Record<string, string>): string;
 }
 
 export class Rpc {
@@ -25,7 +27,7 @@ export class Rpc {
   request(method: string, params: Obj | undefined, ms = 30_000): Promise<Obj> {
     const id = ++this.n;
     return new Promise((ok, no) => {
-      const timer = setTimeout(() => { this.waiting.delete(id); no(new Error(`Codex did not answer ${method}`)); }, ms);
+      const timer = setTimeout(() => { this.waiting.delete(id); no(new Error(this.h.say('doesNotAnswer', { method }))); }, ms);
       this.waiting.set(id, { ok, no, timer });
       this.write(JSON.stringify({ id, method, params }));
     });
@@ -51,7 +53,7 @@ export class Rpc {
     if (m.error) w.no(new Error(String(obj(m.error).message ?? 'Codex refused'))); else w.ok(obj(m.result));
   }
   end() {
-    for (const w of this.waiting.values()) { clearTimeout(w.timer); w.no(new Error('the connection to Codex closed')); }
+    for (const w of this.waiting.values()) { clearTimeout(w.timer); w.no(new Error(this.h.say('connectionClosed'))); }
     this.waiting.clear();
     this.h.closed();
   }
@@ -70,7 +72,7 @@ export async function connect(socket: string, h: Handlers, ms = 15_000): Promise
       return { rpc, close: () => ws.terminate() };
     }
     ws.terminate();
-    if (Date.now() > end) throw new Error(`Codex does not listen: ${failed.message}`);
+    if (Date.now() > end) throw new Error(h.say('doesNotListen', { problem: failed.message }));
     await nap(100);
   }
 }

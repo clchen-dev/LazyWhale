@@ -40,6 +40,9 @@ struct Engine(Mutex<Option<Child>>);
 /// A LazyWhale that is not ours answers on the port: it is shown, never stopped, switched or updated.
 #[derive(Default)]
 struct Guest(AtomicBool);
+/// "Quit LazyWhale?" is open: a second ⌘Q brings that one forward instead of putting another on top.
+#[derive(Default)]
+struct Asking(AtomicBool);
 
 /// The newest stable release, as GitHub describes it: its tag, its files and their checksums. Every merge is a test version
 /// (a pre-release on GitHub, which "latest" leaves out) until somebody makes it the stable one (.github/workflows/stable.yml).
@@ -512,6 +515,11 @@ fn note_settings(app: AppHandle) {
     let id = &app.config().identifier;
     Command::new("/usr/bin/open").arg(format!("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={id}")).spawn().ok();
 }
+/// System Settings → Privacy & Security → Microphone.
+#[tauri::command(async)]
+fn mic_settings() {
+    Command::new("/usr/bin/open").arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone").spawn().ok();
+}
 
 /// The system browser engine has no `Notification` in an app's window. `lazywhaleApp.notes` is what LazyWhale's page uses;
 /// the `Notification` beside it is for a page from before that.
@@ -526,7 +534,7 @@ if (location.hostname === 'localhost') {
     settings: () => call('note_settings'),
     show: (o) => call('note_show', { title: o.title, body: o.body || '', tag: o.tag || `note-${Date.now()}-${++n}`, link: o.link || '' }),
   };
-  Object.defineProperty(window, 'lazywhaleApp', { value: { notes } });
+  Object.defineProperty(window, 'lazywhaleApp', { value: { notes, mic: { settings: () => call('mic_settings') } } });
   class N extends EventTarget {
     static get permission() { return now; }
     static requestPermission = () => notes.ask();
@@ -606,8 +614,9 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(Engine::default())
         .manage(Guest::default())
+        .manage(Asking::default())
         .manage(Busy::default())
-        .invoke_handler(tauri::generate_handler![note_show, note_state, note_ask, note_settings])
+        .invoke_handler(tauri::generate_handler![note_show, note_state, note_ask, note_settings, mic_settings])
         .setup(|app| {
             let h = app.handle().clone();
             log(&h, "app start");
@@ -629,8 +638,14 @@ fn main() {
                 if id == "askquit" {
                     let a = app.clone();
                     if app.state::<Guest>().0.load(Ordering::Relaxed) { return a.exit(0) }
-                    app.dialog().message("Running tasks go on in the background. LazyWhale stops watching them until you open it again.").title("Quit LazyWhale?")
-                        .buttons(MessageDialogButtons::OkCancelCustom("Quit".into(), "Cancel".into())).show(move |yes| if yes { a.exit(0) });
+                    // On the window, so that it cannot get lost behind another app's.
+                    let w = app.get_webview_window("main");
+                    if let Some(w) = &w { w.show().ok(); w.unminimize().ok(); w.set_focus().ok(); }
+                    if app.state::<Asking>().0.swap(true, Ordering::Relaxed) { return }
+                    let mut ask = app.dialog().message("Running tasks go on in the background. LazyWhale stops watching them until you open it again.").title("Quit LazyWhale?")
+                        .buttons(MessageDialogButtons::OkCancelCustom("Quit".into(), "Cancel".into()));
+                    if let Some(w) = &w { ask = ask.parent(w); }
+                    ask.show(move |yes| { a.state::<Asking>().0.store(false, Ordering::Relaxed); if yes { a.exit(0) } });
                 } else { work(app, id) }
             });
             let a = h.clone();

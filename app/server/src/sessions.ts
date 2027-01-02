@@ -35,11 +35,11 @@ import { CONNECTOR, notHere, pass, unwrap, useOwn } from './core/accountConnecto
 import { accountsDir, readings } from './core/accountUsage.ts';
 import { ask as busAsk } from './core/bus.ts';
 import { keepSession, readableTranscript, restoreTranscript } from './core/conversations.ts';
-import { cutShort, hasQuota, markCut, nameOf, ranOut, settle } from './core/inUse.ts';
+import { cutShort, executorNow, hasQuota, markCut, nameOf, ranOut, settle } from './core/inUse.ts';
 import { withoutBrief } from './core/handover.ts';
 import { taskApi } from './core/modelApis.ts';
 import { toolsStamp } from './core/addedTools.ts';
-import { CLAUDE, addMessage, below, boxed, closeIt, doingNow, execWork, gateCalls, interruptIt, lastErrors, messagesOf, openSession, sendTo, setDoing, titleOf, writeScript, TYPED, runsApis } from './core/executors.ts';
+import { CLAUDE, addMessage, below, boxed, closeIt, doingNow, execWork, gateCalls, interruptIt, lastErrors, startState, messagesOf, openSession, sendTo, setDoing, titleOf, writeScript, TYPED, runsApis } from './core/executors.ts';
 import { closeTools } from './core/modelPort.ts';
 import type { SessionEvent } from '@lazywhale/plugin-sdk';
 
@@ -198,8 +198,14 @@ const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const toSummary = (r: Row): SessionSummary => ({
   id: r.id, task: r.task, role: r.role, state: r.state, title: r.title, cwd: r.cwd, target: r.target,
   lastText: r.last_text, updatedAt: r.updated_at, executor: r.executor, ...(r.state === 'stopped' && isAsleep(r.id) ? { asleep: true } : {}),
-  ...(isHandsOn(r.id) ? { handsOn: true } : {}), ...(queuedFor(r.id).length ? { queued: queuedFor(r.id).length } : {}),
+  ...(isHandsOn(r.id) ? { handsOn: true } : {}), ...(queuedFor(r.id).length ? { queued: queuedFor(r.id).length, ...keptFor(r) } : {}),
 });
+/** Your own words that wait to go to the agent chosen since, with what stands in the way. */
+function keptFor(r: Row): Pick<SessionSummary, 'kept'> {
+  const said = queuedFor(r.id).filter((m) => m.notify);
+  if (!said.length || !movesOn(r)) return {};
+  return { kept: { to: nameOf({ executor: executorNow(), api: runsApis(executorNow()) ? taskApi()?.id : null }), said: said.map((m) => ({ text: m.text, at: m.at })), ...(sendProblem(r.id) ? { problem: sendProblem(r.id)! } : {}) } };
+}
 
 // ---------- sleep: idle sessions give their memory back ----------
 // A Claude process holds ~350 MB. A task session idle for a while is closed (its conversation kept) and marked
@@ -634,7 +640,7 @@ export async function sendOrQueue(id: string, text: string, opts: { notify?: boo
     queueMessage(id, { text, notify: opts.notify !== false, action: opts.action });
     return 'queued';
   }
-  try { await sendMessage(id, text, opts); } catch (e) {
+  try { if (await sendMessage(id, text, opts) === 'kept') return 'queued'; } catch (e) {
     // Its terminal asks something: kept, and typed in once that is answered.
     if (!(e instanceof NotReady) || !row?.task) throw e;
     queueMessage(id, { text, notify: opts.notify !== false, action: opts.action });
@@ -644,14 +650,17 @@ export async function sendOrQueue(id: string, text: string, opts: { notify?: boo
   return 'sent';
 }
 
-let delivering = false;
+let delivering = false, askedAgain = false;
+/** Kept messages that could not be handed over: not tried every round (a start that fails takes its time), and said once. */
+const failedSends = new Map<string, { n: number; until: number; why: string }>();
+export const sendProblem = (id: string) => failedSends.get(id)?.why;
 /**
  * Types kept messages into their sessions as slots free up: the tasks you lined up first, then the oldest message.
  * One session's messages go in as one paste. Every 15 s, and right after a session goes to sleep.
  */
 export async function deliverQueued(): Promise<number> {
-  if (delivering) return 0;
-  delivering = true;
+  if (delivering) { askedAgain = true; return 0; }
+  delivering = true; askedAgain = false;
   let n = 0;
   try {
     const order = upNext();
@@ -663,6 +672,7 @@ export async function deliverQueued(): Promise<number> {
       if (!row || row.role === 'retired' || (!row.target && !row.transcript && !foreign(row))) { takeQueued(id); continue; }
       // It asks something in its terminal: that comes first.
       if (screenWaits.has(id)) continue;
+      if (Date.now() < (failedSends.get(id)?.until ?? 0) || await waitsForReply(id)) continue;
       if (!(await canWake(id))) continue;
       const msgs = queuedFor(id);
       if (!msgs.length) continue;
@@ -670,19 +680,25 @@ export async function deliverQueued(): Promise<number> {
       setTimeout(() => launching.delete(id), 20_000);
       const g = await import('./gate.ts');
       try {
-        await sendMessage(id, msgs.map((m) => m.text).join('\n\n'), { notify: msgs.some((m) => m.notify) });
+        await sendMessage(id, msgs.map((m) => m.text).join('\n\n'), { notify: msgs.some((m) => m.notify), kept: true });
+        failedSends.delete(id);
         // Their 30 minutes start now; until they leave the queue an approval does not run out (queuedActions).
         for (const m of msgs) if (m.action) g.delivered(m.action);
         // Another agent may have taken the task over with them: what waited moved to its session.
         for (const s of new Set([id, currentId(id)])) dropQueued(s, msgs);
         n++;
       } catch (e) {
+        if (e instanceof StillReplying) continue;
         // Not delivered (the wake failed): still kept, for the next pass.
+        const was = failedSends.get(id), why = (e as Error).message, tries = (was?.n ?? 0) + 1;
+        failedSends.set(id, { n: tries, until: Date.now() + Math.min(15_000 * 2 ** (tries - 1), 300_000), why });
+        if (row.task && was?.why !== why) void import('./tasks.ts').then((t) => t.taskEvent(row.task!, 'note', tr('sessions.keptNotDelivered'), why)).catch(quiet);
+        changed('sessions');
         log.warn(`kept messages for ${row.task ?? id} not delivered, retried next pass:`, e);
       }
     }
   } finally { delivering = false; }
-  return n;
+  return askedAgain ? n + await deliverQueued() : n;
 }
 
 /**
@@ -703,14 +719,14 @@ export async function balanceAccounts(): Promise<{ moved: string[]; slept: numbe
   balancing = true;
   try {
     endGoOn();
-    const homeless = new Set((db.prepare("SELECT s.id, s.task, t.resident FROM sessions s LEFT JOIN tasks t ON t.id = s.task WHERE s.target IS NOT NULL AND s.role != 'retired' AND (s.task IS NULL OR t.resident = 1)").all() as { id: string }[])
+    const homeless = new Set((db.prepare("SELECT s.id, s.task, t.resident FROM sessions s LEFT JOIN tasks t ON t.id = s.task WHERE s.target IS NOT NULL AND s.executor = 'claude' AND s.role != 'retired' AND (s.task IS NULL OR t.resident = 1)").all() as { id: string }[])
       .map((r) => r.id).filter((id) => accountOf(id) !== primaryId() && !launching.has(id) && !resuming.has(id)));
     if (homeless.size) {
       const quietNow = new Map((await sleepable(60_000, config.limits.waitSleepMin * 60_000, undefined, homeless)).map((r) => [r.id, r]));
       for (const id of homeless) {
         const row = getRow(id);
         if (!row?.target || !quietNow.has(id) || !(await sleepQuiet(quietNow.get(id)!))) continue;
-        if (row.task) for (const text of [...refused(row), NEW_PRIMARY]) queueMessage(id, { text, notify: false });
+        if (row.task && !movesOn(row)) for (const text of [...refused(row), NEW_PRIMARY]) queueMessage(id, { text, notify: false });
         out.moved.push(id);
       }
     }
@@ -759,7 +775,7 @@ export async function leaveAccount(account: string) {
       if (!(await hasTarget(row.target!)) || !(await claudeRunning(row.id))) return;
       if (row.task && (row.state === 'working' || (await hasBackgroundWork(row.id, row.target)))) return stopTurn(row, routeFor(row.id, row.task).kind === 'pause');
       await sleepRow(row);
-      if (row.task) for (const text of [...refused(row), ...(isResident(row.task) ? [NEW_PRIMARY] : [])]) queueMessage(row.id, { text, notify: false });
+      if (row.task) for (const text of [...refused(row), ...(isResident(row.task) && !movesOn(row) ? [NEW_PRIMARY] : [])]) queueMessage(row.id, { text, notify: false });
     }));
   } finally { balancing = false; }
   changed('sessions');
@@ -864,7 +880,10 @@ async function launch(id: string, task: string | null, cwd: string, claudeArgs: 
   ].join('\n') + '\n', { mode: 0o700 });
   // What drives this run (harness.ts), taken before claude starts so the task's first action already carries it.
   if (task) await import('./harness.ts').then((h) => h.stamp(task, id, cwd)).catch(() => null);
-  const target = await ensureWindow(sess, win, cwd, `/bin/zsh -l ${q(script)}`);
+  const open = () => ensureWindow(sess, win, cwd, `/bin/zsh -l ${q(script)}`);
+  let target = await open();
+  // Its script ends in a shell, so the window stays whatever Claude Code does. Gone means tmux itself failed.
+  if (!(await hasTarget(target))) { log.warn('a window closed by itself, made again', { session: id }); target = await open(); if (!(await hasTarget(target))) throw new Error(tr('sessions.windowWentAway')); }
   setAccountOf(id, account);
   void acceptStartupPrompts(target, cwd);
   return target;
@@ -881,14 +900,52 @@ function launchForeign(r: Row): Promise<string> {
 }
 /** Starts under way: a message written meanwhile waits for them, and does not start a second one. */
 const starting = new Map<string, Promise<string>>();
-async function launchForeignNow(r: Row): Promise<string> {
+/** What a session answered on at first, when that was another model API than the one it is on now: its first line in the conversation names that one. */
+const BEGAN = (id: string) => `sessions.began.${id}`;
+/** Its window closed before the program in it said anything: nothing of the agent's own, so it is worth a second try. */
+class WindowGone extends Error {}
+/**
+ * Waits until the program in the window listens, and says at once when it cannot any more. tmux answers "made" also when
+ * its server dies with the new window (seen with a tmux that was built wrongly), which looked like 15 s of silence.
+ * A program that never makes the socket is left to its plugin, which has its own limit.
+ */
+async function untilListening(r: Row, target: string, stage: (name: string) => void): Promise<void> {
+  let began = false;
+  for (const end = Date.now() + 15_000; Date.now() < end; await pause(100)) {
+    // The window first: what the program left behind is then complete when the window is gone.
+    const open = await hasTarget(target), s = startState(r.id);
+    if (s.began && !began) { began = true; stage('script'); }
+    if (s.code !== null) throw new Error(tr('sessions.endedWithCode', { code: s.code }));
+    if (!open) throw new WindowGone(tr('sessions.windowWentAway'));
+    if (s.listens) return stage('listening');
+  }
+}
+async function launchForeignNow(r: Row, again = false): Promise<string> {
   assertNotObserve('starting a session');
   const api = runsApis(r.executor) ? taskApi()?.id ?? null : null;
-  const target = await ensureWindow(safeName(r.task ?? 'lazywhale'), `agent-${r.id.slice(0, 6)}`, r.cwd, `/bin/zsh -l ${q(await writeScript(r))}`);
-  try { await openSession(r); } catch (e) {
+  // What a slow or failed start is looked up by: how long each step took, never what was said or which keys it has.
+  const t0 = Date.now(), ms: Record<string, number> = {}, stage = (name: string) => { ms[name] = Date.now() - t0; };
+  const script = await writeScript(r);
+  stage('checked');
+  const target = await ensureWindow(safeName(r.task ?? 'lazywhale'), `agent-${r.id.slice(0, 6)}`, r.cwd, `/bin/zsh -l ${q(script)}`);
+  stage('window');
+  try {
+    await untilListening(r, target, stage);
+    await openSession(r);
+    stage('connected');
+    log.info('an agent started', { executor: r.executor, session: r.id, ms, again });
+  } catch (e) {
+    const code = startState(r.id).code;
+    stage('failed');
+    log.warn('an agent did not start', { executor: r.executor, session: r.id, ms, code, windowGone: e instanceof WindowGone, again });
     await endProcess({ ...r, target });
+    if (e instanceof WindowGone && !again) return launchForeignNow(r, true);
     const err = lastErrors(r.id);
     throw new Error(tr('sessions.didNotStartOther', { executor: titleOf(r.executor), message: (e as Error).message, err, hasErr: !!err }));
+  }
+  if (api && r.api && r.api !== api) {
+    if (!kv.get(BEGAN(r.id))) kv.set(BEGAN(r.id), nameOf(r));
+    addMessage(r.id, 'note', tr('sessions.goesOnFromHere', { agent: nameOf({ executor: r.executor, api }) }));
   }
   db.prepare('UPDATE sessions SET api = ?, tools = ? WHERE id = ?').run(api, boxed(r.executor) ? null : toolsStamp(r.task), r.id);
   return target;
@@ -1376,6 +1433,7 @@ export async function onHook(event: string, body: Record<string, unknown>): Prom
       const paused = pausedWhy(id, row.task);
       if (paused) return { decision: 'block', reason: `LazyWhale: ${paused}` };
       turnBegan.set(id, now());
+      turnOver.delete(id);
       const prompt = withoutBrief(String(body.prompt ?? ''));
       const auto = autoSent.get(id);
       // Whatever starts a turn, a "Claude is waiting for you" card from before it is answered or moot: the session is
@@ -1425,7 +1483,9 @@ export async function onHook(event: string, body: Record<string, unknown>): Prom
       const last = String(body.last_assistant_message ?? '').trim();
       bgCache.delete(id);
       const bg = row.target ? await backgroundWork(toSummary(row)) : { shells: 0, agents: 0 };
+      turnOver.add(id);
       update(id, { state: bg.shells || bg.agents ? 'working' : 'idle', last_text: last.slice(0, 2000) });
+      turnEnded(id);
       // What it declared but the gate could not hold (a deploy job started in the browser) becomes a card now, or nobody could approve it.
       try { holdUnseen(id, row.task ?? null); } catch (e) { log.warn(`holdUnseen failed for ${id}`, e); }
       // The turn answers LazyWhale's re-check request: each card gets the session's line.
@@ -1601,6 +1661,28 @@ export function currentId(id: string): string {
   for (let r = getRow(id); r?.role === 'retired' && r.next; r = getRow(id)) id = r.next;
   return id;
 }
+/** The choice changed since this session's last turn began: the task's next message goes to the chosen one. */
+const movesOn = (r: Row) => !!r.task && r.role === 'worker'
+  && ((db.prepare('SELECT executor FROM tasks WHERE id = ?').get(r.task) as { executor: string } | undefined)?.executor !== r.executor || onOldApi(r));
+/** Claude sessions whose turn is over, though commands they started may still run (their state is then still "working"). */
+const turnOver = new Set<string>();
+/**
+ * It is answering right now. What only runs in the background does not count: a server left running would hold the task
+ * on the old agent for ever. After a restart of LazyWhale the turn's end may have been missed, so the screen is asked.
+ */
+async function midReply(r: Row): Promise<boolean> {
+  if (r.state !== 'working') return false;
+  if (foreign(r)) return true;
+  if (turnOver.has(r.id) || !r.target) return false;
+  if (turnBegan.has(r.id)) return true;
+  const s = (await tmux(['capture-pane', '-p', '-t', r.target, '-S', '-12'])).stdout;
+  return s.split('\n').some((l) => SPINNER.test(l)) || /esc to interrupt/i.test(s);
+}
+/** That reply ends where it began; what is written meanwhile waits for its end, and then goes once, to the chosen one. */
+const waitsForReply = async (id: string) => { const r = getRow(id); return !!r && movesOn(r) && midReply(r); };
+class StillReplying extends Error {}
+/** A turn ended: what waited for that goes on now, not at the next round. A moment later, so the hook that says so can return first. */
+const turnEnded = (id: string) => { if (queuedFor(id).length) setTimeout(() => void deliverQueued().catch(quiet), 300).unref(); };
 const onOldApi = (r: Row) => runsApis(r.executor) && !!r.api && r.api !== taskApi()?.id;
 /** Claude Code and an agent in LazyWhale's sandbox are told of a tool added or taken away; another (Codex) reads them at its start only. */
 const onOldTools = (r: Row) => foreign(r) && !!r.tools && r.tools !== toolsStamp(r.task);
@@ -1609,6 +1691,7 @@ const onOldTools = (r: Row) => foreign(r) && !!r.tools && r.tools !== toolsStamp
 const CUT_SHORT = `LazyWhale: the agent that worked on this task had no quota left and stopped in the middle; ${ME} chose another one. Carry on from where it stands.`;
 /** After the choice of agent changed: the tasks the old one left in the middle go on by themselves, the others at their next message. */
 export async function carryOn(): Promise<void> {
+  failedSends.clear();
   const tasks = await import('./tasks.ts');
   for (const s of listSessions()) {
     const row = getRow(s.id);
@@ -1620,8 +1703,12 @@ export async function carryOn(): Promise<void> {
   await deliverQueued();
 }
 
-/** Types a message into a session. `notify`: show its reply as an answer card (off for LazyWhale's own messages). */
-export async function sendMessage(id: string, text: string, opts: { notify?: boolean } = {}) {
+/**
+ * Types a message into a session. `notify`: show its reply as an answer card (off for LazyWhale's own messages).
+ * 'kept': the session still answers on the agent used before, so the message waits for the end of that reply
+ * (`kept`: it is such a message already; then it throws).
+ */
+export async function sendMessage(id: string, text: string, opts: { notify?: boolean; action?: string; kept?: boolean } = {}): Promise<'kept' | void> {
   id = currentId(id);
   const notPaused = () => { const paused = pausedWhy(id, getRow(id)?.task ?? null); if (paused) throw new Error(paused); };
   notPaused();
@@ -1630,16 +1717,23 @@ export async function sendMessage(id: string, text: string, opts: { notify?: boo
   sending.set(id, (sending.get(id) ?? 0) + 1);
   try { return await sendNow(id, text, opts, notPaused); } finally { const n = sending.get(id)! - 1; if (n) sending.set(id, n); else sending.delete(id); }
 }
-async function sendNow(id: string, text: string, opts: { notify?: boolean }, notPaused: () => void): Promise<void> {
+async function sendNow(id: string, text: string, opts: { notify?: boolean; action?: string; kept?: boolean }, notPaused: () => void): Promise<'kept' | void> {
   // Another agent was chosen since: the task goes on there, and this message is the first thing it gets.
   const to = getRow(id);
   if (to?.task && to.role === 'worker') {
-    if (to.state !== 'working') await settle();
+    const busy = await midReply(to);
+    if (!busy) await settle();
     const tasks = await import('./tasks.ts'), under = tasks.handingOver(to.task);
     if (under) { await under.catch(quiet); return sendMessage(id, text, opts); }
-    if (to.state !== 'working' && tasks.changesAgent(to)) return tasks.handOver(id, text, opts.notify !== false);
+    if (busy && movesOn(to)) {
+      if (opts.kept) throw new StillReplying();
+      queueMessage(id, { text, notify: opts.notify !== false, action: opts.action });
+      changed('sessions');
+      return 'kept';
+    }
+    if (!busy && tasks.changesAgent(to)) return tasks.handOver(id, text, opts.notify !== false);
     // The same agent on another model API, or one that does not know the tools there are now: it starts again with its conversation.
-    if (to.target && to.state !== 'working' && (onOldApi(to) || onOldTools(to))) await sleepRow(to);
+    if (to.target && !busy && (onOldApi(to) || onOldTools(to))) await sleepRow(to);
   }
   if (isResumable(id)) await resumeSession(id).then(async (s) => { if (s.target) await ready(id, s.target, 90_000); });
   const row = getRow(id);
@@ -1653,6 +1747,7 @@ async function sendNow(id: string, text: string, opts: { notify?: boolean }, not
   const asksTrust = async () => trustPrompt((await tmux(['capture-pane', '-p', '-t', row.target!])).stdout);
   if ((await asksTrust()) && !(await waitReady(row.target)) && (await asksTrust())) throw new Error(tr('sessions.claudeCodeAsksWhether'));
   notPaused(); // again: waking it can take over a minute
+  turnOver.delete(id);
   await sendText(row.target, text, () => { noteSent(id, text, opts.notify !== false); pending.delete(`wait:${id}`); });
   update(id, { state: 'working' });
 }
@@ -1697,7 +1792,9 @@ async function stoppedNow(id: string, target: string) {
     const bg = await backgroundWork(s);
     if (bg.shells || bg.agents || getSession(id)?.state !== 'working') return;
     lastBusy.delete(id);
+    turnOver.add(id);
     update(id, { state: 'idle' });
+    turnEnded(id);
     return;
   }
 }
@@ -1843,7 +1940,7 @@ export function readMessages(id: string, count = 60): SessionMessage[] {
   // Another agent had it before: for the user it is one conversation, with a small line where it changed hands.
   const missing = count - own.filter((m) => m.role === 'user' || m.role === 'assistant').length;
   const before = missing > 0 ? readMessages(row.prev, missing) : [];
-  const line: SessionMessage = { sessionId: id, seq: 0, role: 'note', text: tr('sessions.goesOnFromHere', { agent: nameOf(row) }), at: row.created_at };
+  const line: SessionMessage = { sessionId: id, seq: 0, role: 'note', text: tr('sessions.goesOnFromHere', { agent: kv.get<string>(BEGAN(id)) ?? nameOf(row) }), at: row.created_at };
   // Numbers below this session's own, so the page keeps them in order.
   return [...(missing > 0 ? [...before, line] : []).map((m, i, a) => ({ ...m, sessionId: id, seq: i - a.length })), ...own];
 }

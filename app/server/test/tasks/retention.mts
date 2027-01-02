@@ -79,10 +79,10 @@ const old = new Date(Date.now() - 2 * DAY);
 const make = (f: string, aged = true) => { const p = join(dir, f); writeFileSync(p, 'x'); if (aged) utimesSync(p, old, old); return p; };
 const closedZsh = make(`${sid(1)}.zsh`), liveZsh = make(`${sid(2)}.zsh`), liveRole = make(`${sid(2)}.role`), livePrompt = make(`${sid(2)}.prompt`);
 const goneRole = make(`${sid(3)}.role`), goneFresh = make(`${sid(4)}.zsh`, false), other = make('notes.txt');
-const doneRole = make(`${sid(6)}.role`), doneAgent = make(`${sid(6)}.agent`);
-assert.equal(ret.pruneSessionFiles(), 3);
+const doneRole = make(`${sid(6)}.role`), doneAgent = make(`${sid(6)}.agent`), closedState = make(`${sid(1)}.state`), liveState = make(`${sid(2)}.state`);
+assert.equal(ret.pruneSessionFiles(), 4);
 assert.deepEqual([closedZsh, liveZsh, liveRole, livePrompt, goneRole, goneFresh, other].map(existsSync), [false, true, true, false, false, true, true]);
-assert.deepEqual([doneRole, doneAgent].map(existsSync), [true, true], 'a done task keeps its launch files');
+assert.deepEqual([doneRole, doneAgent, liveState, closedState].map(existsSync), [true, true, true, false], 'a done task keeps its launch files');
 
 // 4.
 const tasks = await import('../../src/tasks.ts');

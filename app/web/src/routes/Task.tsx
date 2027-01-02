@@ -23,6 +23,7 @@ import { VoiceButton, VoicePanel } from '../components/Voice';
 import { useVoice } from '../lib/voice';
 import { useTermTheme } from '../lib/termTheme';
 import { AwakeButton, PinButton, StateDot, Tag } from '../components/Board';
+import { TabRow } from '../components/TabRow';
 import { copyText } from '../lib/clipboard';
 import { safeHref } from '../lib/safeHref';
 import { composing } from '../lib/composing';
@@ -558,15 +559,11 @@ export function TaskPage() {
         </>} />
         <Paused d={d} />
         <div className="tabs">
-          <div className="tab-list" role="tablist" aria-label={tr('task.thisTask')}>
-            {TABS.map(([k, label]) => (
-              <button key={k} role="tab" type="button" aria-selected={tab === k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => setTab(k)}>
-                {label()}
-                {k === 'actions' && pendingActions ? <span className="chip you">{pendingActions}</span> : null}
-                {k === 'decide' && (wait.block ? <span className="chip you">{wait.block}</span> : wait.read ? <span className="chip" title={tr('task.unreadNotifications')}>{wait.read}</span> : null)}
-              </button>
-            ))}
-          </div>
+          <TabRow label={tr('task.thisTask')} on={tab} pick={(k) => setTab(k as Tab)} items={TABS.map(([key, label]) => ({
+            key, label: label(),
+            mark: key === 'actions' && pendingActions ? <span className="chip you">{pendingActions}</span>
+              : key !== 'decide' ? null : wait.block ? <span className="chip you">{wait.block}</span> : wait.read ? <span className="chip" title={tr('task.unreadNotifications')}>{wait.read}</span> : null,
+          }))} />
         </div>
         {/* The chat shows what waits for you itself; the terminal cannot. */}
         {tab === 'term' && !chat && wait.block > 0 && (

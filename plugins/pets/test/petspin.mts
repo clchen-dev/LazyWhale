@@ -82,9 +82,11 @@ await until(() => findHelper() > 0);
 const helper = findHelper();
 assert.ok(alive(helper), 'the spinning helper runs');
 let found = null;
-assert.equal(await d.checkSpin(Date.now()), null, 'the first check only looks');
-// Up to 12 checks: on a loaded machine the helper may get under half a core in one second, which starts the count afresh.
-for (let i = 0; i < 12 && !found; i++) { await sleep(1100); found = await d.checkSpin(Date.now()); }
+// The checks' clock goes by the helper's own CPU time, so a busy Mac that gives it less than a core changes nothing.
+const used = () => d.cpuTimeSec(execFileSync('ps', ['-o', 'time=', '-p', String(helper)], { encoding: 'utf8' }).trim());
+let at = Date.now(), before = used();
+assert.equal(await d.checkSpin(at), null, 'the first check only looks');
+for (let i = 0; i < d.SPIN_CHECKS + 1 && !found; i++) { await until(() => used() >= before + 1, 30_000); before = used(); found = await d.checkSpin(at += 1000); }
 assert.equal(found?.pid, helper, 'the spinning helper is named');
 await until(() => !alive(s1.pid) && !alive(helper));
 console.log('ok  a window whose helper spins is ended, helper and all');

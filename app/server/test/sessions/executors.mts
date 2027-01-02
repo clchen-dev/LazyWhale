@@ -316,8 +316,33 @@ try {
   flags({ problem: true });
   await assert.rejects(start(), /not signed in|尚未登录/);
   flags({ fail: true });
-  await assert.rejects(start(), /no licence found/, 'with what the agent said');
+  let t0 = Date.now();
+  await assert.rejects(start(), (e: Error) => /no licence found/.test(e.message) && /code 3|代码 3/.test(e.message), 'with what the agent said, and its code');
+  assert.ok(Date.now() - t0 < 6000, 'at once, not after the time a slow start may take');
   flags({});
+  // tmux says the window is made, and it is gone again (its server died with it): tried once more, then said.
+  const shim = join(root, 'shim'), LOST = join(root, 'lost'), real = execFileSync('/bin/sh', ['-c', 'command -v tmux'], { encoding: 'utf8' }).trim();
+  mkdirSync(shim);
+  writeFileSync(join(shim, 'tmux'), `#!/bin/sh
+"${real}" "$@"; code=$?
+n=$(cat ${LOST} 2>/dev/null || echo 0)
+case "$*" in *new-session*agent-*|*new-window*agent-*) if [ "$n" -gt 0 ]; then echo $((n-1)) > ${LOST}; "${real}" -L ${SOCK} kill-server; fi;; esac
+exit $code
+`, { mode: 0o755 });
+  const sh = await import('../../src/sh.ts');
+  assert.equal((await sh.run(join(shim, 'tmux'), ['-V'])).code, 0);
+  const tm = await import('../../src/tmux.ts');
+  tm.useProgram(join(shim, 'tmux'));
+  writeFileSync(LOST, '2'); t0 = Date.now();
+  await assert.rejects(start(), /closed by itself|自己关掉了/);
+  assert.ok(Date.now() - t0 < 8000);
+  assert.equal(readFileSync(LOST, 'utf8').trim(), '0', 'it was tried twice');
+  writeFileSync(LOST, '1');
+  const second = await start();
+  assert.ok(second.id, 'the second try worked');
+  tm.useProgram('tmux');
+  await sessions.retireSession(second.id);
+  db.prepare('DELETE FROM sessions WHERE id = ?').run(second.id);
   assert.equal(count(), had, 'no session is left of a failed start');
   assert.ok(!ps().some((p) => p.cmd.includes('.run.zsh') && p.cmd.includes(config.dataDir) && !p.cmd.includes(s.id)), 'nor a process');
   await assert.rejects(start('gone'), /not on; turn it on|没有打开/);

@@ -252,8 +252,8 @@ export interface BoxSpec {
 /** With `box`: the agent's own program, which speaks ACP; LazyWhale puts the sandbox around it and sets HOME and TMPDIR. */
 export interface LaunchSpec {
   command: string; args: string[]; env?: Record<string, string>;
-  /** With `box: { hosts }`: what the sandbox needs to know of the agent, all as absolute paths. `programs`: what it may start besides itself (a file, or a folder of them). `writes`: folders it writes besides the task's, its home and the temporary one. `locked`: what in its home it may not change. */
-  confine?: { programs: string[]; writes: string[]; locked: string[] };
+  /** With `box: { hosts }`: what the sandbox needs to know of the agent, all as absolute paths. `programs`: what it may start besides itself (a file, or a folder of them). `writes`: folders it writes besides the task's, its home and the temporary one. `locked`: what in its home it may not change. `listens`: its own parts talk over a local port that it picks. */
+  confine?: { programs: string[]; writes: string[]; locked: string[]; listens?: boolean };
 }
 /** Whether the agent can be used on this Mac now; `problem` tells the user what to do about it. */
 export interface ExecutorCheck { ok: boolean; version?: string; /** The account it is signed in to, when it can also sign out (`signOut`). */ who?: string; /** Why, for the user: ctx.tr. */ problem?: string; /** What would help: getting it, getting the version this plugin knows, signing in. Without it only `problem` is shown. */ need?: 'install' | 'version' | 'signIn' }

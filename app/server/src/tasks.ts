@@ -18,7 +18,7 @@ import { desktopNotify } from './notify.ts';
 import { tmux, safeName } from './tmux.ts';
 import { randomUUID } from 'node:crypto';
 import { clip } from './core/clip.ts';
-import { CLAUDE, claudeNeeds, hasMessages, known as knownExecutor, listExecutors } from './core/executors.ts';
+import { CLAUDE, hasMessages, known as knownExecutor, listExecutors } from './core/executors.ts';
 import { executorNow, nameOf, settle } from './core/inUse.ts';
 import { taskApi } from './core/modelApis.ts';
 import { briefOf, withBrief, type Before } from './core/handover.ts';
@@ -980,7 +980,7 @@ export async function reopenArchived(id: string, text?: string): Promise<{ ok: b
   if (startingIds.has(id)) return { ok: false, error: tr('tasks.isBeingReopened', { id }) };
   // It comes back on what does the work now, not on what did it then.
   await settle();
-  if (!r.resident || await claudeNeeds()) { r.executor = executorNow(); db.prepare('UPDATE tasks SET executor = ? WHERE id = ?').run(r.executor, id); }
+  r.executor = executorNow(); db.prepare('UPDATE tasks SET executor = ? WHERE id = ?').run(r.executor, id);
   const paused = pausedWhy(null, id);
   if (paused) return { ok: false, error: paused };
   startingIds.add(id);

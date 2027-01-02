@@ -7,6 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api, errorText } from '../api';
 import { usePluginState } from '../queries';
 import { tr } from '../lib/i18n';
+import { openMicSettings } from '../lib/notify';
 import { TALK_KEY, changedParts, insertAt, useVoice, useVoiceSnap, type VoiceController } from '../lib/voice';
 
 const MicIcon = () => (
@@ -148,6 +149,10 @@ export function VoicePanel({ c, overlay = false, hint }: { c: VoiceController; o
       {s.state === 'setup' && <SecureAddress onClose={() => c.cancel()} />}
       {s.state === 'error' && <>
         <span className="bad small">{taskWords(s.note ?? '')}</span><span className="grow" />
+        {s.blocked && <>
+          {openMicSettings && <button type="button" className="btn sm you" onClick={openMicSettings}>{tr('notifications.openSystemSettings')}</button>}
+          <button type="button" className="btn sm" onClick={() => c.redo()}>{tr('common.tryAgain')}</button>
+        </>}
         {s.canRetry && <button type="button" className="btn sm you" title={tr('voice.recognizeTheSameRecording')} onClick={() => c.retry()}>{tr('common.retry')}</button>}
         <button type="button" className="btn sm quiet" onClick={() => c.cancel()}>{tr('common.close')}</button>
       </>}

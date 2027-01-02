@@ -56,7 +56,7 @@ export default definePlugin({
       const p = ctx.programs.start('questions', bin, ['app-server', ...set.flatMap((x) => ['-c', x])], { env: { CODEX_HOME: home }, cwd: home, stdout: 'read' });
       let ended = false;
       try {
-        const rpc = new Rpc((t) => { p.stdin.write(`${t}\n`); }, { told, asked: async () => { throw new Error('not here'); }, closed: () => { ended = true; told('closed', {}); } });
+        const rpc = new Rpc((t) => { p.stdin.write(`${t}\n`); }, { say: (key, values) => ctx.tr(key, values), told, asked: async () => { throw new Error('not here'); }, closed: () => { ended = true; told('closed', {}); } });
         let buf = '';
         p.stdout.on('data', (d) => { buf += d; for (let i; (i = buf.indexOf('\n')) >= 0; buf = buf.slice(i + 1)) rpc.got(buf.slice(0, i)); });
         void p.ended.then(() => rpc.end());
@@ -68,7 +68,7 @@ export default definePlugin({
         throw new Error([(e as Error).message, (await p.ended).said.slice(-600).trim()].filter(Boolean).join(': '));
       } finally { void p.stop(0); }
     }
-    let checked: { home: string; bin: string | null; at: number; result: ExecutorCheck } | null = null;
+    let checked: { home: string; bin: string | null; lang: string; at: number; result: ExecutorCheck } | null = null;
     async function look(home: string): Promise<ExecutorCheck> {
       const bin = findCodex(join(ctx.dataDir, 'bin'));
       if (!bin) return { ok: false, problem: ctx.tr('codexIsNotInstalled'), need: 'install' };
@@ -84,9 +84,9 @@ export default definePlugin({
     async function check(home: string): Promise<ExecutorCheck> {
       // One that was removed or put back since is looked at again at once.
       const bin = findCodex(join(ctx.dataDir, 'bin'));
-      if (checked && checked.home === home && checked.bin === bin && Date.now() - checked.at < (checked.result.ok ? 30_000 : 2000)) return checked.result;
+      if (checked && checked.home === home && checked.bin === bin && checked.lang === ctx.env.lang && Date.now() - checked.at < (checked.result.ok ? 30_000 : 2000)) return checked.result;
       const result = await look(home);
-      checked = { home, bin, at: Date.now(), result };
+      checked = { home, bin, lang: ctx.env.lang, at: Date.now(), result };
       return result;
     }
 
@@ -144,7 +144,7 @@ export default definePlugin({
     let used: { home: string; at: number; result: Promise<ExecutorUsage> } | null = null;
     async function lookUsage(home: string): Promise<ExecutorUsage> {
       const c = await check(home), bin = findCodex(join(ctx.dataDir, 'bin'));
-      if (!c.ok || !bin) throw new Error(c.problem ?? 'codex is not installed');
+      if (!c.ok || !bin) throw new Error(c.problem ?? ctx.tr('codexIsNotInstalled'));
       const [limits, tokens] = await ask(bin, home, (rpc) => Promise.allSettled([rpc.request('account/rateLimits/read', undefined, 15_000), rpc.request('account/usage/read', {}, 15_000)]));
       for (const r of [limits, tokens]) if (r.status === 'rejected') ctx.log.warn(`usage: ${(r.reason as Error).message}`);
       if (limits.status === 'rejected' && tokens.status === 'rejected') throw new Error(ctx.tr('codexGaveNoUsage'));
@@ -250,6 +250,7 @@ export default definePlugin({
       let ready!: () => void;
       const known = new Promise<void>((r) => { ready = r; });
       const c = await connect(s.socket, {
+        say: (key, values) => ctx.tr(key, values),
         told: (m, p) => { if (at.t) told(s.id, at.t, m, p); else early.push([m, p]); },
         asked: async (m, p) => { await known; if (!at.t) throw new Error('LazyWhale: no session'); return await asked(s.id, at.t, m, p); },
         closed: () => {
@@ -276,9 +277,9 @@ export default definePlugin({
         const badThread = looseThread(r);
         if (badThread) throw unsafe(badThread);
         const thread = obj(r.thread);
-        if (typeof thread.id !== 'string' || (old?.begun && thread.id !== old.thread)) throw new Error('Codex gave no conversation');
+        if (typeof thread.id !== 'string' || (old?.begun && thread.id !== old.thread)) throw new Error(ctx.tr('gaveNoConversation'));
         const memo: Memo = old?.begun ? old : { thread: thread.id, begun: false, said: 0, busy: false };
-        if (at.gone) throw new Error('the connection to Codex closed');
+        if (at.gone) throw new Error(ctx.tr('connectionClosed'));
         const t: Talk = { rpc, close: c.close, memo, save: () => saveMemo(s.id, memo), turn: null, last: '', allowed: new Map(), changes: new Map(), sending: Promise.resolve() };
         t.save();
         // What happened while nobody was connected: answers not passed on yet, and whether the turn still runs.
@@ -318,7 +319,7 @@ export default definePlugin({
       check, usage, signIn, signOut, ask: answer,
       async launchSpec(s) {
         const command = findCodex(join(ctx.dataDir, 'bin'));
-        if (!command) throw new Error('codex is not installed');
+        if (!command) throw new Error(ctx.tr('codexIsNotInstalled'));
         return { command, args: ['app-server', '--listen', `unix://${s.socket}`, ...(await settings(s)).flatMap((x) => ['-c', x])], env: { CODEX_HOME: s.home } };
       },
       open,

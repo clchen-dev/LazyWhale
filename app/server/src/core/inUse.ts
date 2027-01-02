@@ -17,7 +17,7 @@ const log = logger('inUse');
  * session on the chosen agent, with the conversation so far (sessions.ts sendMessage, handover.ts).
  */
 
-const CHOSEN = 'inUse.chosen', AUTO = 'inUse.auto', EMPTY = 'inUse.empty', OFFER = 'inUse.offer', CUT = 'inUse.cut';
+const CHOSEN = 'inUse.chosen', BY_YOU = 'inUse.byYou', AUTO = 'inUse.auto', EMPTY = 'inUse.empty', OFFER = 'inUse.offer', CUT = 'inUse.cut';
 export const API = 'api:';
 /** How long an agent that ran out is left out when LazyWhale looks for another one. */
 const EMPTY_MS = 60 * 60_000;
@@ -52,10 +52,10 @@ export const setAuto = (on: boolean) => { kv.set(AUTO, on); };
 
 /**
  * Chooses what does the work from now on. Every task follows: an idle one at its next message, a busy one at the first message
- * after its turn. One that was cut short because the old agent had nothing left goes on by itself. A task that is kept
- * awake stays on Claude while that works: it lives by Claude Code's own schedule.
+ * after its turn. One that was cut short because the old agent had nothing left goes on by itself. No task is left out, one
+ * that is kept awake neither (2027-01-02). `byYou`: the user chose it, so LazyWhale does not leave it by itself.
  */
-export async function use(id: string): Promise<void> {
+export async function use(id: string, byYou = false): Promise<void> {
   const list = await choices(), c = list.find((x) => x.id === id);
   if (!c) throw Object.assign(new Error(tr('inUse.noSuchChoice')), { code: 400 });
   if (c.problem && !c.answers) throw Object.assign(new Error(tr('inUse.cannotBeUsed', { title: c.title, problem: c.problem })), { code: 409 });
@@ -65,16 +65,22 @@ export async function use(id: string): Promise<void> {
     if (runner) kv.set(KEPT_AGENT, runner.id);
   }
   kv.set(CHOSEN, id);
-  db.prepare(`UPDATE tasks SET executor = ? WHERE state != 'archived'${list.some((x) => x.id === CLAUDE && !x.problem) ? ' AND resident = 0' : ''}`).run(executorNow());
+  kv.set(BY_YOU, byYou ? id : null);
+  alignTasks();
   await closeOffer();
   changed('tasks');
   void import('../sessions.ts').then((s) => s.carryOn()).catch((e) => log.warn('carrying on after the change:', e));
 }
 
+/** Every task that is not over goes on with the one in use. Also at start: a version before this one left some out. */
+export const alignTasks = () => { db.prepare("UPDATE tasks SET executor = ? WHERE state != 'archived' AND executor != ?").run(executorNow(), executorNow()); };
+
 /**
  * The one in use cannot do anything until the user sets it up: not installed, signed out, its plugin off. When another one
  * is ready, that one is in use from then on, so nobody has to choose twice. Looked at before a task starts or goes on, when
  * an agent is signed out, and when the page asks what is in use. A passing trouble (its plugin starts again) changes nothing.
+ * One the user chose by hand is not left that way: what they write would go to another one than they chose. It is said
+ * what is missing instead, until they sign out of it here, take it away, or let LazyWhale change by itself.
  */
 let settling: Promise<void> | null = null;
 export const settle = (): Promise<void> => (settling ??= look().catch((e) => log.warn('what is in use:', e)).finally(() => { settling = null; }));
@@ -86,6 +92,7 @@ async function look(): Promise<void> {
   const other = (list: AgentChoice[]) => list.find((c) => !c.problem) ?? (from.startsWith(API) && apiOf(from.slice(API.length)) ? undefined : list.find((c) => c.answers));
   const first = await choices();
   if (!stuck(first) || !other(first)) return;
+  if (kv.get<string>(BY_YOU) === from && kv.get<boolean>(AUTO) !== true && first.some((c) => c.id === from)) return;
   const told = kv.get<string>(CHOSEN) !== undefined || (db.prepare('SELECT EXISTS (SELECT 1 FROM sessions) AS n').get() as { n: number }).n;
   if (told) await new Promise((r) => setTimeout(r, settleMs.again));
   const list = await choices(), to = other(list);
@@ -96,6 +103,8 @@ async function look(): Promise<void> {
   if (told) (await import('../results.ts')).addResult({ task: null, kind: 'reply', title: tr('inUse.nowInUse', { to: to.title }), body: tr('inUse.notSetUpSoChanged', { from: was, to: to.title }) });
 }
 export const settleMs = { again: 2500 };
+/** The user signed out of it here: when it was the one in use, another one may take over. */
+export const signedOut = (id: string) => { if (kv.get<string>(BY_YOU) === id) kv.set(BY_YOU, null); };
 
 // ---------- an agent with nothing left ----------
 
@@ -153,6 +162,6 @@ export function onAnswer(askId: string, answer: string | null): boolean {
   if (o?.ask !== askId) return false;
   kv.set(OFFER, null);
   const id = answer && !Object.values(every('inUse.waitForIt')).includes(answer) ? o.to[answer] : undefined;
-  if (id) void use(id).catch(async (e) => { (await import('../results.ts')).addResult({ task: null, kind: 'reply', title: tr('inUse.notChanged'), body: (e as Error).message }); });
+  if (id) void use(id, true).catch(async (e) => { (await import('../results.ts')).addResult({ task: null, kind: 'reply', title: tr('inUse.notChanged'), body: (e as Error).message }); });
   return true;
 }

@@ -1,13 +1,27 @@
 // TanStack Query hooks over the API. Live updates arrive through useLiveEvents (api.ts).
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { SessionActivity } from '@ws/shared';
 import { api, errorText } from './api';
 import { hideItem, qk, toast, unhideItem } from './store';
-import { tr } from './lib/i18n';
+import { setLang, tr } from './lib/i18n';
 
 export function useSnapshot() {
   return useQuery({ queryKey: qk.snapshot, queryFn: api.snapshot, staleTime: Infinity, retry: true, retryDelay: (n) => Math.min(15000, 1000 * 2 ** n) });
+}
+
+/**
+ * The language saved on the server wins (another window may have switched it). The server writes some texts itself, like
+ * why an agent cannot be used: after a switch all of them are read again.
+ */
+export function useSavedLanguage(saved: string | undefined) {
+  const qc = useQueryClient(), was = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!saved) return;
+    const changed = was.current !== undefined && was.current !== saved;
+    was.current = saved;
+    void setLang(saved).then(() => { if (changed) void qc.invalidateQueries(); });
+  }, [saved, qc]);
 }
 
 /**

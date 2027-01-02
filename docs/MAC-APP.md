@@ -1,6 +1,6 @@
 # The Mac app
 
-LazyWhale in a window of its own, with everything it needs inside: its own Node and tmux. It is new and still being
+LazyWhale in a window of its own, with everything it needs inside: its own Node, tmux and ripgrep. It is new and still being
 tested; the [usual install](INSTALL.md) stays the recommended one.
 
 ## Install
@@ -10,7 +10,8 @@ tested; the [usual install](INSTALL.md) stays the recommended one.
 3. Open LazyWhale. macOS stops it, because it is not signed with an Apple developer account. Close the message, then press
    **Open Anyway** in System Settings → Privacy & Security.
 
-Tasks need Claude Code or Codex on this Mac, signed in. The app does not install them.
+Tasks need one way to an AI: Claude Code, Codex, Grok, OpenCode Go, or an API key. The setup guide that opens the first time
+connects one, and installs the program for it where that is possible.
 
 ## Good to know
 
@@ -18,6 +19,8 @@ Tasks need Claude Code or Codex on this Mac, signed in. The app does not install
   not stop or update yours.
 - Closing the window keeps LazyWhale running; the Dock icon brings it back. Quitting stops LazyWhale; tasks that are
   running go on and are picked up when you open it again.
+- **Talking:** macOS asks once whether LazyWhale may use the microphone. After a no, turn it on in System Settings → Privacy &
+  Security → Microphone; the message in the app has a button that opens it.
 - **Update:** LazyWhale menu → Check for Updates… fetches the newest stable version, checks that the maker of this app signed it
   ("Signing" below) and starts it. If anything is wrong with it, nothing changes; if it does not start, the version before
   comes back. An update replaces what runs inside the app. When the app around it is newer too, the message says so:
@@ -51,8 +54,9 @@ cd app && npm ci && npm run build && cd ..
 scripts/mac-app.sh 20270101.1 out
 ```
 
-The script checks its own work: the engine has to start with nothing but its own folder, and the app has to open the page.
-`app/mac/src/main.rs` is the app. What it takes from outside (Node, tmux and its libraries) has a fixed version and checksum
+The script checks its own work: the packed tmux has to hold sessions (`scripts/try-tmux.sh`), the engine has to start with
+nothing but its own folder, and the app has to open the page.
+`app/mac/src/main.rs` is the app. What it takes from outside (Node, tmux and its libraries, ripgrep) has a fixed version and checksum
 at the top of the script.
 
 ## Signing

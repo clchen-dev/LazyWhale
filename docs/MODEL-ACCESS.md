@@ -91,7 +91,8 @@ API
 
 - 设置 → 模型，最上面一项「当前使用」：Claude Code、Codex，或者加过的某个 API。只选一次。
 - 「+」只管开新任务，旁边的箭头去掉。任务页也不再区分 agent。
-- 换了以后，所有任务都跟着换：空闲的在下一条消息时换；正在干活的先做完这一轮再换。还是同一个任务、同一个文件夹、同一段对话，对话里只多一行小字「从这里起由 Codex 继续」。
+- 换了以后，所有任务都跟着换，包括旧任务、常驻的任务和保持唤醒的任务，没有例外：空闲的在下一条消息时换；正在回答的先把这条回答完，你这时发的消息留着，气泡下面写「等这条回复结束后，交给 Codex」，答完就交过去。还是同一个任务、同一个文件夹、同一段对话，对话里只多一行小字「从这里起由 Codex 继续」。
+- 新的那个启动不了时：消息留着，写明原因，可以重试。不会悄悄发给原来的那个。
 - 额度用完时：提醒你，点一下就换。可以打开「额度用完自动换」，默认关。
 
 **底层怎么做：换 agent，不是只换模型**
@@ -105,13 +106,16 @@ API
 
 - `app/server/src/core/inUse.ts`：选了哪个、能选哪些、额度用完时的提醒和自动换。
 - `app/server/src/core/handover.ts`：交接给新 agent 的内容。完整记录写在任务文件夹的 `.lazywhale/earlier-conversation.md`。
-- `tasks.executor` 是应该用的 agent，`sessions.executor` 是正在跑的。两者不同，就在下一条消息时交接（`app/server/src/tasks.ts`）。新 agent 起不来时，任务留在原来的 agent 上，并说明原因。交接到一半懒鲸退出了，下次启动时还给原来的 session。
+- `tasks.executor` 是应该用的 agent，`sessions.executor` 是正在跑的。两者不同，就在下一条消息时交接（`app/server/src/tasks.ts`）。启动时先修好交接到一半的任务（`mendHandOvers`），再让所有任务对上当前的选择（`alignTasks`）。
+- 等着交接的消息在 `app/server/src/sessions.ts`（`keptFor`）：页面上是留着的气泡，送不出去时隔一会儿再试。
+- 启动过程写在 `sessions/<id>.state`：窗口没了、程序退出了、一直没有开始听，各有各的说明，不再只说「启动失败」。
 - 测试：`app/server/test/sessions/inuse.mts`。
 
 **没有一家是必需的**（2027-01-01）：只连 Codex，或只填一个模型 API，主会话、后台工作和任务都能用。见下一节。
 
 - 当前使用的那个没装、没登录或被关掉，而另一个能用时，懒鲸自动换过去，并告诉你（`inUse.ts` 的 `settle`）。一时的故障不换。
-- 常驻的任务靠 Claude Code 自己的定时，Claude Code 能用时留在那里；用不了时跟着换。
+- 你自己选的那个不会被悄悄换掉：只有打开了「额度用完自动换」，或它已经没装、没登录时才换。
+- 常驻的任务也跟着换（2027-01-02）。换之前由旧的 Claude Code 自己定下的时间，要等下一条消息才交过去。
 - 只有 Claude 才有、缺了也不影响别的：claude.ai 的连接器和报告、多个 Claude 账号。
 
 **做不到完全一样的地方**
@@ -177,6 +181,16 @@ API
 - **沙箱外执行**：工具 `run_outside`。先过审批门，批准后懒鲸执行批准的原文。只有懒鲸自己能标「在沙箱外」，插件说的不算。
 - **启动中收到的消息**会等启动完再送，不会启动第二个 agent（所有 agent 都一样）。
 - **换 API 或格式**后，正在跑的 OpenCode 要停一次才用上新的。
+
+**用 OpenCode 账号（OpenCode Go 订阅）**：同一个插件里的第二个 agent，`opencode-go`（`plugins/opencode/src/account.ts`）。程序只装一份，两种接法分开：
+
+- **登录**：设置向导里「OpenCode Go」那一行点「登录」。登录放在懒鲸的数据目录 `executors/opencode-go` 里，和用户自己终端里的登录分开；agent 读不到它。没有订阅时，同一行可以改用 API key。
+- **能连哪里**：和 Grok 一样，只能连插件清单 `box.hosts` 里写的网址，经过懒鲸端口上的代理。它要在本机开一个端口给自己用，启动参数里用 `confine.listens` 写明。
+- **命令**：在第二个沙箱里跑，完全断网。
+- **模型**：在插件设置「OpenCode Go 使用的模型」里填。只启用 Go 这一个来源，不会用到别的 key。
+- 测试：`plugins/opencode/test/opencodego.mts`，用真的 OpenCode 2.5.1 加假账号和假服务。真实的订阅还没试过。
+
+**搜索文件要用 ripgrep**：OpenCode 在 PATH 里找 `rg`，找不到就想从 GitHub 下载，沙箱不让。Mac 应用的安装包自带一份；用源码安装的，需要这台 Mac 上有 `rg`。
 
 测试：`plugins/opencode/test/opencode.mts`，用真的 OpenCode 2.5.1 加假模型，三种格式都跑；没装或版本不同时只跑第一段，并写明跳过。
 
@@ -265,6 +279,7 @@ Kimi、通义千问、MiniMax、智谱 GLM 的国内、国际地址不同，key 
 
 - ACP 会话中途懒鲸重启，能不能接着处理没回答的询问。
 - 用真实的 API key 跑一个完整的任务。
+- 用真实的 OpenCode Go 订阅登录，跑一个任务。
 - Grok 用真实账号跑一次：登录、真实模型、登录过期后的续期。沙箱和按网址放行已经用假模型测过。
 - xAI 是否允许第三方软件使用订阅登录。查不到就只支持 xAI 的 API。
 - xAI 的接口地址，资料里有两种写法。

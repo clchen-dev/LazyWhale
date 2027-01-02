@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Outlet, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { useLiveEvents } from '../api';
-import { useSnapshot } from '../queries';
+import { useSavedLanguage, useSnapshot } from '../queries';
 import { linkTrouble, useUi } from '../store';
-import { locale, setLang, tr, useLang } from '../lib/i18n';
+import { locale, tr, useLang } from '../lib/i18n';
 import { useNewPage } from '../lib/newPage';
 import { useUiStyleLink } from '../lib/uiTheme';
 import { useWaitCounts } from '../components/Board';
@@ -49,8 +49,7 @@ export function PhoneShell() {
   useKeyboardRoom();
   const { data } = useSnapshot();
   const l = useLang();
-  const saved = data?.settings?.lang;
-  useEffect(() => { if (saved) void setLang(saved); }, [saved]);
+  useSavedLanguage(data?.settings?.lang);
   useEffect(() => {
     document.documentElement.lang = locale();
     // The name it gets on the home screen (app/server/src/core/phoneApp.ts), when the language is switched on an open page.

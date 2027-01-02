@@ -55,7 +55,7 @@ export default definePlugin({
 
     // ----- can it be used -----
 
-    let checked: { at: number; result: ExecutorCheck } | null = null;
+    let checked: { lang: string; at: number; result: ExecutorCheck } | null = null;
     async function look(home: string): Promise<ExecutorCheck> {
       const bin = findGrok(join(ctx.dataDir, 'bin'));
       if (!bin) return { ok: false, problem: ctx.tr('grokIsNotInstalled'), need: 'install' };
@@ -67,9 +67,9 @@ export default definePlugin({
       return { ok: true, version };
     }
     async function check(home: string): Promise<ExecutorCheck> {
-      if (checked && Date.now() - checked.at < (checked.result.ok ? 30_000 : 2000)) return checked.result;
+      if (checked && checked.lang === ctx.env.lang && Date.now() - checked.at < (checked.result.ok ? 30_000 : 2000)) return checked.result;
       const result = await look(home);
-      checked = { at: Date.now(), result };
+      checked = { lang: ctx.env.lang, at: Date.now(), result };
       return result;
     }
 
@@ -183,6 +183,7 @@ export default definePlugin({
       const early: { n: number; m: Obj }[] = [];
       let got: Obj | null = null;
       const c = await connect(s.socket, {
+        say: (key, values) => ctx.tr(key, values),
         line: (m) => { if (at.t) line(s.id, at.t, m); else got = m; },
         done: (n) => {
           if (!at.t) { if (got) early.push({ n, m: got }); got = null; return; }
@@ -206,14 +207,14 @@ export default definePlugin({
           const r = await acp.request('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'lazywhale', version: '1' } }, 60_000);
           const version = String(obj(r._meta).agentVersion);
           if (!TESTED.includes(version)) throw new Error(ctx.tr('grokHasNotBeenTested', { version }));
-          if (!s.box) throw new Error('no sandbox');
+          if (!s.box) throw new Error(ctx.tr('noSandbox'));
           const where = { cwd: s.cwd, mcpServers: [{ type: 'http', name: 'lazywhale', url: s.box.tools.url, headers: Object.entries(s.box.headers).map(([name, value]) => ({ name, value })) }], _meta: { agentProfile: profileName(s.id) } };
           if (memo) await acp.request('session/load', { sessionId: memo.session, ...where }, 60_000);
           const session = memo?.session ?? (await acp.request('session/new', where, 60_000)).sessionId;
-          if (typeof session !== 'string') throw new Error('Grok gave no conversation');
+          if (typeof session !== 'string') throw new Error(ctx.tr('gaveNoConversation'));
           memo = { session, boot: c.boot, turn: null, next: memo?.next ?? [] };
         }
-        if (at.gone) throw new Error('the connection to Grok closed');
+        if (at.gone) throw new Error(ctx.tr('connectionClosed'));
         const mine = memo;
         const t: Talk = { acp, cwd: s.cwd, home: s.home, memo: mine, save: () => saveMemo(s.id, mine), text: '', last: '', told: new Map(), allowed: new Map(), refused: [], stopped: false, sending: Promise.resolve() };
         t.save();
@@ -244,8 +245,8 @@ export default definePlugin({
       check, signIn,
       async launchSpec(s) {
         const command = findGrok(join(ctx.dataDir, 'bin'));
-        if (!command) throw new Error('grok is not installed');
-        if (!s.box?.proxy) throw new Error('no sandbox');
+        if (!command) throw new Error(ctx.tr('grokIsNotInstalled'));
+        if (!s.box?.proxy) throw new Error(ctx.tr('noSandbox'));
         return launch(s, command);
       },
       open,

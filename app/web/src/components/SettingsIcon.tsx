@@ -18,6 +18,7 @@ const ICONS: Record<string, [tone: string, path: string]> = {
   cron: ['teal', 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4.5l3 2'],
   codex: ['indigo', 'M8.5 8L4.5 12l4 4M15.5 8l4 4-4 4'],
   opencode: ['indigo', 'M6 4h12v16H6zM9.500 8h5v8h-5z'],
+  'opencode-go': ['indigo', 'M6 4h12v16H6zM9.500 8h5v8h-5z'],
   grok: ['indigo', 'M5 19L19 5M12 5a7 7 0 0 0-5.500 11.300M12 19a7 7 0 0 0 5.500-11.300'],
   history: ['purple', 'M4 5h16v11H11l-4.500 3.500V16H4zM12 8v3l2 1.200'],
   voice: ['purple', 'M12 4a2.5 2.5 0 0 1 2.5 2.5v5a2.5 2.5 0 0 1-5 0v-5A2.5 2.5 0 0 1 12 4zM6.5 11.5a5.5 5.5 0 0 0 11 0M12 17v3'],

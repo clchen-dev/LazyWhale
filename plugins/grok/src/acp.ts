@@ -16,6 +16,8 @@ export interface Handlers {
   /** After line `n` was dealt with. */
   done(n: number): void;
   closed(): void;
+  /** What went wrong, in the user's language. */
+  say(key: 'connectionClosed' | 'doesNotAnswer' | 'doesNotListen', values?: Record<string, string>): string;
 }
 
 export class Acp {
@@ -34,7 +36,7 @@ export class Acp {
   request(method: string, params: Obj, ms = 30_000): Promise<Obj> {
     const id = randomUUID();
     return new Promise((ok, no) => {
-      const timer = setTimeout(() => { this.waiting.delete(id); no(new Error(`Grok did not answer ${method}`)); }, ms);
+      const timer = setTimeout(() => { this.waiting.delete(id); no(new Error(this.h.say('doesNotAnswer', { method }))); }, ms);
       this.waiting.set(id, { ok, no, timer });
       this.post(method, params, id);
     });
@@ -48,7 +50,7 @@ export class Acp {
     this.h.done(n);
   }
   end() {
-    for (const w of this.waiting.values()) { clearTimeout(w.timer); w.no(new Error('the connection to Grok closed')); }
+    for (const w of this.waiting.values()) { clearTimeout(w.timer); w.no(new Error(this.h.say('connectionClosed'))); }
     this.waiting.clear();
     this.h.closed();
   }
@@ -63,7 +65,7 @@ export async function connect(socket: string, h: Handlers, ms = 15_000): Promise
     const failed = await new Promise<Error | null>((r) => { s.once('connect', () => r(null)); s.once('error', r); });
     if (failed) {
       s.destroy();
-      if (Date.now() > end) throw new Error(`Grok does not listen: ${failed.message}`);
+      if (Date.now() > end) throw new Error(h.say('doesNotListen', { problem: failed.message }));
       await nap(100);
       continue;
     }
@@ -72,7 +74,7 @@ export async function connect(socket: string, h: Handlers, ms = 15_000): Promise
     return await new Promise((ok, no) => {
       s.setEncoding('utf8');
       s.on('error', () => undefined);
-      s.on('close', () => { acp.end(); no(new Error('the connection to Grok closed')); });
+      s.on('close', () => { acp.end(); no(new Error(h.say('connectionClosed'))); });
       s.on('data', (d: string) => {
         buf += d;
         for (let i; (i = buf.indexOf('\n')) >= 0;) {

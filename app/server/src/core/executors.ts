@@ -150,7 +150,7 @@ export async function writeScript(r: ExecRow): Promise<string> {
       // No program is its own here: nothing that runs in this one has any network.
       await makeBox({ bin: '/dev/null', cwd: r.cwd, home: join(tmp, 'home'), tmp }, profile, port);
       profile = agentBoxFile(r.id);
-      await makeAgentBox({ bin, cwd: r.cwd, home: ref.home, tmp, port, programs: c?.programs ?? [], writes: c?.writes ?? [], locked: c?.locked ?? [] }, profile);
+      await makeAgentBox({ bin, cwd: r.cwd, home: ref.home, tmp, port, programs: c?.programs ?? [], writes: c?.writes ?? [], locked: c?.locked ?? [], listens: c?.listens === true }, profile);
     } else await makeBox({ bin, cwd: r.cwd, home: ref.home, tmp }, profile, port);
     // The bridge is outside the sandbox: it only carries lines between the agent and the plugin.
     command = [process.execPath, BRIDGE, ref.socket, SANDBOX, '-f', profile, bin, ...l.args.map(String)];
@@ -159,8 +159,10 @@ export async function writeScript(r: ExecRow): Promise<string> {
   for (const [k] of env) if (!/^[A-Za-z_]\w*$/.test(k)) throw new Error(`${r.executor}: ${k} is not a variable name`);
   // A socket left by a process that was killed would keep the new one from listening.
   rmSync(socketOf(r.id), { force: true });
-  const file = scriptOf(r.id);
+  const file = scriptOf(r.id), state = stateFile(r.id);
+  rmSync(state, { force: true });
   writeFileSync(file, [
+    `echo began > ${q(state)}`,
     `cd ${q(r.cwd)} || exit 1`,
     `unset ${LOGIN_VARS.join(' ')} LAZYWHALE_TASK LAZYWHALE_SESSION`,
     ...Object.entries(GIT_ENV).map(([k, v]) => `export ${k}=${q(v)}`),
@@ -168,9 +170,18 @@ export async function writeScript(r: ExecRow): Promise<string> {
     // Not exec: the shell stays, with this script's name on it, for as long as the agent runs.
     // What the login shell put in the environment (tokens, perhaps) does not go into the sandbox.
     `${inBox ? `/usr/bin/env -i PATH="$PATH" ${Object.entries({ ...boxEnv(), ...l.env, HOME: ref.home, TMPDIR: tmp }).map(([k, v]) => q(`${k}=${v}`)).join(' ')} ` : ''}${command.map(q).join(' ')} 2>> ${q(join(sessDir, `${r.id}.err`))}`,
-    'exit $?',
+    `code=$?; echo "$code" > ${q(state)}`,
+    'exit $code',
   ].join('\n') + '\n', { mode: 0o700 });
   return file;
+}
+
+const stateFile = (id: string) => join(sessDir, `${id}.state`);
+/** How far the program of a session got: its script runs, it listens, or it ended with this code. */
+export function startState(id: string): { began: boolean; listens: boolean; code: number | null } {
+  let s = '';
+  try { s = readFileSync(stateFile(id), 'utf8').trim(); } catch { /* not begun */ }
+  return { began: !!s, listens: existsSync(socketOf(id)), code: /^\d+$/.test(s) ? Number(s) : null };
 }
 
 export const openSession = (r: ExecRow) => call(r.executor, 'open', [specOf(r)]);
@@ -199,7 +210,7 @@ export const closeIt = (r: ExecRow) => call(r.executor, 'close', [refOf(r)]).cat
 
 /** The last lines the agent wrote to its error output, for the reason a start failed. */
 export function lastErrors(id: string): string {
-  try { return readFileSync(join(sessDir, `${id}.err`), 'utf8').trim().split('\n').slice(-5).join('\n').slice(-800); } catch { return ''; }
+  try { return readFileSync(join(sessDir, `${id}.err`), 'utf8').trim().split('\n').filter((l) => !/^\s+at /.test(l)).slice(-5).join('\n').slice(-800); } catch { return ''; }
 }
 
 interface Proc { pid: string; ppid: string; cmd: string }

@@ -31,7 +31,7 @@ lines(child.stdout, (m) => {
 child.stdin.on('error', () => undefined);
 child.on('error', (e) => { console.error(e.message); process.exit(1); });
 const end = (signal) => { try { process.kill(-child.pid, signal); } catch { /* gone */ } };
-child.on('exit', (code) => { end('SIGKILL'); process.exit(code ?? 1); });
+child.on('exit', (code, signal) => { if (signal) console.error(`the agent was ended by ${signal}`); end('SIGKILL'); process.exit(code ?? 1); });
 for (const s of ['SIGTERM', 'SIGHUP', 'SIGINT']) process.on(s, () => { end('SIGTERM'); setTimeout(() => { end('SIGKILL'); process.exit(0); }, 1000); });
 
 createServer((c) => {
