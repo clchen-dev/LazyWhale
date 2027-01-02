@@ -256,8 +256,10 @@ export interface LaunchSpec {
   /** With `box: { hosts }`: what the sandbox needs to know of the agent, all as absolute paths. `programs`: what it may start besides itself (a file, or a folder of them). `writes`: folders it writes besides the task's, its home and the temporary one. `locked`: what in its home it may not change. `listens`: its own parts talk over a local port that it picks. */
   confine?: { programs: string[]; writes: string[]; locked: string[]; listens?: boolean };
 }
+/** `model`: its id. `efforts`: its reasoning levels, `normal` the one it has by itself. `name`: as the user reads it, where the id does not say it well. `standard`: the one that runs when none was chosen. `note`: what to know before choosing it, in the user's language. */
+export interface ModelOption { model: string; efforts: string[]; normal?: string; name?: string; standard?: boolean; note?: string }
 /** Whether the agent can be used on this Mac now; `problem` tells the user what to do about it. */
-export interface ExecutorCheck { modelOptions?: { model: string; efforts: string[]; normal?: string }[]; ok: boolean; version?: string; /** The account it is signed in to, when it can also sign out (`signOut`). */ who?: string; /** Why, for the user: ctx.tr. */ problem?: string; /** What would help: getting it, getting the version this plugin knows, signing in. Without it only `problem` is shown. */ need?: 'install' | 'version' | 'signIn' }
+export interface ExecutorCheck { /** The models to choose from. */ modelOptions?: ModelOption[]; /** It works, without the user's own account: on models that are free. LazyWhale does not change to it unasked, as they agreed to nothing there; with `signIn` it offers that too. */ free?: boolean; ok: boolean; version?: string; /** The account it is signed in to, when it can also sign out (`signOut`). */ who?: string; /** Why, for the user: ctx.tr. */ problem?: string; /** What would help: getting it, getting the version this plugin knows, signing in. Without it only `problem` is shown. */ need?: 'install' | 'version' | 'signIn' }
 /** A sign-in to the agent's own account. idle: none goes on, or it is done (`check` says which). open: the user signs in on the page at `url`; `opened`: the agent opened it in the browser itself. */
 export interface ExecutorSignIn { state: 'idle' | 'starting' | 'open' | 'failed'; url: string | null; opened?: boolean; /** In words for the user. */ error: string | null }
 /** How much of the agent's account is used, as the agent itself says. What it does not tell is null. */
@@ -269,8 +271,8 @@ export interface ExecutorUsage {
   tokens: { total: number | null; peakDay: number | null; streak: number | null; longestStreak: number | null; days: { date: string; tokens: number }[] | null } | null;
 }
 
-/** `schema`: the JSON Schema the answer must have; without it the answer is text. `images`: files to show with it. `effort`: how much thought it is worth. */
-export interface AgentQuestion { prompt: string; schema?: { [k: string]: Json }; images?: string[]; effort: 'low' | 'medium' | 'high'; timeoutMs: number }
+/** `schema`: the JSON Schema the answer must have; without it the answer is text. `images`: files to show with it. `effort`: how much thought it is worth. `model`: the one the user chose for this agent, if any. */
+export interface AgentQuestion { prompt: string; schema?: { [k: string]: Json }; images?: string[]; effort: 'low' | 'medium' | 'high'; model?: string; timeoutMs: number }
 /** `text`: what the model said; with a schema, JSON. `why` of a failure, for LazyWhale: setup (it cannot be used until the user does something), limit (its account has nothing left for now). `problem`: in words for the user. */
 export type AgentAnswer =
   | { ok: true; text: string; model: string | null; tokens: { input: number; cached: number; output: number } | null }

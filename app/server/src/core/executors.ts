@@ -63,13 +63,15 @@ const problemOf = (c: ExecutorCheck, title: string) => (c.ok ? null : c.problem 
 /** What a new task can run on. Claude is always first. */
 export async function listExecutors(): Promise<ExecutorInfo[]> {
   const others = await Promise.all(source.list().map(async (e): Promise<ExecutorInfo> => {
-    try { const c = await source.call(e, 'check', [madeHome(e.id)]); return { id: e.id, title: e.title, version: c.version ?? null, problem: problemOf(c, e.title) ?? boxProblem(e), setup: !c.ok && !!c.need, who: c.who ?? null }; } catch (err) { return { id: e.id, title: e.title, version: null, problem: (err as Error).message }; }
+    try { const c = await source.call(e, 'check', [madeHome(e.id)]); return { id: e.id, title: e.title, version: c.version ?? null, problem: problemOf(c, e.title) ?? boxProblem(e), setup: !c.ok && !!c.need, who: c.who ?? null, ...(c.free ? { free: true } : {}) }; } catch (err) { return { id: e.id, title: e.title, version: null, problem: (err as Error).message }; }
   }));
   const needs = await claudeNeeds();
   return [{ id: CLAUDE, title: 'Claude', version: null, problem: needs && claudeLacks(needs), setup: !!needs }, ...others];
 }
 /** How much of an agent's account is used; null for one that cannot tell. Throws, in words for the user, when it cannot be read now. */
 export async function executorUsage(id: string): Promise<ExecutorUsage | null> { return await call(id, 'usage', [madeHome(id)]) ?? null; }
+/** The model an agent runs on when none was chosen, where it has one of its own; null when that cannot be told now. */
+export const standardModel = async (id: string): Promise<string | null> => (supported(id) && id !== CLAUDE ? (await agentCheck(id).catch(() => null))?.modelOptions?.find((o) => o.standard)?.model ?? null : null);
 /** What an agent's plugin says of it, and its sign-in, for the setup guide (guide.ts). Both throw as above. signIn: null for one that has none. */
 export const agentCheck = (id: string): Promise<ExecutorCheck> => call(id, 'check', [madeHome(id)]);
 export const agentSignIn = async (id: string, act: 'start' | 'state' | 'cancel'): Promise<ExecutorSignIn | null> => await call(id, 'signIn', [madeHome(id), act]) ?? null;

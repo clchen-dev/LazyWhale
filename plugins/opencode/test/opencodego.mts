@@ -11,6 +11,7 @@
  * 4. Sleep and wake with the same conversation.
  * 5. Changed in Settings from the account to an API key and back: each next message goes to the chosen one, in the same
  *    task, with the conversation so far; the one left is not asked again.
+ * 6. Without an account: a task and the main chat's questions on the free model, and another model that was chosen.
  *
  *   npm test -- opencodego          LAZYWHALE_TEST_ONLINE=1 also opens (and only opens) a connection to OpenCode's server
  */
@@ -31,7 +32,9 @@ if (!SOCK || /^(lazywhale|lazywhale(-dev)?)$/.test(SOCK)) throw new Error('run w
 
 const { TESTED } = await import('../src/settings.ts');
 const { accountStepOf } = await import('../src/steps.ts');
-const { loginsOf, modelsOf, pageOf, signInEnded } = await import('../src/account.ts');
+const { loginsOf, pageOf, signInEnded } = await import('../src/account.ts');
+const { fullName, isFree, modelsOf, optionsOf, standardOf } = await import('../src/models.ts');
+const { nothingLeft } = await import('../src/question.ts');
 const real = [...(process.env.PATH ?? '').split(':'), '/opt/homebrew/bin', '/usr/local/bin'].map((d) => join(d, 'opencode')).find(existsSync);
 const someHome = mkdtempSync(join(tmpdir(), 'lw-oa-'));
 const version = real ? /(\d+\.\d+\.\S+)/.exec(execFileSync(real, ['--version'], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: someHome } }))?.[1] ?? '' : '';
@@ -50,7 +53,16 @@ const PAGE = 'https://opencode.ai/console/device?user_code=AAAA-BBBB&client_id=o
   const login = (id: string, status: string) => ({ type: 'credential', id, label: 'Work', method: 'key', status: { status } });
   assert.deepEqual(loginsOf('[]'), []); assert.deepEqual(loginsOf(''), []);
   assert.deepEqual(loginsOf(`a word first\n${JSON.stringify([{ id: 'openai', connections: [login('cred_0', 'connected')] }, { id: 'opencode', connections: [login('cred_1', 'connected'), login('cred_2', 'needs_auth'), { type: 'env', id: 'x' }] }])}`), [{ id: 'cred_1', label: 'Work', over: false }, { id: 'cred_2', label: 'Work', over: true }]);
-  assert.deepEqual(modelsOf('opencode/free\nopencode-go/glm\n\x1b[2mopencode-go/kimi\x1b[0m\nopencode-gone/x\n'), ['glm', 'kimi']);
+  const names = modelsOf('opencode/big-pickle\nopencode/iceman-free\nopencode/deepseek-v4.1-flash\nopencode/deepseek-v4.1-flash-free\nopencode/claude-x\nopencode-go/glm-5.2\n\x1b[2mopencode-go/kimi\x1b[0m\nopencode-gone/x-free\n'), free = names.filter(isFree);
+  assert.deepEqual(names, ['opencode/big-pickle', 'opencode/iceman-free', 'opencode/deepseek-v4.1-flash-free', 'glm-5.2', 'kimi'], 'none that is paid by use');
+  assert.equal(standardOf(free), 'opencode/deepseek-v4.1-flash-free'); assert.equal(standardOf([...names, 'deepseek-v4.1-flash']), 'deepseek-v4.1-flash', 'with the subscription the same one of it');
+  assert.equal(standardOf(names), 'glm-5.2', 'where it is gone, another of the subscription'); assert.equal(standardOf(['opencode/big-pickle', 'opencode/hy4-flash-free']), 'opencode/hy4-flash-free', 'one that does not learn before one that may'); assert.equal(standardOf([]), undefined);
+  assert.deepEqual(optionsOf(free, (k) => k), [
+    { model: 'opencode/deepseek-v4.1-flash-free', efforts: [], name: 'DeepSeek V4.1 Flash Free', standard: true },
+    { model: 'opencode/big-pickle', efforts: [], name: 'Big Pickle', note: 'mayLearn' }, { model: 'opencode/iceman-free', efforts: [], name: 'Iceman Free', note: 'mayLearn' }]);
+  assert.equal(fullName('glm-5.2'), 'opencode-go/glm-5.2'); assert.equal(fullName('opencode/big-pickle'), 'opencode/big-pickle');
+  for (const e of ['429 Too Many Requests', 'Free usage limit reached. Connect a provider', 'Free usage exceeded', 'Rate limit reached', 'Insufficient Balance']) assert.ok(nothingLeft(JSON.stringify({ message: e })), e);
+  for (const e of ['the model is broken', 'maximum tokens exceeded', 'port 14290 is busy']) assert.ok(!nothingLeft(JSON.stringify({ message: e })), e);
   assert.equal(pageOf(`\x1b[1m●\x1b[0m  ${PAGE}\n`), PAGE); assert.equal(pageOf('https://opencode.ai/console/dev'), null, 'not before it is whole'); assert.equal(pageOf('https://evil.example/x \n'), null);
 
   for (const e of ['Unauthorized', 'Request failed: 401', 'Your session has expired', 'token is expired', 'Invalid token', 'You are not logged in']) assert.ok(signInEnded(JSON.stringify({ message: e })), e);
@@ -86,15 +98,19 @@ const KEY = ['fake', 'key', 'of', 'this', 'test'].join('-');
 /** What the model does next, one per request; with nothing left it says `done <n>`. */
 let script: Step[] = [], n = 0;
 const asked: { at: string; body: Obj }[] = [];
+/** What it answers to a question, and all requests that are no work on a task: questions, and the titles of conversations. */
+let plain: Step[] = [];
+const plainAsked: string[] = [];
 const model = http.createServer((q, r) => {
   let b = '';
   q.on('data', (d) => { b += d; }).on('end', () => {
     if (q.method !== 'POST') { r.writeHead(404).end('{}'); return; }
     const body = JSON.parse(b) as Obj;
     if (!body.stream) { r.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { tool_calls: [{ function: { name: 'lazywhale_check', arguments: '{"word":"ok"}' } }] } }] })); return; }
-    const main = Array.isArray(body.tools) && body.tools.length > 0;
+    const tools = (Array.isArray(body.tools) ? body.tools : []) as { function?: { name?: string } }[], question = b.includes('Use no tools, they are refused'), main = tools.length > 0 && !question;
     if (main) asked.push({ at: q.url!.split('/')[1]!, body });
-    const i = ++n, s = main ? script.shift() ?? `done ${i}` : 'a title', call = typeof s === 'string' ? null : { name: s[0], args: JSON.stringify(s[1]), id: `call_${i}` };
+    if (!main) plainAsked.push(b);
+    const i = ++n, s = main ? script.shift() ?? `done ${i}` : (question && tools.length ? plain.shift() : undefined) ?? 'a title', call = typeof s === 'string' ? null : { name: s[0], args: JSON.stringify(s[1]), id: `call_${i}` };
     r.writeHead(200, { 'content-type': 'text/event-stream' });
     const e = (o: Obj) => r.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: 'm', ...o })}\n\n`);
     e({ choices: [{ index: 0, delta: call ? { role: 'assistant', tool_calls: [{ index: 0, id: call.id, type: 'function', function: { name: call.name, arguments: call.args } }] } : { role: 'assistant', content: s }, finish_reason: null }] });
@@ -121,7 +137,7 @@ case "$1 $2" in
   "auth list") if [ ! -f "$login" ]; then echo '[]'; else s=connected; [ -f over ] && s=needs_auth; echo '[{"id":"opencode","name":"OpenCode","connections":[{"type":"credential","id":"cred_1","label":"Work","method":"key","status":{"status":"'$s'"}}]}]'; fi ;;
   "auth login") printf '●  Enter code: AAAA-BBBB\\n│\\n●  %s\\n' '${PAGE}'; while [ ! -f signed ]; do [ -f refused ] && exit 1; sleep 0.1; done; mkdir -p "$(dirname "$login")"; echo ${SIGNED} > "$login" ;;
   "auth logout") [ "$4" = cred_1 ] && rm -f "$login" ;;
-  "models "*) echo opencode/free; if [ ! -f none ]; then echo opencode-go/glm; fi ;;
+  "models "*) [ -f empty ] && exit 0; echo opencode/iceman-free; echo opencode/deepseek-v4.1-flash; echo opencode/deepseek-v4.1-flash-free; if [ -f "$login" ] && [ ! -f none ]; then echo opencode-go/glm; echo opencode-go/deepseek-v4.1-flash; fi ;;
 esac
 `); chmodSync(teller, 0o755);
 const { config } = await import('../../../app/server/src/config.ts');
@@ -155,7 +171,7 @@ const own = await P.startModelPort();
 const add = async (at: string) => await M.addApi({ provider: 'custom', url: `http://127.0.0.1:${port}/${at}/v1`, format: 'chat', key: KEY, model: at }) as ModelApi;
 // The first stands in for the subscription's server; the second is the user's own API.
 const sub = await add('sub'), mineApi = await add('mine');
-ext.loadExtensions({ log: () => undefined, roots: [{ dir: join(config.root, 'plugins'), builtIn: true }], tune: { pingMs: 500, restartMs: [1500, 1500, 1500], group: (id) => id, processEnv: { PATH: childPath, HOME: homedir(), TMPDIR: tmpdir(), LAZYWHALE_OPENCODE_TEST_MODEL: `http://127.0.0.1:${own}/model/${sub.id}`, LAZYWHALE_OPENCODE_TEST_ACCOUNT: teller } } });
+ext.loadExtensions({ log: () => undefined, roots: [{ dir: join(config.root, 'plugins'), builtIn: true }], tune: { pingMs: 500, restartMs: [1500, 1500, 1500], group: (id) => id, processEnv: { PATH: childPath, HOME: homedir(), TMPDIR: tmpdir(), LAZYWHALE_OPENCODE_TEST_QUESTIONS: `http://127.0.0.1:${port}/sub/v1`, LAZYWHALE_OPENCODE_TEST_MODEL: `http://127.0.0.1:${own}/model/${sub.id}`, LAZYWHALE_OPENCODE_TEST_ACCOUNT: teller } } });
 const status = () => ext.extensionStatus().find((p) => p.id === 'lazywhale.opencode')!;
 const web = Fastify();
 (await import('../../../app/server/src/core/webGuard.ts')).installWebGuard(web, () => ({ allowedHosts: config.allowedHosts, observe: false }));
@@ -166,7 +182,7 @@ const hookFile = join(config.dataDir, 'hook-secret');
 if (!existsSync(hookFile)) writeFileSync(hookFile, randomUUID());
 const inHookFile = readFileSync(hookFile, 'utf8').trim();
 
-const GO = 'opencode-go', home = join(config.dataDir, 'executors', GO), login = join(home, '.local/share/opencode/made-up-login');
+const GO = 'opencode-go', FREE_MODEL = 'opencode/deepseek-v4.1-flash-free', home = join(config.dataDir, 'executors', GO), login = join(home, '.local/share/opencode/made-up-login');
 try {
   // ---------- 2. the sign-in ----------
   const G = await import('../../../app/server/src/core/guide.ts'), { openers } = await import('../../../app/server/src/pages.ts');
@@ -177,9 +193,13 @@ try {
   await until('the plugin', () => status().state === 'running');
   const agent = async () => (await G.guideState()).agents.find((a) => a.id === GO)!;
   const first = await agent();
-  assert.deepEqual([first.state, first.canSignIn, first.version], ['signIn', true, version], 'the real program, in a home of its own: nobody is signed in');
+  assert.deepEqual([first.state, first.free, first.who, first.canSignIn, first.version], ['ready', true, null, true, version], 'the real program, in a home of its own: nobody is signed in, and its free models are there');
+  const options = async () => (await x.agentCheck(GO)).modelOptions!, usual = async () => (await options()).find((o) => o.standard)?.model;
+  assert.equal(await usual(), FREE_MODEL); assert.ok((await options()).every((o) => o.model.startsWith('opencode/')), 'the free ones only');
   flag('real', false);
-  await assert.rejects(sessions.startSession({ task: null, cwd: repo, title: 'x', executor: GO }), 'and a task does not start');
+  const inUse = await import('../../../app/server/src/core/inUse.ts');
+  const before = inUse.chosen();
+  await inUse.settle(); assert.equal(inUse.chosen(), before, 'nobody agreed to it yet: LazyWhale does not go there by itself');
   const work = async () => (await G.guideWork())[GO];
 
   await G.guideSignIn(GO, true);
@@ -194,17 +214,19 @@ try {
   flag('signed'); await until('the sign-in to end', async () => !(await work()));
   const ready = await agent();
   assert.deepEqual([ready.state, ready.who], ['ready', 'Work']);
-  const inUse = await import('../../../app/server/src/core/inUse.ts');
+  assert.deepEqual([ready.free, await usual()], [false, 'deepseek-v4.1-flash'], 'the same model, on the subscription');
+  assert.ok((await options()).some((o) => o.model === FREE_MODEL), 'the free ones can still be chosen'); assert.ok(!(await options()).some((o) => o.model === 'opencode/deepseek-v4.1-flash'), 'none that is paid by use');
   assert.equal((await inUse.inUse()).choices.find((c) => c.id === GO)!.problem, null, 'it can be chosen');
 
-  await G.guideSignOut(GO); assert.ok(!existsSync(login)); assert.equal((await agent()).state, 'signIn');
+  await G.guideSignOut(GO); assert.ok(!existsSync(login)); assert.deepEqual([(await agent()).state, await usual()], ['ready', FREE_MODEL]);
   flag('none'); await G.guideSignIn(GO, false); await until('the sign-in to end', async () => !(await work()));
   const without = await agent();
-  assert.equal(without.state, 'problem'); assert.match(without.problem!, /Work.*opencode\.ai\/console/, 'no subscription: it says where it is to be had');
-  flag('none', false); flag('over'); await until('it to be seen as over', async () => (await agent()).state === 'signIn', 8000);
+  assert.deepEqual([without.state, without.free, without.who, without.canSignIn, await usual()], ['ready', true, 'Work', false, FREE_MODEL], 'no subscription: the free ones');
+  // What was good is not asked again for a while; a sign-out forgets it.
+  await G.guideSignOut(GO); flag('none', false); flag('over'); writeFileSync(login, SIGNED); assert.equal((await agent()).state, 'signIn', 'over: not the free ones instead');
   flag('over', false); await until('it to count again', async () => (await agent()).state === 'ready', 8000);
   assert.ok(!readFileSync(join(root, 'calls'), 'utf8').includes('export'), 'its secrets are never asked for');
-  step('2. signed in, out, cancelled, refused; without a subscription it says so');
+  step('2. without an account the free models; signed in, out, cancelled, refused; without a subscription the free ones');
 
   // ---------- 3. a task on it ----------
   await inUse.use(GO, true);
@@ -231,7 +253,8 @@ try {
   assert.deepEqual(offered.filter((d) => !d.startsWith('lazywhale_')), ['edit', 'glob', 'grep', 'opencode_worktree_remove', 'read', 'write'], 'no shell of its own, no web');
   assert.ok(offered.includes('lazywhale_run') && offered.includes('lazywhale_run_outside'));
   const run = readFileSync(x.innerOf(s.id), 'utf8');
-  assert.match(run, /"action":"provider\.use","resource":"\*","effect":"deny"\},\{"action":"provider\.use","resource":"opencode-go","effect":"allow"/, 'the subscription only');
+  assert.match(run, /"action":"provider\.use","resource":"\*","effect":"deny"\},\{"action":"provider\.use","resource":"opencode-go","effect":"allow"\}\]/, 'the subscription only');
+  assert.match(run, /"model":"opencode-go\/deepseek-v4\.1-flash","small_model":"opencode-go\/deepseek-v4\.1-flash"/); assert.match(run, /OPENCODE_DISABLE_FREE_MODELS/);
 
   const pass = Object.values(P.boxSpec(s.id, true).headers)[0]!;
   // What `ps` shows to other accounts is the command in this script: no pass, nothing of its environment.
@@ -308,6 +331,31 @@ try {
   assert.ok(got.length && got.every((a) => a.at === 'sub'), 'and back to the account');
   assert.equal(now().executor, GO); assert.match(JSON.stringify(got[0]!.body), /pelican/);
   assert.equal((db.prepare('SELECT count(*) AS n FROM tasks').get() as { n: number }).n, 1, 'all in the one task');
+
+  // ---------- 6. without an account ----------
+  const { saveModel } = await import('../../../app/server/src/core/sessionModel.ts'), { askAi } = await import('../../../app/server/src/core/askAi.ts');
+  const inner = () => readFileSync(x.innerOf(now().id), 'utf8');
+  await G.guideSignOut(GO); assert.equal(inUse.chosen(), GO, 'it still works, so it stays the one in use');
+  got = await next('curlew');
+  assert.ok(got.length); assert.match(inner(), /"model":"opencode\/deepseek-v4\.1-flash-free"/, 'the task goes on, on the free model'); assert.match(inner(), /"resource":"opencode","effect":"allow"\}\]/); assert.doesNotMatch(inner(), /OPENCODE_DISABLE_FREE_MODELS/);
+  saveModel(GO, undefined, await options(), { model: 'opencode/iceman-free', effort: '' });
+  await next('plover'); assert.match(inner(), /"model":"opencode\/iceman-free"/, 'another one that was chosen');
+  assert.throws(() => saveModel(GO, undefined, [], { model: 'opencode/deepseek-v4.1-flash', effort: '' }));
+  saveModel(GO, undefined, await options(), null);
+  const was = asked.length; n = 0; plain = ['It is a heron.', '{"bird":"heron"}'];
+  assert.equal(await askAi({ prompt: 'Which bird?', worth: 'chat', timeoutMs: 40_000 }), 'It is a heron.', 'the main chat is answered too');
+  assert.deepEqual(await askAi({ prompt: 'Which bird?', worth: 'quick', timeoutMs: 40_000, schema: { type: 'object', properties: { bird: { type: 'string' } }, required: ['bird'] } }), { bird: 'heron' });
+  assert.equal(asked.length, was);
+  const given = plainAsked.map((b) => (JSON.parse(b) as Obj).tools as { function: { name: string } }[] | undefined).filter((l) => l?.length);
+  assert.ok(given.length >= 2); for (const l of given) assert.deepEqual(l!.map((o) => o.function.name), ['read'], "nothing but read: without it OpenCode's server refuses the free models");
+  const secret = join(root, 'secret.txt'); writeFileSync(secret, inHookFile); plain = [['read', { path: secret, filePath: secret }], 'never'];
+  await assert.rejects(askAi({ prompt: 'Which bird?', worth: 'chat', timeoutMs: 40_000 })); assert.ok(!plainAsked.some((b) => b.includes(inHookFile)), 'and that one reads nothing');
+  plain = [];
+  flag('empty'); await G.guideSignOut(GO); assert.equal((await agent()).state, 'problem', 'no model at all'); flag('empty', false);
+  await until('it to work again', async () => (await agent()).state === 'ready', 8000);
+  step('6. without an account: tasks and questions on the free model, and on another that was chosen');
+
+  flag('signed'); await G.guideSignIn(GO, false); await until('the sign-in to end', async () => !(await work()));
   await tasks.teardown(t.id, { force: true });
   assert.ok(existsSync(login), 'the sign-in stays for the next task');
   const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((f) => (f.isDirectory() ? files(join(dir, f.name)) : f.isFile() ? [join(dir, f.name)] : []));

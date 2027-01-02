@@ -40,31 +40,43 @@ export function settings(b: BoxSpec & Required<Pick<BoxSpec, 'model'>>, instruct
 
 // ----- on the user's OpenCode account -----
 
-/** The subscription's own provider. The free models and the pay-by-use ones of the same account are others, and stay closed. */
-export const GO = 'opencode-go';
-/** Only the subscription may be used: a free model may learn from what it is sent, and one paid by use costs more than the user chose. */
-export const ONLY_GO = { autoupdate: false, share: 'disabled', policies: [{ action: 'provider.use', resource: '*', effect: 'deny' }, { action: 'provider.use', resource: GO, effect: 'allow' }] };
+/** The subscription's own provider, and the one with OpenCode's free models, which need no account. The latter has models paid by use too: those are never offered (models.ts). */
+export const GO = 'opencode-go', FREE = 'opencode';
+/** Only these may be used: a task never ends up on another maker's model than the one that was chosen. */
+export const only = (...providers: string[]) => ({ autoupdate: false, share: 'disabled', policies: [{ action: 'provider.use', resource: '*', effect: 'deny' }, ...providers.map((resource) => ({ action: 'provider.use', resource, effect: 'allow' }))] });
 /** Only for plugins/opencode/test/opencodego.mts, which plays the model on LazyWhale's own port: the sandbox reaches no other. */
-const PLAYED = process.env.LAZYWHALE_OPENCODE_TEST_MODEL;
+const PLAYED = process.env.LAZYWHALE_OPENCODE_TEST_MODEL, PLAYED_ASK = process.env.LAZYWHALE_OPENCODE_TEST_QUESTIONS;
 
+/** `model` as in `<provider>/<name>`. It is the only one there is, for the title of a conversation too. */
+function onModel(model: string, played = PLAYED_ASK, headers: Record<string, string> = {}): object {
+  const at = model.indexOf('/'), provider = model.slice(0, at), name = model.slice(at + 1);
+  return {
+    $schema: 'https://opencode.ai/config.json', ...only(provider), model, small_model: model,
+    ...(played ? { providers: { [provider]: { package: `@opencode/ai/providers/${PACKAGE.chat}`, settings: { baseURL: played, apiKey: 'none' }, headers, models: { [name]: { name, limit: { context: 128_000, output: 8000 } } } } } } : {}),
+  };
+}
 /** It has no shell of its own: this process reaches OpenCode's servers, so what it runs would too. Commands are LazyWhale's tool `run`. */
 export function goSettings(b: BoxSpec, model: string, instructions: string): object {
   return {
-    $schema: 'https://opencode.ai/config.json', ...ONLY_GO,
+    ...onModel(model, PLAYED, b.headers),
     permissions: [rule('*', 'deny'), ...['read', 'edit', 'glob', 'grep', 'external_directory'].map((a) => rule(a, 'ask')), rule(`${OWN}_*`, 'allow')],
-    ...(PLAYED ? { model: `${GO}/task`, providers: { [GO]: { package: `@opencode/ai/providers/${PACKAGE.chat}`, settings: { baseURL: PLAYED, apiKey: 'none' }, headers: b.headers, models: { task: { name: 'Task', limit: { context: 128_000, output: 8000 } } } } } }
-      : model ? { model: `${GO}/${model}` } : {}),
     mcp: tools(b), instructions: [instructions],
   };
 }
+/**
+ * For one question (question.ts): no tool that does anything. `read` is there, and every use of it is asked about and refused:
+ * OpenCode's server takes a request without it for one from another program and answers that the free usage is used up
+ * (github.com/anomalyco/opencode/issues/51241; seen with 2.5.1 on 2027-01-02).
+ */
+export const askSettings = (model: string): object => ({ ...onModel(model), permissions: [rule('*', 'deny'), rule('read', 'ask')] });
 /** What looks through files for it: the ripgrep on the PATH, or the one it keeps itself. */
 const searchers = (home: string) => [...(process.env.PATH ?? '').split(delimiter).filter(isAbsolute).map((d) => join(d, 'rg')).filter((f) => existsSync(f)).slice(0, 1), join(home, '.cache/opencode/bin/ripgrep')];
 /** Everything it sends goes through LazyWhale's port, which lets it reach OpenCode's own servers only. */
-export function goLaunch(command: string, home: string, b: BoxSpec, config: object): LaunchSpec {
+export function goLaunch(command: string, home: string, b: BoxSpec, config: object, free: boolean): LaunchSpec {
   const proxy = b.proxy ?? '', local = '127.0.0.1,localhost';
   return {
     command, args: ['acp'],
-    env: { ...ENV, OPENCODE_CONFIG_CONTENT: JSON.stringify(config), HTTPS_PROXY: proxy, https_proxy: proxy, HTTP_PROXY: proxy, http_proxy: proxy, NO_PROXY: local, no_proxy: local },
+    env: { ...ENV, ...(free ? {} : NO_FREE), OPENCODE_CONFIG_CONTENT: JSON.stringify(config), HTTPS_PROXY: proxy, https_proxy: proxy, HTTP_PROXY: proxy, http_proxy: proxy, NO_PROXY: local, no_proxy: local },
     // Nothing it would take settings, tools or rules from can be written by it.
     // Its server and the half that talks to LazyWhale are two processes of it, on a port it picks.
     confine: { listens: true, programs: searchers(home), writes: [], locked: ['.config', '.opencode', '.claude', '.agents'].map((d) => join(home, d)) },
@@ -73,8 +85,10 @@ export function goLaunch(command: string, home: string, b: BoxSpec, config: obje
 
 /** Off: what it would load from the project, what it would fetch, and looking for other agents' settings. */
 export const ENV = {
-  OPENCODE_DISABLE_PROJECT_CONFIG: '1', OPENCODE_CONFIG_PROJECT_DISABLE: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_CLAUDE_CODE: '1', OPENCODE_DISABLE_FREE_MODELS: '1',
+  OPENCODE_DISABLE_PROJECT_CONFIG: '1', OPENCODE_CONFIG_PROJECT_DISABLE: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_CLAUDE_CODE: '1',
 };
+/** For one that runs on something else. */
+export const NO_FREE = { OPENCODE_DISABLE_FREE_MODELS: '1' };
 
 const how = (shell: string) => `You run inside LazyWhale. Every step you take is checked by its action gate. When a step is refused, a message says why: follow it, and do not try the same thing another way.
 ${shell} For anything else (anything of git that fetches or records changes, gh, installing packages, tests that open a port) call the tool lazywhale_run_outside with the command, one command at a time.

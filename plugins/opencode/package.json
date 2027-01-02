@@ -22,20 +22,10 @@
       "executors.provide"
     ],
     "contributes": {
-      "settings": [
-        {
-          "key": "goModel",
-          "type": "text",
-          "default": "",
-          "placeholder": "%manifest.setting.goModel.placeholder%",
-          "title": "%manifest.setting.goModel.title%",
-          "description": "%manifest.setting.goModel.description%"
-        }
-      ],
       "executors": [
         {
           "id": "opencode",
-          "title": "OpenCode",
+          "title": "OpenCode (API key)",
           "box": true,
           "install": {
             "version": "2.5.1",
@@ -56,7 +46,7 @@
         },
         {
           "id": "opencode-go",
-          "title": "OpenCode Go",
+          "title": "OpenCode",
           "service": "https://opencode.ai",
           "box": {
             "hosts": [

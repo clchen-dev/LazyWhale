@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path';
 
 const root = [resolve(import.meta.dirname, '../../..'), resolve(import.meta.dirname, '../../../..')].find((d) => existsSync(join(d, 'docs/PRIVACY.md')))!;
 const page = readFileSync(join(root, 'docs/PRIVACY.md'), 'utf8');
-const WHO: Record<string, string> = { 'chatgpt.com': 'OpenAI', 'openai.com': 'OpenAI', 'claude.ai': 'Anthropic', 'anthropic.com': 'Anthropic', 'grok.com': 'xAI', 'x.ai': 'xAI', 'cursor.com': 'Cursor', 'cursor.sh': 'Cursor', 'opencode.ai': 'OpenCode Go', 'github.com': 'GitHub', 'npmjs.org': 'npm' };
+const WHO: Record<string, string> = { 'chatgpt.com': 'OpenAI', 'openai.com': 'OpenAI', 'claude.ai': 'Anthropic', 'anthropic.com': 'Anthropic', 'grok.com': 'xAI', 'x.ai': 'xAI', 'cursor.com': 'Cursor', 'cursor.sh': 'Cursor', 'opencode.ai': 'OpenCode (its own models', 'github.com': 'GitHub', 'npmjs.org': 'npm' };
 const named = (host: string, by: string) => { const d = Object.keys(WHO).find((k) => host === k || host.endsWith(`.${k}`)); assert.ok(d, `${by}: say on docs/PRIVACY.md who ${host} is, then add it here`); assert.ok(page.includes(WHO[d]!), `${by}: docs/PRIVACY.md does not name ${WHO[d]}`); };
 
 interface Package { url: string; integrity?: string }

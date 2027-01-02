@@ -37,10 +37,10 @@ import { ask as busAsk } from './core/bus.ts';
 import { keepSession, readableTranscript, restoreTranscript } from './core/conversations.ts';
 import { cutShort, executorNow, hasQuota, markCut, nameOf, ranOut, settle } from './core/inUse.ts';
 import { withoutBrief } from './core/handover.ts';
-import { modelChanged, rememberModel, sessionModel } from './core/sessionModel.ts';
+import { modelChanged, onOldStandard, rememberModel, sessionModel } from './core/sessionModel.ts';
 import { taskApi } from './core/modelApis.ts';
 import { toolsStamp } from './core/addedTools.ts';
-import { CLAUDE, addMessage, below, boxed, closeIt, doingNow, execWork, gateCalls, interruptIt, lastErrors, startState, messagesOf, openSession, sendTo, setDoing, titleOf, writeScript, TYPED, runsApis } from './core/executors.ts';
+import { CLAUDE, addMessage, below, boxed, closeIt, doingNow, execWork, gateCalls, interruptIt, lastErrors, startState, messagesOf, openSession, sendTo, setDoing, titleOf, writeScript, TYPED, runsApis, standardModel } from './core/executors.ts';
 import { closeTools } from './core/modelPort.ts';
 import type { SessionEvent } from '@lazywhale/plugin-sdk';
 
@@ -1004,7 +1004,7 @@ async function launchForeignNow(r: Row, again = false): Promise<string> {
     await untilListening(r, target, stage);
     await openSession(r);
     if (oldRole(r.id)) kv.set('chat.oldRole.' + r.id, false);
-    rememberModel(r.id, choice);
+    rememberModel(r.id, choice, choice.model ? null : await standardModel(r.executor));
     stage('connected');
     log.info('an agent started', { executor: r.executor, session: r.id, ms, again });
   } catch (e) {
@@ -1809,7 +1809,7 @@ async function sendNow(id: string, text: string, opts: { notify?: boolean; actio
     }
     if (!busy && tasks.changesAgent(to)) return tasks.handOver(id, text, opts.notify !== false);
     // The same agent on another model API, or one that does not know the tools there are now: it starts again with its conversation.
-    if (to.target && !busy && (onOldApi(to) || onOldTools(to) || oldRole(to.id) || (to.executor !== 'codex' && modelChanged(to)))) await sleepRow(to);
+    if (to.target && !busy && (onOldApi(to) || onOldTools(to) || oldRole(to.id) || (to.executor !== 'codex' && (modelChanged(to) || (foreign(to) && onOldStandard(to, await standardModel(to.executor))))))) await sleepRow(to);
   }
   if (isResumable(id)) await resumeSession(id).then(async (s) => { if (s.target) await ready(id, s.target, 90_000); });
   const row = getRow(id);

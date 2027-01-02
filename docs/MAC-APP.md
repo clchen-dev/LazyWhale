@@ -10,7 +10,7 @@ tested; the [usual install](INSTALL.md) stays the recommended one.
 3. Open LazyWhale. macOS stops it, because it is not signed with an Apple developer account. Close the message, then press
    **Open Anyway** in System Settings → Privacy & Security.
 
-Tasks need one way to an AI: Claude Code, Codex, Grok, OpenCode Go, or an API key. The setup guide that opens the first time
+Tasks need one way to an AI: Claude Code, Codex, Grok, OpenCode (its free models need no account), or an API key. The setup guide that opens the first time
 connects one, and installs the program for it where that is possible.
 
 ## Good to know

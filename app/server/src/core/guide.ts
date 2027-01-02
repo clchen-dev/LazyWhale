@@ -12,7 +12,7 @@ import { claudeJson } from './accountUsage.ts';
 import { CLAUDE_INSTALL, installAgent, installClaude, installing, packageOf, stopInstall } from './agentInstall.ts';
 import { agentCheck, agentSignIn, agentSignOut, CLAUDE } from './executors.ts';
 import { agentPlugins, pageOn, type AgentPlugin } from './extensions.ts';
-import { choices, settle, signedOut } from './inUse.ts';
+import { choices, chosen, settle, signedOut } from './inUse.ts';
 import { taskApi, taskApis } from './modelApis.ts';
 
 /*
@@ -34,13 +34,13 @@ export const guideAgain = () => { if (!config.observe) kv.set(AGAIN, now()); };
 export async function guideDone(): Promise<void> {
   if (config.observe) return;
   kv.set(SEEN, now()); kv.set(AGAIN, null);
-  await settle();
+  await settle(true);
   kv.set(LEFT, now());
   if (await anyAnswers()) kv.set(LEFT, null);
 }
 
-/** Whether anything here can do tasks: an agent, or a model API with the program that runs it. */
-export const anyWorks = async (): Promise<boolean> => (await choices()).some((c) => !c.problem);
+/** Whether anything here can do tasks: an agent, or a model API with the program that runs it. One on free models only once it is the one in use. */
+export const anyWorks = async (): Promise<boolean> => (await choices()).some((c) => !c.problem && (!c.free || c.id === chosen()));
 /** Whether anything here can answer in the main chat: that, or a model API alone. */
 export const anyAnswers = async (): Promise<boolean> => taskApis().length > 0 || await anyWorks();
 /** Whether a page that opens shows the guide: on a new LazyWhale, and when nothing here can answer (left like that, not again until something could). */
@@ -87,7 +87,7 @@ function claudeWork(): GuideWork | null {
   return s && s.again === MAC ? { doing: 'signIn', percent: null, url: s.url, error: s.error } : null;
 }
 async function claude(): Promise<GuideAgent> {
-  const base: GuideAgent = { id: CLAUDE, title: 'Claude Code', plugin: null, state: 'install', version: null, tested: null, bytes: CLAUDE_INSTALL.bytes, command: CLAUDE_INSTALL.by, problem: null, who: null, canSignIn: true, work: claudeWork() };
+  const base: GuideAgent = { id: CLAUDE, title: 'Claude Code', plugin: null, state: 'install', version: null, tested: null, bytes: CLAUDE_INSTALL.bytes, command: CLAUDE_INSTALL.by, problem: null, who: null, free: false, canSignIn: true, work: claudeWork() };
   if (!existsSync(config.claude)) return base;
   const [v, who] = await Promise.all([run(config.claude, ['--version'], { timeoutMs: 20_000 }), outsideAccounts.status(primaryId())]);
   const version = /(\d+\.\d+\.\d+\S*)/.exec(v.stdout)?.[1] ?? null;
@@ -113,18 +113,19 @@ async function pluginWork(a: AgentPlugin): Promise<GuideWork | null> {
 async function ofPlugin(a: AgentPlugin): Promise<GuideAgent> {
   const base: GuideAgent = {
     id: a.id, title: a.title, plugin: a.plugin, state: 'off', version: null, tested: a.install?.version ?? null, bytes: a.install ? packageOf(a.install).bytes : null, command: a.install?.command ?? null,
-    problem: null, who: null, canSignIn: false, work: await pluginWork(a),
+    problem: null, who: null, free: false, canSignIn: false, work: await pluginWork(a),
   };
   if (!a.on) return base;
   let c: ExecutorCheck;
   try { c = await agentCheck(a.id); } catch (e) { return { ...base, state: 'problem', problem: (e as Error).message }; }
+  const signsIn = async () => !!await agentSignIn(a.id, 'state').catch(() => null);
   const at = { ...base, version: c.version ?? null, problem: c.ok ? null : c.problem ?? null };
   if (!c.ok) {
     // What one click cannot give is only said.
     if (c.need === 'install' || c.need === 'version') return { ...at, state: a.install ? c.need : c.need === 'install' ? 'none' : 'problem' };
-    return c.need === 'signIn' ? { ...at, state: 'signIn', canSignIn: !!await agentSignIn(a.id, 'state').catch(() => null) } : { ...at, state: 'problem' };
+    return c.need === 'signIn' ? { ...at, state: 'signIn', canSignIn: await signsIn() } : { ...at, state: 'problem' };
   }
-  return { ...at, who: c.who ?? null, state: a.needsApi && !taskApi() ? 'needsApi' : 'ready' };
+  return { ...at, who: c.who ?? null, free: !!c.free, canSignIn: !!c.free && !c.who && await signsIn(), state: a.needsApi && !taskApi() ? 'needsApi' : 'ready' };
 }
 
 export async function guideState(): Promise<GuideState> {

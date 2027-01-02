@@ -93,7 +93,7 @@ const ByHand = ({ command, again, asking }: { command: string; again: () => void
 function says(a: GuideAgent): ReactNode {
   const mb = a.bytes ? size(a.bytes) : '';
   switch (a.state) {
-    case 'ready': return <span className="gd-ok">{[tr('guide.ready'), a.who, a.version].filter(Boolean).join(' · ')}</span>;
+    case 'ready': return <span className="gd-ok">{[tr('guide.ready'), a.free && tr('guide.freeModels'), a.who, a.version].filter(Boolean).join(' · ')}</span>;
     case 'none': return tr('guide.cannotBeInstalled');
     case 'install': return tr('guide.notOnThisMac', { mb });
     case 'version': return tr('guide.anotherVersion', { version: a.version ?? '?', tested: a.tested ?? '', mb });
@@ -109,7 +109,7 @@ function AgentCard({ a, act, toApi, again, asking, lead, children }: { a: Shown;
   const button = a.work || a.checking ? null
     : a.state === 'install' ? <button type="button" className={first} onClick={() => void act(a, 'install')}>{tr('guide.install')}</button>
       : a.state === 'version' ? <button type="button" className={first} onClick={() => void act(a, 'install')}>{tr('guide.getIt', { version: a.tested ?? '' })}</button>
-        : a.state === 'signIn' && a.canSignIn ? <button type="button" className={first} onClick={() => void act(a, 'sign-in')}>{tr('guide.signIn')}</button>
+        : (a.state === 'signIn' || (a.state === 'ready' && a.free)) && a.canSignIn ? <button type="button" className={a.free ? 'btn sm' : first} onClick={() => void act(a, 'sign-in')}>{tr('guide.signIn')}</button>
           : a.state === 'needsApi' ? <button type="button" className="btn sm" onClick={toApi}>{tr('guide.addAKey')}</button>
             : a.state === 'off' ? <button type="button" className="btn sm" onClick={() => void act(a, 'on')}>{tr('guide.turnOn')}</button>
               : a.state === 'ready' || a.state === 'none' ? null : <button type="button" className="btn sm" disabled={asking} onClick={again}>{tr('common.checkAgain')}</button>;
@@ -121,9 +121,10 @@ function AgentCard({ a, act, toApi, again, asking, lead, children }: { a: Shown;
         <p className="dim">{ABOUT[a.id]?.()}</p>
         {a.work ? <Working a={a} w={a.work} act={act} /> : <p className="gd-state" role={a.checking ? 'status' : undefined}>{a.checking ? tr('common.checking') : says(a)}</p>}
         {!a.work && !a.checking && (a.state === 'install' || a.state === 'version') && a.command && <ByHand command={a.command} again={again} asking={asking} />}
+        {a.free && !a.work && !a.checking && <p className="dim small">{tr(a.who ? 'guide.accountWithoutGo' : 'guide.freeWithoutAccount')}</p>}
         {children}
       </div>
-      <div className="gd-button">{button}{a.state === 'ready' && !a.work && !a.checking && <span className="gd-tick" role="img" aria-label={tr('guide.ready')}>✓</span>}</div>
+      <div className="gd-button">{button}{a.state === 'ready' && !button && !a.work && !a.checking && <span className="gd-tick" role="img" aria-label={tr('guide.ready')}>✓</span>}</div>
     </li>
   );
 }
@@ -149,7 +150,7 @@ function MoreAccounts() {
 }
 
 function Agents({ g, act, toApi }: { g: ReturnType<typeof useGuide>; act: Act; toApi: (provider?: string) => void }) {
-  // OpenCode is there once, on the account. With a key it is the next page's, and only said here once it works.
+  // OpenCode is there once, on its own models. With a key it is the next page's, and only said here once it works.
   const shown = g.agents!.filter((a) => a.id !== 'opencode' || a.state === 'ready');
   // They are all equal. Until one is connected, the first that has a next step is the filled button on the page.
   const lead = anyReady(g.agents!) ? undefined : shown.find((a) => a.state === 'install' || a.state === 'version' || (a.state === 'signIn' && a.canSignIn))?.id;

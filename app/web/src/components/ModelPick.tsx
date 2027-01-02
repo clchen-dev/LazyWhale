@@ -10,7 +10,7 @@ import { toast } from '../store';
 type Choice = { model: string; effort: string };
 interface Info {
   own: boolean; choice: Choice; base: Choice;
-  options: { model: string; efforts: string[]; normal?: string; preferred: string }[];
+  options: { model: string; efforts: string[]; normal?: string; preferred: string; name?: string; /** Runs when none was chosen. */ standard?: boolean; note?: string }[];
 }
 /** The agents whose model can be chosen here. */
 export const picksModel = (agent: string) => ['claude', 'codex', 'opencode-go'].includes(agent);
@@ -47,16 +47,18 @@ export function ModelPick({ agent, task }: { agent: string; task?: string }) {
     e.preventDefault();
     all[(to + all.length) % all.length]?.focus();
   };
-  const { model, effort } = d.choice, own = !!task && d.own;
+  const standard = d.options.find((o) => o.standard)?.model ?? '';
+  const { effort } = d.choice, model = d.choice.model || standard, base = d.base.model || standard, own = !!task && d.own;
   const option = d.options.find((o) => o.model === model), level = levels(option, effort);
-  const name = model ? modelName(model) : tr('modelPick.auto'), how = level.on ? effortName(level.on) : '';
+  const name = model ? option?.name ?? modelName(model) : tr('modelPick.auto'), how = level.on ? effortName(level.on) : '';
   // Without a model of its own the agent decides: that is a choice too, and Claude Code always has one.
-  const native = agent !== 'claude' && (!task || !d.base.model);
-  const isBase = (m: string) => !!task && d.base.model === m;
-  const row = (m: string, label: string, pick: () => void) => (
+  // One that says which model that is has it among the others, and choosing it is the same as choosing none.
+  const native = agent !== 'claude' && !standard && (!task || !d.base.model);
+  const isBase = (m: string) => !!task && base === m;
+  const row = (m: string, label: string, pick: () => void, note?: string) => (
     <button key={m} type="button" role="menuitemradio" aria-checked={model === m} className="mp-model" onClick={() => { if (model !== m) pick(); }}>
       <span className="mp-check" aria-hidden>{model === m && <svg viewBox="0 0 12 12" width="0.75rem" height="0.75rem"><path d="M2 6.4 4.8 9.2 10 3.4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>}</span>
-      <span className="mp-name">{label}</span>{isBase(m) && <span className="mp-base">{tr('modelPick.base')}</span>}
+      <span className="mp-name">{label}{note && <small className="mp-note">{note}</small>}</span>{isBase(m) && <span className="mp-base">{tr('modelPick.base')}</span>}
     </button>
   );
   return (
@@ -72,7 +74,7 @@ export function ModelPick({ agent, task }: { agent: string; task?: string }) {
           <div className="mp-models" role="group" aria-label={tr('modelPick.model')}>
             {native && row('', tr('modelPick.native'), () => void save(null))}
             {!option && model && row(model, modelName(model), () => {})}
-            {d.options.map((o) => row(o.model, modelName(o.model), () => void save({ model: o.model, effort: o.preferred })))}
+            {d.options.map((o) => row(o.model, o.name ?? modelName(o.model), () => void save(o.standard && (!task || !d.base.model) ? null : { model: o.model, effort: o.preferred }), o.note))}
           </div>
           {level.all.length > 0 && <>
             <div className="mp-h" aria-hidden>{tr('modelPick.effort')}</div>

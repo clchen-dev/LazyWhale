@@ -3,15 +3,17 @@ import { randomUUID } from 'node:crypto';
 import { accessSync, constants, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
-import { definePlugin, type ExecutorCheck, type GateAnswer, type GateCall, type SessionEvent, type SessionRef, type SessionSpec } from '@lazywhale/plugin-sdk';
-import { account, signInEnded } from './account.ts';
+import { definePlugin, type AgentAnswer, type AgentQuestion, type ExecutorCheck, type GateAnswer, type GateCall, type SessionEvent, type SessionRef, type SessionSpec } from '@lazywhale/plugin-sdk';
+import { account, envOf, signInEnded } from './account.ts';
 import { connect, list, obj, type Acp, type Obj } from './acp.ts';
-import { ENV, GO, goLaunch, goSettings, HOW, HOW_GO, settings, TESTED } from './settings.ts';
+import { fullName, isFree, optionsOf, standardOf } from './models.ts';
+import { freeIsOver, nothingLeft, question } from './question.ts';
+import { askSettings, ENV, GO, goLaunch, goSettings, HOW, HOW_GO, NO_FREE, settings, TESTED } from './settings.ts';
 import { accountStepOf, lineOf, stepOf, textOf } from './steps.ts';
 
 /*
- * OpenCode as the executor of a task, in two ways (docs/MODEL-ACCESS.md): `opencode-go` on the Go subscription of the
- * user's OpenCode account, `opencode` on a model API they have a key for. Each session is one `opencode acp` in LazyWhale's
+ * OpenCode as the executor of a task, in two ways (docs/MODEL-ACCESS.md): `opencode-go` on OpenCode's own models (the free
+ * ones without an account, more with a Go subscription), `opencode` on a model API the user has a key for. Each session is one `opencode acp` in LazyWhale's
  * sandbox, in the task's tmux window; this plugin talks to it over the session's socket. It asks before every step, and only
  * a yes from LazyWhale's gate is a yes to OpenCode.
  */
@@ -132,7 +134,10 @@ export default definePlugin({
         const said = JSON.stringify(error);
         // Its account's sign-in ended in the middle: OpenCode's own words name neither the account nor what to do.
         if (!said.includes('LazyWhale model API:') && signInEnded(said)) { onAccount.forget(); emit(id, { kind: 'message', role: 'note', text: ctx.tr('signInIsOver') }); }
-        else if (!said.includes('LazyWhale model API:')) emit(id, { kind: 'message', role: 'note', text: [e.message, more.message ?? more.details].filter((x) => typeof x === 'string').join('\n') || 'OpenCode stopped with an error.' });
+        else if (!said.includes('LazyWhale model API:')) {
+          const text = [e.message, more.message ?? more.details].filter((x) => typeof x === 'string').join('\n') || 'OpenCode stopped with an error.';
+          emit(id, t.account && nothingLeft(said) ? { kind: 'limit', text: freeIsOver(said) ? ctx.tr('freeIsUsedUp') : text } : { kind: 'message', role: 'note', text });
+        }
       }
       emit(id, { kind: 'idle', text: t.last });
     }
@@ -242,20 +247,38 @@ export default definePlugin({
         const command = bin(), model = s.box?.model;
         if (!command) throw new Error(ctx.tr('opencodeIsNotInstalled'));
         if (!s.box || !model) throw new Error(ctx.tr('thereIsNoModel'));
-        return { command, args: ['acp'], env: { ...ENV, OPENCODE_CONFIG_CONTENT: JSON.stringify(settings({ ...s.box, model }, instructionsIn(s.home, `${s.instructions}\n\n${HOW}`))) } };
+        return { command, args: ['acp'], env: { ...ENV, ...NO_FREE, OPENCODE_CONFIG_CONTENT: JSON.stringify(settings({ ...s.box, model }, instructionsIn(s.home, `${s.instructions}\n\n${HOW}`))) } };
       },
       ...talking,
     });
+    /** The one that was chosen, else the usual one. Said here when it is not there: OpenCode itself would go on with another one. */
+    async function modelFor(home: string, wanted: string | undefined): Promise<{ command: string; model: string } | { problem: string }> {
+      const command = bin(), c = await onAccount.get(home), all = c.models ?? [], model = wanted || standardOf(all);
+      if (!command) return { problem: ctx.tr('opencodeIsNotInstalled') };
+      if (!c.ok || !model) return { problem: c.problem ?? ctx.tr('noModels') };
+      return all.includes(model) ? { command, model } : { problem: ctx.tr('noSuchModel', { model }) };
+    }
+    /** In an empty folder, so that no project's instructions are read. */
+    async function answer(home: string, q: AgentQuestion, signal: AbortSignal): Promise<AgentAnswer> {
+      const m = await modelFor(home, q.model);
+      if ('problem' in m) return { ok: false, why: 'setup', problem: m.problem };
+      const cwd = join(ctx.dataDir, 'ask');
+      mkdirSync(cwd, { recursive: true });
+      const p = ctx.programs.start('question', m.command, ['acp'], { cwd, env: { ...envOf(home, askSettings(fullName(m.model))), ...(isFree(m.model) ? {} : NO_FREE) }, onlyEnv: true, stdout: 'read', timeoutMs: q.timeoutMs + 5000 });
+      try {
+        const a = await question(p, q, m.model, cwd, AbortSignal.any([signal, AbortSignal.timeout(q.timeoutMs)]), ctx.tr);
+        if (!a.ok && a.why === 'setup') onAccount.forget();
+        return a;
+      } finally { void p.stop(); }
+    }
     ctx.executors.provide(GO, {
-      async check(home) { const { models, ...c } = await onAccount.get(home); return { ...c, modelOptions: models?.map(model => ({ model, efforts: [] })) }; },
-      signIn: mine.signIn, signOut: mine.signOut,
+      async check(home) { const { models, ...c } = await onAccount.get(home); return { ...c, ...(models ? { modelOptions: optionsOf(models, ctx.tr) } : {}) }; },
+      signIn: mine.signIn, signOut: mine.signOut, ask: answer,
       async launchSpec(s) {
-        const command = bin(), c = await onAccount.get(s.home), model = s.choice?.model || ctx.settings.get<string>('goModel').trim().replace(`${GO}/`, '');
-        if (!command) throw new Error(ctx.tr('opencodeIsNotInstalled'));
+        const m = await modelFor(s.home, s.choice?.model);
+        if ('problem' in m) throw new Error(m.problem);
         if (!s.box?.proxy) throw new Error(ctx.tr('noSandbox'));
-        // Said here: OpenCode itself would go on with another one.
-        if (model && c.models && !c.models.includes(model)) throw new Error(ctx.tr('noSuchModel', { model }));
-        return goLaunch(command, s.home, s.box, goSettings(s.box, model, instructionsIn(s.home, `${s.instructions}\n\n${HOW_GO}`)));
+        return goLaunch(m.command, s.home, s.box, goSettings(s.box, fullName(m.model), instructionsIn(s.home, `${s.instructions}\n\n${HOW_GO}`)), isFree(m.model));
       },
       ...talking,
     });

@@ -17,6 +17,7 @@ import { config } from './config.ts';
 import { setHandsOn as markInUse } from './core/slots.ts';
 import { db, kv } from './db.ts';
 import { broadcast, onChanged, subscribe, changed } from './bus.ts';
+import { clearAskHolds } from './core/askAi.ts';
 import { claudeOptions, modelInfo, saveModel, supported } from './core/sessionModel.ts';
 import { agentCheck, executorUsage, listExecutors } from './core/executors.ts';
 import { once, outcomeOf } from './core/onceSent.ts';
@@ -362,6 +363,8 @@ app.route({
         const b = body(req);
         if (b.reset !== true && (typeof b.model !== 'string' || typeof b.effort !== 'string')) throw new Error(tr('modelPick.invalid'));
         saveModel(agent, task, options, b.reset === true ? null : { model: String(b.model), effort: String(b.effort) });
+        // Another model may have a limit of its own: what ran out before no longer counts.
+        if (!task) { clearAskHolds(); inUse.hasQuota(agent); }
       }
       return modelInfo(agent, task, options);
     } catch (e) { return fail(reply, e); }

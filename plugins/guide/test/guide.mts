@@ -74,11 +74,11 @@ const X = await import('../../../app/server/src/core/executors.ts');
 const I = await import('../../../app/server/src/core/agentInstall.ts');
 const A = await import('../../../app/server/src/core/accounts.ts');
 const { openers } = await import('../../../app/server/src/pages.ts');
-const { getSettings, setSettings } = await import('../../../app/server/src/settings.ts');
+const { getSettings, savePluginOn, setSettings } = await import('../../../app/server/src/settings.ts');
 const { discover } = await import('../../../app/packages/plugin-host/src/manifest.ts');
 await (await import('../../../app/server/src/core/plugins.ts')).startPlugins((await import('../../../app/server/src/plugins/index.ts')).BUILT_IN);
 // The real agents would look at this Mac, so they stay off.
-const on = (o: Record<string, boolean>) => setSettings({ plugins: { ...getSettings().plugins, ...o } });
+const on = (o: Record<string, boolean>) => { for (const [id, is] of Object.entries(o)) savePluginOn(id, is); };
 on({ 'lazywhale.codex': false, 'lazywhale.opencode': false, 'lazywhale.grok': false, 'test.pal': true, 'test.bare': true });
 ext.loadExtensions({ log: () => undefined, roots: [{ dir: join(config.root, 'plugins'), builtIn: true }, { dir: join(root, 'p'), builtIn: false }], tune: { group: (id) => id } });
 ext.startExtensions();

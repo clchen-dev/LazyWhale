@@ -182,13 +182,15 @@ API
 - **启动中收到的消息**会等启动完再送，不会启动第二个 agent（所有 agent 都一样）。
 - **换 API 或格式**后，正在跑的 OpenCode 要停一次才用上新的。
 
-**用 OpenCode 账号（OpenCode Go 订阅）**：同一个插件里的第二个 agent，`opencode-go`（`plugins/opencode/src/account.ts`）。程序只装一份，两种接法分开：
+**用 OpenCode 自己的模型（不用 API key）**：同一个插件里的第二个 agent，页面上叫「OpenCode」，代码里是 `opencode-go`（`plugins/opencode/src/account.ts`、`models.ts`、`question.ts`）。没有账号也能用它的免费模型；登录有 Go 订阅的账号，就多出订阅里的模型。程序只装一份，和 API key 那种接法分开：
 
-- **登录**：设置向导里「OpenCode Go」那一行点「登录」。登录放在懒鲸的数据目录 `executors/opencode-go` 里，和用户自己终端里的登录分开；agent 读不到它。没有订阅时，同一行可以改用 API key。
+- **登录**（可选）：设置向导里「OpenCode」那一行点「登录」。登录放在懒鲸的数据目录 `executors/opencode-go` 里，和用户自己终端里的登录分开；agent 读不到它。登录过期时要求重新登录，不会悄悄改用免费模型。
 - **能连哪里**：和 Grok 一样，只能连插件清单 `box.hosts` 里写的网址，经过懒鲸端口上的代理。它要在本机开一个端口给自己用，启动参数里用 `confine.listens` 写明。
 - **命令**：在第二个沙箱里跑，完全断网。
-- **模型**：在插件设置「OpenCode Go 使用的模型」里填。只启用 Go 这一个来源，不会用到别的 key。
-- 测试：`plugins/opencode/test/opencodego.mts`，用真的 OpenCode 2.5.1 加假账号和假服务。真实的订阅还没试过。
+- **模型**：没订阅默认 DeepSeek V4.1 Flash Free，有订阅默认 DeepSeek V4.1 Flash，都可以在模型菜单里换。按用量收费的模型不列出，也启动不了。每次只放行所选模型的那一个来源。模型列表由 OpenCode 给出，懒鲸每天让它在后台更新一次。
+- **免费模型和你的内容**：有些免费模型的提供方可能用内容改进模型，菜单里会注明；默认的 DeepSeek 免费版不会（opencode.ai/docs/zen，2027-01-02 查）。免费模型都是限时提供。懒鲸不会自己切到免费模型，只有用户走完设置向导或在设置里选了才用。
+- **主聊天**：懒鲸的提问也由它回答。走 `opencode acp`，答完就删掉那段对话。它什么都做不了：只留着 `read` 这一个工具，每次用都被拒绝。不能连它也去掉，否则 OpenCode 的服务器会拒绝免费模型，还误报成「额度用完」（anomalyco/opencode#51241，2.5.1 仍是这样）。
+- 测试：`plugins/opencode/test/opencodego.mts`，用真的 OpenCode 2.5.1 加假账号和假服务。`opencodefree.mts` 用真实的免费模型，只在设了 `LAZYWHALE_TEST_ONLINE=1` 时跑，2027-01-02 通过。真实的订阅还没试过。
 
 **搜索文件要用 ripgrep**：OpenCode 在 PATH 里找 `rg`，找不到就想从 GitHub 下载，沙箱不让。Mac 应用的安装包自带一份；用源码安装的，需要这台 Mac 上有 `rg`。
 
@@ -279,7 +281,7 @@ Kimi、通义千问、MiniMax、智谱 GLM 的国内、国际地址不同，key 
 
 - ACP 会话中途懒鲸重启，能不能接着处理没回答的询问。
 - 用真实的 API key 跑一个完整的任务。
-- 用真实的 OpenCode Go 订阅登录，跑一个任务。
+- 用真实的 OpenCode 账号（有 Go 订阅）登录，跑一个任务。
 - Grok 用真实账号跑一次：登录、真实模型、登录过期后的续期。沙箱和按网址放行已经用假模型测过。
 - xAI 是否允许第三方软件使用订阅登录。查不到就只支持 xAI 的 API。
 - xAI 的接口地址，资料里有两种写法。

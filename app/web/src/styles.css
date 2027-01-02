@@ -721,6 +721,7 @@ details.raw > summary { cursor: pointer; color: var(--work); }
 .mp-menu button:focus-visible { outline-offset: -2px; }
 .mp-check { flex: none; display: inline-flex; width: 12px; color: var(--work); }
 .mp-name { min-width: 0; overflow-wrap: anywhere; }
+.mp-note { display: block; font-size: 12px; line-height: 16px; color: var(--dim); }
 .mp-base { flex: none; margin-left: auto; font-size: 12px; color: var(--muted); }
 .mp-levels { display: flex; margin: 0 4px 4px; padding: 2px; border-radius: var(--r-ctl); background: color-mix(in srgb, var(--fg) 7%, transparent); }
 .mp-levels button { flex: 1 1 auto; min-height: 28px; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: var(--soft); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }

@@ -584,9 +584,9 @@ export interface TaskEvent {
 }
 
 /** What a new task can run on (GET /api/executors). `problem`: why it cannot be used now, in the user's words. */
-export interface ExecutorInfo { id: string; title: string; version: string | null; problem: string | null; /** The account, for an agent that can be signed out here. */ who?: string | null; /** Its problem lasts until the user sets something up. */ setup?: boolean }
+export interface ExecutorInfo { id: string; title: string; version: string | null; problem: string | null; /** The account, for an agent that can be signed out here. */ who?: string | null; /** It runs on free models only, without the user's own account or a subscription of it. */ free?: boolean; /** Its problem lasts until the user sets something up. */ setup?: boolean }
 /** One thing that can do the work: an agent, or a model API of the user's own. `problem`: why it cannot be chosen now. */
-export interface AgentChoice { id: string; title: string; model: string | null; problem: string | null; /** As in ExecutorInfo. */ setup?: boolean; /** An API that answers questions while tasks cannot run on it yet, and nothing else can do both: it may be in use. */ answers?: boolean }
+export interface AgentChoice { id: string; title: string; model: string | null; problem: string | null; /** As in ExecutorInfo. */ setup?: boolean; free?: boolean; /** An API that answers questions while tasks cannot run on it yet, and nothing else can do both: it may be in use. */ answers?: boolean }
 /** What goes on for one agent in the setup guide. `url`: the page to sign in on. */
 export interface GuideWork { doing: 'install' | 'signIn'; percent: number | null; url: string | null; error: string | null }
 /**
@@ -598,7 +598,7 @@ export interface GuideAgent {
   id: string; title: string; plugin: string | null;
   state: 'ready' | 'none' | 'install' | 'version' | 'signIn' | 'needsApi' | 'off' | 'problem';
   version: string | null; tested: string | null; bytes: number | null; command: string | null; problem: string | null;
-  /** The account, when the agent names it. */ who: string | null; canSignIn: boolean; work: GuideWork | null;
+  /** The account, when the agent names it. */ who: string | null; /** As in ExecutorInfo; with `canSignIn` a sign-in gives more. */ free: boolean; canSignIn: boolean; work: GuideWork | null;
 }
 export interface GuideState { agents: GuideAgent[]; /** macOS's developer tools, or another git. */ git: boolean }
 /** What does the work now (GET /api/in-use). `auto`: change by itself when it has no quota left. */

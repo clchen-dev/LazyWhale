@@ -18,7 +18,7 @@ import { GUIDE, GuideRow } from '../components/GuideButton';
 import { PluginSwitch, isAgent, sectionOf, trouble, usePlugins } from './PluginSettings';
 
 /** What the settings' search finds this page by. */
-export const modelsWords = () => 'Claude Code Codex OpenCode Go AI agent API key OpenAI Anthropic Gemini Grok DeepSeek Kimi Qwen 通义千问 MiniMax GLM 智谱 OpenRouter Ollama LM Studio';
+export const modelsWords = () => 'Claude Code Codex OpenCode Go DeepSeek free 免费 AI agent API key OpenAI Anthropic Gemini Grok Kimi Qwen 通义千问 MiniMax GLM 智谱 OpenRouter Ollama LM Studio';
 
 /** The one choice: what does the work, for every task. */
 export function InUseNow() {
@@ -84,7 +84,7 @@ function AgentRow({ id, p, title, second, e, asking, again }: { id: string; p: P
     try { await api.guideDo(id, 'sign-out'); } catch (x) { toast(errorText(x), true); } finally { setLeaving(false); again(); }
   };
   const bad = trouble(p) ?? (p.on ? e?.problem : null);
-  const state = !p.on ? tr('common.off') : asking ? tr('common.checking') : bad ?? (e ? tr('models.readyOther', { version: e.version ? e.version : '', hasVersion: !!e.version }) + (e.who ? ` · ${e.who}` : '') : tr('models.cannotBeUsedNow'));
+  const state = !p.on ? tr('common.off') : asking ? tr('common.checking') : bad ?? (e ? tr('models.readyOther', { version: e.version ? e.version : '', hasVersion: !!e.version }) + (e.free ? ` · ${tr('guide.freeModels')}` : '') + (e.who ? ` · ${e.who}` : '') : tr('models.cannotBeUsedNow'));
   return (
     <Row label={<span className="plug-name"><SettingsIcon id={sectionOf(p)} />{title}</span>} hint={<>
       <span className={bad && !asking && !e?.setup ? 'bad' : undefined}>{state}</span>{p.on && !bad && e && <UsageLine id={e.id} />}<br />{id === 'opencode-go' ? tr('guide.aboutOpencodeGo') : id === 'opencode' ? tr('guide.aboutOpencode') : pick(p.description)}
@@ -92,6 +92,7 @@ function AgentRow({ id, p, title, second, e, asking, again }: { id: string; p: P
       {p.on && <ModelPick agent={id} />}
       {p.on && (bad || !e) && <button type="button" className="btn sm" disabled={asking} onClick={again}>{tr('common.checkAgain')}</button>}
       {p.on && bad && !asking && guide && <Link to="/guide" className="btn sm">{tr('guide.setUp')}</Link>}
+      {p.on && !bad && !asking && e?.free && !e.who && guide && <Link to="/guide" className="btn sm">{tr('guide.signIn')}</Link>}
       {p.on && !bad && e?.who && <button type="button" className="btn sm quiet" disabled={asking || leaving} onClick={() => void signOut()}>{tr('models.signOut')}</button>}
       {!second && <Link to="/settings/$section" params={{ section: sectionOf(p) }} className="btn sm quiet">{p.settings?.length ? tr('common.settings') : tr('common.details')}</Link>}
       {!second && <PluginSwitch p={p} />}
@@ -104,7 +105,7 @@ export function Models() {
   const { data, isFetching, refetch } = useExecutors();
   const claude = data?.find((x) => x.id === 'claude');
   // Codex first, then Claude Code, then the others: the order of the choice above too (core/inUse.ts).
-  // OpenCode is there twice, on the account first; switched off, once.
+  // OpenCode is there twice, on its own models first; switched off, once.
   const rows = (agents ?? []).flatMap((p) => [...p.agents!].sort((a, b) => Number(b.id === 'opencode-go') - Number(a.id === 'opencode-go')).map((a, i) => ({ ...a, p, second: i > 0 })).filter((a) => p.on || !a.second));
   const row = ({ id, title, p, second }: (typeof rows)[number]) => <AgentRow key={id} id={id} p={p} title={title} second={second} e={data?.find((x) => x.id === id)} asking={isFetching} again={() => void refetch()} />;
   return (<>

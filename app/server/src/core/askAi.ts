@@ -8,6 +8,7 @@ import { firstJson } from '../signals/claudeJson.ts';
 import { agentAsk, CLAUDE, claudeLacks, claudeNeeds } from './executors.ts';
 import { API, choices, chosen, executorNow, hasQuota, nameOf, ranOut } from './inUse.ts';
 import { callerOf, claudeProblem, recordAsk } from './llmLog.ts';
+import { sessionModel } from './sessionModel.ts';
 import { withLlmSlot, type LlmPriority } from './llmSlots.ts';
 import { ApiProblem, apiOf, askApi, taskApis } from './modelApis.ts';
 import { logger } from './log.ts';
@@ -96,8 +97,9 @@ const held = new Map<string, { until: number; text: string }>(), HOLD_MS = 10 * 
 export const clearAskHolds = () => held.clear();
 
 async function byAgent(id: string, q: Ask, who: string, prompt: string): Promise<string> {
+  const { model } = sessionModel(id);
   const a = await counted(q, who, id, async () => {
-    const r = await agentAsk(id, { prompt, ...(q.schema ? { schema: q.schema as AgentQuestion['schema'] } : {}), images: q.images ?? [], effort: EFFORT[q.worth], timeoutMs: q.timeoutMs }, q.signal).catch((e: Error) => {
+    const r = await agentAsk(id, { prompt, ...(q.schema ? { schema: q.schema as AgentQuestion['schema'] } : {}), images: q.images ?? [], effort: EFFORT[q.worth], timeoutMs: q.timeoutMs, ...(model ? { model } : {}) }, q.signal).catch((e: Error) => {
       if (q.signal?.aborted) throw e;
       throw new NotSetUp(e.message);
     });
@@ -179,8 +181,9 @@ export async function askAi<T = string>(q: Ask): Promise<T> {
     if (!(e instanceof NotSetUp) || q.signal?.aborted) throw e;
     why = e;
   }
+  // One on free models is not among them: what is asked may be private, and the user did not choose it.
   // An API answers by itself: that OpenCode, which does tasks with it, is missing does not matter here.
-  const others = [...(await choices()).filter((c) => !c.problem).map((c) => c.id), ...taskApis().map((a) => API + a.id)].filter((id, i, all) => id !== first && all.indexOf(id) === i);
+  const others = [...(await choices()).filter((c) => !c.problem && !c.free).map((c) => c.id), ...taskApis().map((a) => API + a.id)].filter((id, i, all) => id !== first && all.indexOf(id) === i);
   for (const id of others) {
     try { return await ask(id, q, who) as T; } catch (e) { if (!(e instanceof NotSetUp) || q.signal?.aborted) throw e; }
   }

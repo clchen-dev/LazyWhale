@@ -7,7 +7,7 @@ What leaves the Mac goes to the services you connect, listed here.
 
 | To | What | When |
 |----|------|------|
-| The maker of the agent you connect: OpenAI (Codex), Anthropic (Claude Code), xAI (Grok; it may also reach Cursor's servers), OpenCode (OpenCode Go) | What you write, the pictures and files you attach, and everything a task reads while it works: files, command output, web pages, messages | You talk to the main chat, or a task or an automation runs on it |
+| The maker of the agent you connect: OpenAI (Codex), Anthropic (Claude Code), xAI (Grok; it may also reach Cursor's servers), OpenCode (its own models, free or with the Go subscription; it passes what you write to the maker of the model. The model menu marks the free models whose makers may use it to improve them) | What you write, the pictures and files you attach, and everything a task reads while it works: files, command output, web pages, messages | You talk to the main chat, or a task or an automation runs on it |
 | The model API you add (Anthropic, OpenAI, DeepSeek, OpenRouter, Google and others, or an address of your own) | The same, and its API key. When OpenCode runs on your own API, the words go to that API, not to OpenCode | It is the AI in use. A model on your own Mac gets it without anything leaving |
 | The AI in use, for short questions | New messages from the apps being watched, to judge whether they need you; a task's words, for its title, its summary and the lines on a card | The message watcher is on; a task moves on |
 | The AI in use, after you speak | The recognised text, the words of the open task and your dictionary. Never the recording | "AI cleanup" is on (Settings → Voice input). It is off until you turn it on |

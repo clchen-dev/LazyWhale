@@ -1,9 +1,10 @@
+import type { ModelOption } from '@lazywhale/plugin-sdk';
 import { kv } from '../db.ts';
 import { config } from '../config.ts';
 import { tr } from '../i18n.ts';
 
 export type Choice = { model: string; effort: string };
-export type Option = { model: string; efforts: string[]; normal?: string };
+export type Option = ModelOption;
 const key = (agent: string, task?: string | null) => 'chat.model.' + JSON.stringify([agent, task || null]);
 const effortKey = (agent: string, model: string) => 'chat.effort.' + JSON.stringify([agent, model]);
 export const supported = (agent: string) => ['claude', 'codex', 'opencode-go'].includes(agent);
@@ -32,7 +33,13 @@ export function saveModel(agent: string, task: string | undefined, options: Opti
   kv.set(key(agent, task), choice);
 }
 const stamp = (id: string) => 'chat.started.' + id;
-export function rememberModel(id: string, choice: Choice) { kv.set(stamp(id), choice); }
+/** `standard`: what runs where nothing was chosen. It changes when the user signs in or out, or a model is no longer there. */
+export function rememberModel(id: string, choice: Choice, standard: string | null = null) { kv.set(stamp(id), { ...choice, ...(standard ? { standard } : {}) }); }
+/** Does this session, which follows the usual model, run on one that is no longer the usual one? */
+export function onOldStandard(r: { id: string; executor: string; task: string | null }, standard: string | null) {
+  const before = kv.get<{ standard?: string }>(stamp(r.id))?.standard;
+  return !!before && !!standard && before !== standard && !sessionModel(r.executor, r.task).model;
+}
 export function modelChanged(r: { id: string; executor: string; task: string | null }) {
   if (!r.task || !supported(r.executor)) return false;
   const before = kv.get<Choice>(stamp(r.id)) ?? { model: r.executor === 'claude' ? config.workModel : '', effort: '' };

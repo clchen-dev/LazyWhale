@@ -1,22 +1,23 @@
 import type { ExecutorCheck, ExecutorSignIn, PluginContext } from '@lazywhale/plugin-sdk';
 import { list, obj, type Obj } from './acp.ts';
-import { ENV, GO, ONLY_GO } from './settings.ts';
+import { isFree, modelsOf } from './models.ts';
+import { ENV, FREE, GO, only } from './settings.ts';
 
 /*
- * The user's own OpenCode account and its Go subscription (docs/MODEL-ACCESS.md). Everything here is OpenCode's own
+ * OpenCode without an account, and the user's own account with its Go subscription (docs/MODEL-ACCESS.md). Everything here is OpenCode's own
  * `opencode auth`: it opens the page to sign in on, waits for the user there, and keeps the login in the folder LazyWhale
  * gives it, apart from the one the user has in their terminal. Nothing of the login passes through here: a listing holds the
  * account's name and whether it still counts.
  */
 
-const MINUTE = 60_000;
+const MINUTE = 60_000, DAY = 24 * 60 * MINUTE;
 /** Only for plugins/opencode/test/opencodego.mts: answers `opencode auth` and `opencode models` in place of a real account. */
 const PLAYED_BY = process.env.LAZYWHALE_OPENCODE_TEST_ACCOUNT;
 /** The colors and cursor moves of its output. */
 const plain = (x: string) => x.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
 /** What of the environment it needs: where programs are, and the proxy this Mac goes through. */
-const envOf = (home: string) => Object.fromEntries(Object.entries({
-  ...Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(PATH|TMPDIR|LANG|(https?|all|no)_proxy)$/i.test(k))), HOME: home, ...ENV, OPENCODE_CONFIG_CONTENT: JSON.stringify(ONLY_GO),
+export const envOf = (home: string, config: object = only(GO, FREE)) => Object.fromEntries(Object.entries({
+  ...Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(PATH|TMPDIR|LANG|(https?|all|no)_proxy)$/i.test(k))), HOME: home, ...ENV, OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
 }).filter((e): e is [string, string] => typeof e[1] === 'string'));
 
 export interface Login { id: string; label: string; /** It has to be made anew. */ over: boolean }
@@ -26,8 +27,6 @@ export const loginsOf = (out: string): Login[] => {
   return i < 0 ? [] : list(JSON.parse(out.slice(i))).filter((x) => x.id === 'opencode').flatMap((x) => list(x.connections)).filter((c) => c.type === 'credential' && typeof c.id === 'string')
     .map((c: Obj) => ({ id: String(c.id), label: typeof c.label === 'string' ? c.label : '', over: obj(c.status).status === 'needs_auth' }));
 };
-/** The subscription's models in `opencode models`, without the provider's name. */
-export const modelsOf = (out: string) => plain(out).split('\n').map((l) => l.trim()).filter((l) => l.startsWith(`${GO}/`)).map((l) => l.slice(GO.length + 1));
 /** Does this error of a turn say that the sign-in is no longer good? */
 export const signInEnded = (said: string) => /\b401\b|unauthori[sz]ed|(token|session|sign-?in|login|credentials?)[^"]{0,30}(expired|revoked|invalid)|(expired|invalid|revoked)[^"]{0,20}(token|session|credentials?)|not (logged|signed) in/i.test(said);
 /** The page to sign in on, once it was told whole. */
@@ -50,13 +49,27 @@ export function account(ctx: PluginContext, program: () => string | null, change
   }
   const logins = async (home: string) => loginsOf(await ask(home, ['auth', 'list', '--format', 'json']));
 
-  /** What stands between the user and a task on their subscription, now that the program is there. */
+  /**
+   * The list of models comes with the program and gets old: free ones come and go. OpenCode fetches a newer one only while it
+   * runs for a while, and `opencode models` ends before that, so once a day it is left running for a moment, doing nothing.
+   */
+  function freshen(home: string) {
+    const b = program();
+    if (PLAYED_BY || !b || Date.now() - (ctx.storage.get<number>('models-at') ?? 0) < DAY) return;
+    ctx.storage.set('models-at', Date.now());
+    const { OPENCODE_DISABLE_MODELS_FETCH: _, ...env } = envOf(home);
+    const p = ctx.programs.start('models', b, ['acp'], { cwd: home, env, onlyEnv: true, timeoutMs: 15_000 });
+    void p.ended.then(changed, (e) => ctx.log.warn(e));
+  }
+
+  /** What a task can run on, now that the program is there: the free models without an account, and the subscription's with one. */
   async function look(home: string, version: string): Promise<ExecutorCheck & { models?: string[] }> {
-    const l = await logins(home), one = l[0];
-    if (!one) return { ok: false, version, problem: ctx.tr('notSignedIn'), need: 'signIn' };
-    if (one.over) return { ok: false, version, problem: ctx.tr('signInIsOver'), need: 'signIn' };
-    const models = modelsOf(await ask(home, ['models'])), who = one.label || 'OpenCode';
-    return models.length ? { ok: true, version, who, models } : { ok: false, version, who, problem: ctx.tr('noSubscription', { who }) };
+    const one = (await logins(home))[0];
+    // Not the free ones instead: whoever signed in expects their subscription.
+    if (one?.over) return { ok: false, version, problem: ctx.tr('signInIsOver'), need: 'signIn' };
+    freshen(home);
+    const models = modelsOf(await ask(home, ['models'])), who = one ? { who: one.label || 'OpenCode' } : {};
+    return models.length ? { ok: true, version, ...who, models, ...(models.every(isFree) ? { free: true } : {}) } : { ok: false, version, ...who, problem: ctx.tr('noModels') };
   }
 
   let signing: { state: ExecutorSignIn; end: () => void } | null = null;

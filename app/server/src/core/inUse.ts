@@ -40,7 +40,7 @@ const FIRST = 'codex';
 export async function choices(): Promise<AgentChoice[]> {
   const list = await listExecutors(), runner = boxedAgent(list);
   const all: AgentChoice[] = [
-    ...list.filter((e) => !runsApis(e.id)).sort((a, b) => Number(b.id === FIRST) - Number(a.id === FIRST)).map((e): AgentChoice => ({ id: e.id, title: nameOf({ executor: e.id }), model: null, problem: e.problem, setup: e.setup })),
+    ...list.filter((e) => !runsApis(e.id)).sort((a, b) => Number(b.id === FIRST) - Number(a.id === FIRST)).map((e): AgentChoice => ({ id: e.id, title: nameOf({ executor: e.id }), model: null, problem: e.problem, setup: e.setup, ...(e.free ? { free: true } : {}) })),
     ...taskApis().map((a): AgentChoice => ({ id: API + a.id, title: a.name, model: a.model, problem: runner ? runner.problem : tr('inUse.needsOpencode'), setup: runner ? runner.setup : true })),
   ];
   // An API answers by itself; only tasks need OpenCode. That is enough to be in use where nothing can do both.
@@ -77,19 +77,23 @@ export const alignTasks = () => { db.prepare("UPDATE tasks SET executor = ? WHER
 
 /**
  * The one in use cannot do anything until the user sets it up: not installed, signed out, its plugin off. When another one
- * is ready, that one is in use from then on, so nobody has to choose twice. Looked at before a task starts or goes on, when
+ * is ready (one on free models only counts when `free` says so: the user has seen it), that one is in use from then on, so nobody has to choose twice. Looked at before a task starts or goes on, when
  * an agent is signed out, and when the page asks what is in use. A passing trouble (its plugin starts again) changes nothing.
  * One the user chose by hand is not left that way: what they write would go to another one than they chose. It is said
  * what is missing instead, until they sign out of it here, take it away, or let LazyWhale change by itself.
  */
 let settling: Promise<void> | null = null;
-export const settle = (): Promise<void> => (settling ??= look().catch((e) => log.warn('what is in use:', e)).finally(() => { settling = null; }));
-async function look(): Promise<void> {
+export async function settle(free = false): Promise<void> {
+  // One that goes on already may not look at the free ones.
+  if (free) await settling;
+  await (settling ??= look(free).catch((e) => log.warn('what is in use:', e)).finally(() => { settling = null; }));
+}
+async function look(free: boolean): Promise<void> {
   if (config.observe) return;
   const from = chosen();
   const stuck = (list: AgentChoice[]) => { const c = list.find((x) => x.id === from); return !c || (!!c.problem && c.setup === true); };
   if (from === CLAUDE && !await claudeNeeds()) return;
-  const other = (list: AgentChoice[]) => list.find((c) => !c.problem) ?? (from.startsWith(API) && apiOf(from.slice(API.length)) ? undefined : list.find((c) => c.answers));
+  const other = (list: AgentChoice[]) => list.find((c) => !c.problem && !c.free) ?? (free ? list.find((c) => !c.problem) : undefined) ?? (from.startsWith(API) && apiOf(from.slice(API.length)) ? undefined : list.find((c) => c.answers));
   const first = await choices();
   if (!stuck(first) || !other(first)) return;
   if (kv.get<string>(BY_YOU) === from && kv.get<boolean>(AUTO) !== true && first.some((c) => c.id === from)) return;
@@ -140,10 +144,12 @@ export async function ranOut(executor: string): Promise<void> {
     const ready = list.filter((c) => c.id !== from && !c.problem && Date.now() - (now[c.id] ?? 0) >= EMPTY_MS);
     kv.set(EMPTY, now);
     if (!ready.length) return;
-    if (kv.get<boolean>(AUTO) === true) {
-      await use(ready[0]!.id);
+    // By itself it goes to none the user never agreed to; asked, they may choose it.
+    const next = ready.find((c) => !c.free);
+    if (kv.get<boolean>(AUTO) === true && next) {
+      await use(next.id);
       const { addResult } = await import('../results.ts');
-      addResult({ task: null, kind: 'reply', title: tr('inUse.nowInUse', { to: ready[0]!.title }), body: tr('inUse.ranOutSoChanged', { from: was, to: ready[0]!.title }) });
+      addResult({ task: null, kind: 'reply', title: tr('inUse.nowInUse', { to: next.title }), body: tr('inUse.ranOutSoChanged', { from: was, to: next.title }) });
       return;
     }
     if (kv.get<Offer>(OFFER)) return;
