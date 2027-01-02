@@ -59,6 +59,17 @@ Tokens belong in `~/.config/lazywhale/secrets/` (mode 600) or the Keychain, neve
 write, a commit or a push by a task that carries one it recognises, and a command that sends a file holding one. When it
 cannot read what a commit, a push or a sent file holds, the call waits as a card.
 
+## How LazyWhale is checked
+
+| Check | Covers | Does not cover | When |
+|---|---|---|---|
+| `node scripts/audit.mjs` (osv.dev) | Reported problems in the npm packages (also of the pet's window and the browser tool), the Mac app's crates and the voice plugin's Python packages. High or critical fails; a reasoned exception ends on a date | Node, tmux and ripgrep inside the Mac app; coding agents you install; problems nobody reported. Some entries are about Windows or functions LazyWhale does not use | Every Monday, and by hand (`.github/workflows/security.yml`) |
+| CodeQL | Mistakes in LazyWhale's own TypeScript, Rust and workflows | Shell scripts and Python; whether the action gate catches a command. It also reports code that is safe for a reason it cannot see | The same |
+| `scripts/mac-verify.sh` (codesign, spctl, syspolicy_check) | Every program in the Mac app: signature, team, hardened runtime, Apple's ticket | What the programs do | Every Mac build |
+| The gate's tests (`app/server/test/gate`) | Held and allowed calls, through the real hook | Ways out nobody thought of | "/ci" on every pull request |
+
+Packages are installed from a lock file with checksums, and a new version only when it has been out for a week (`app/.npmrc`).
+
 ## Reporting a problem
 
 Please do not open a public issue for a security problem. Use **Security → Report a vulnerability** on
