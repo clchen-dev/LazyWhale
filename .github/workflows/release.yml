@@ -14,7 +14,8 @@ run-name: ${{ github.ref == 'refs/heads/main' && 'Release' || format('Dry run of
 
 on:
   push:
-    branches: [main]
+    # first-version: for one dry run, taken out again with the next commit.
+    branches: [main, first-version]
   workflow_dispatch:
 
 permissions:
