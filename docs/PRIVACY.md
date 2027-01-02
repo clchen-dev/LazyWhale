@@ -7,8 +7,8 @@ What leaves the Mac goes to the services you connect, listed here.
 
 | To | What | When |
 |----|------|------|
-| The maker of the agent you connect: OpenAI (Codex), Anthropic (Claude Code), xAI (Grok) | What you write, the pictures and files you attach, and everything a task reads while it works: files, command output, web pages, messages | You talk to the main chat, or a task or an automation runs on it |
-| The model API you add (Anthropic, OpenAI, DeepSeek, OpenRouter, Google and others, or an address of your own) | The same, and its API key. With OpenCode, the words go to this API, not to OpenCode | It is the AI in use. A model on your own Mac gets it without anything leaving |
+| The maker of the agent you connect: OpenAI (Codex), Anthropic (Claude Code), xAI (Grok; it may also reach Cursor's servers), OpenCode (OpenCode Go) | What you write, the pictures and files you attach, and everything a task reads while it works: files, command output, web pages, messages | You talk to the main chat, or a task or an automation runs on it |
+| The model API you add (Anthropic, OpenAI, DeepSeek, OpenRouter, Google and others, or an address of your own) | The same, and its API key. When OpenCode runs on your own API, the words go to that API, not to OpenCode | It is the AI in use. A model on your own Mac gets it without anything leaving |
 | The AI in use, for short questions | New messages from the apps being watched, to judge whether they need you; a task's words, for its title, its summary and the lines on a card | The message watcher is on; a task moves on |
 | The AI in use, after you speak | The recognised text, the words of the open task and your dictionary. Never the recording | "AI cleanup" is on (Settings → Voice input). It is off until you turn it on |
 | Slack, GitHub, Jira, Confluence, Gmail and other apps you connect | Requests to read; what you approved to be sent, or a rule of yours sends | They are connected |
@@ -16,8 +16,9 @@ What leaves the Mac goes to the services you connect, listed here.
 | The push service of your phone's browser (Apple, Google, Mozilla, Microsoft) | The notification, encrypted for that phone: the service cannot read it | Phone notifications are on |
 | Tailscale | The connection between your phone and the Mac, encrypted end to end | You turned phone access on |
 | GitHub | A request for the newest version. Nothing about you beyond what any download shows (your IP address) | Every hour, and when you check for updates |
+| GitHub | A request for the list of plugins in LazyWhale's repository. What you type in the search stays on the Mac | You use "Find plugins on GitHub" (Settings → All plugins) |
 | captive.apple.com, and the service of each agent switched on in Settings → Models and of each API you added | An empty request, to see whether the network works | The network check |
-| OpenAI, Anthropic, GitHub, npm, Hugging Face | A download | You install an agent or a speech model from the page |
+| OpenAI, Anthropic, xAI, GitHub, npm, Hugging Face, PyPI, conda-forge, Homebrew | A download | You install an agent, a tool or a speech model from the page, or run the setup script |
 
 What those services keep, for how long, and whether they train on it is set by your account with them, not by LazyWhale.
 

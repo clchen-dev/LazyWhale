@@ -28,11 +28,11 @@ const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex')
 
 /** What was asked for: the file, and from which byte on. `serve` says how the model is answered. */
 let asked: { file: string; from: number }[] = [];
-let serve: 'ok' | 'slow' | 'cut' | 'bad' = 'ok';
+let serve: 'ok' | 'slow' | 'cut' | 'bad' = 'ok', changed = '';
 const server = createServer((req, res) => {
   const file = req.url!.split('/').pop()!, from = Number(/bytes=(\d+)-/.exec(req.headers.range ?? '')?.[1] ?? 0);
   asked.push({ file, from });
-  if (file !== 'model.safetensors') return void res.end('{}');
+  if (file !== 'model.safetensors') return void res.end(changed === file ? '{"a":1}' : '{}');
   const part = (serve === 'bad' ? Buffer.alloc(model.length) : model).subarray(from);
   res.writeHead(from ? 206 : 200, { 'content-length': part.length, ...(from ? { 'content-range': `bytes ${from}-${model.length - 1}/${model.length}` } : {}) });
   if (serve === 'ok' || serve === 'bad') return void res.end(part);
@@ -54,6 +54,9 @@ for (const [name, value] of [['MODEL_URL', url], ['SHA256', sha(model)], ['SIZE'
   assert.equal(text.match(line)?.length, 1, name);
   text = text.replace(line, `${name}=${value}`);
 }
+const sums = /^SMALL_SUMS="([^"]+)"$/m.exec(text)![1]!.split('\n');
+assert.ok(sums.length === 8 && sums.every((l) => /^[0-9a-f]{64}  \S+$/.test(l)), 'every small file has its checksum');
+text = text.replace(sums.join('\n'), sums.map((l) => `${sha('{}')}  ${l.split('  ')[1]}`).join('\n'));
 writeFileSync(join(tmp, 'scripts/voice-qwen.sh'), text, { mode: 0o755 });
 writeFileSync(join(tmp, 'bin/uv'), `#!/bin/bash
 echo "$1" >> '${tmp}/uv-runs'
@@ -135,6 +138,15 @@ assert.notEqual(bad.code, 0);
 assert.match(bad.last, /checksum/);
 assert.ok(!existsSync(dir) && !existsSync(`${dir}.part`));
 serve = 'ok';
+assert.equal((await run().end).code, 0);
+installed();
+
+// The model itself is right, one of its settings is not.
+rmSync(dir, { recursive: true });
+changed = 'tokenizer_config.json';
+const other = await run().end;
+assert.notEqual(other.code, 0); assert.match(other.last, /checksum/); assert.ok(!existsSync(dir) && !existsSync(`${dir}.part`));
+changed = '';
 assert.equal((await run().end).code, 0);
 installed();
 

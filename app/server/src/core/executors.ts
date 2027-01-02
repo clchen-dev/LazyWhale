@@ -128,6 +128,8 @@ const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const BRIDGE = join(config.root, 'app/server/src/core/stdioBridge.mjs');
 /** The script of a session that is not Claude's: `.run.zsh`, and it ends with the agent (sessions.ts runningByScript). */
 export const scriptOf = (id: string) => join(sessDir, `${id}.run.zsh`);
+/** What that script starts for a sandboxed agent: its environment and its command. */
+export const innerOf = (id: string) => join(sessDir, `${id}.inner.sh`);
 /** Asks the plugin how to run the agent and writes that down as the script for the task's tmux window. */
 export async function writeScript(r: ExecRow): Promise<string> {
   mkdirSync(runDir, { recursive: true, mode: 0o700 });
@@ -161,6 +163,9 @@ export async function writeScript(r: ExecRow): Promise<string> {
   rmSync(socketOf(r.id), { force: true });
   const file = scriptOf(r.id), state = stateFile(r.id);
   rmSync(state, { force: true });
+  // The sandbox starts with an empty environment: what the login shell put there (tokens, perhaps) stays out. Its own
+  // values come from a file only this account reads: on a command line, `ps` would show its pass to every account.
+  if (inBox) writeFileSync(innerOf(r.id), [...Object.entries({ ...boxEnv(), ...l.env, HOME: ref.home, TMPDIR: tmp }).map(([k, v]) => `export ${k}=${q(String(v))}`), 'unset SHLVL OLDPWD', `exec ${command.map(q).join(' ')}`].join('\n') + '\n', { mode: 0o600 });
   writeFileSync(file, [
     `echo began > ${q(state)}`,
     `cd ${q(r.cwd)} || exit 1`,
@@ -168,8 +173,7 @@ export async function writeScript(r: ExecRow): Promise<string> {
     ...Object.entries(GIT_ENV).map(([k, v]) => `export ${k}=${q(v)}`),
     ...(inBox ? [] : env.map(([k, v]) => `export ${k}=${q(String(v))}`)),
     // Not exec: the shell stays, with this script's name on it, for as long as the agent runs.
-    // What the login shell put in the environment (tokens, perhaps) does not go into the sandbox.
-    `${inBox ? `/usr/bin/env -i PATH="$PATH" ${Object.entries({ ...boxEnv(), ...l.env, HOME: ref.home, TMPDIR: tmp }).map(([k, v]) => q(`${k}=${v}`)).join(' ')} ` : ''}${command.map(q).join(' ')} 2>> ${q(join(sessDir, `${r.id}.err`))}`,
+    `${inBox ? `/usr/bin/env -i PATH="$PATH" /bin/bash --noprofile --norc ${q(innerOf(r.id))}` : command.map(q).join(' ')} 2>> ${q(join(sessDir, `${r.id}.err`))}`,
     `code=$?; echo "$code" > ${q(state)}`,
     'exit $code',
   ].join('\n') + '\n', { mode: 0o700 });

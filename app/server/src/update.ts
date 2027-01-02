@@ -160,7 +160,11 @@ export async function applyUpdate(from: 'branch' | 'main' = 'branch'): Promise<{
   const now = await head();
   if (now === old) { set(merge ? { state: 'idle', mainBehind: 0 } : { state: 'idle', behind: 0, commits: [] }); return { ok: false, error: tr('update.alreadyUpToDate') }; }
   // With the packages too: the old code on the new ones may not start.
-  const packages = () => run('npm', ['install', '--include=dev', '--no-audit', '--no-fund'], { cwd: join(config.root, 'app'), timeoutMs: 15 * 60_000 });
+  // Without the packages' own install scripts, as in a first install: they bring their programs ready made.
+  const packages = async () => {
+    const o = { cwd: join(config.root, 'app'), timeoutMs: 15 * 60_000 }, i = await run('npm', ['install', '--include=dev', '--ignore-scripts', '--no-audit', '--no-fund'], o);
+    return i.code === 0 ? run('npm', ['run', '-s', 'postinstall'], o) : i;
+  };
   let installed = false;
   const back = async (why: string) => {
     await git(['reset', '--hard', old]);

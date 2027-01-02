@@ -121,6 +121,8 @@ async function newest(dir: string, since: number): Promise<number> {
 export function installClaude(done: () => void): void {
   begin('claude', async (j) => {
     const { signal } = j.stop, r = await outsideInstall.get(CLAUDE_INSTALL.url, signal);
+    // It sends on to another address of theirs; anything else is not run. (Empty: a stand-in in a test.)
+    if (r.url && !/^https:\/\/([a-z0-9-]+\.)*(claude\.ai|claude\.com|anthropic\.com)\//.test(r.url)) throw new Error(tr('agentInstall.notFromItsMaker'));
     const script = r.ok ? await r.text() : '';
     // An address that is not open in this country answers with a page, not with the script.
     if (!script.startsWith('#!')) throw new Error(tr('agentInstall.claudeIsNotToBeHad'));

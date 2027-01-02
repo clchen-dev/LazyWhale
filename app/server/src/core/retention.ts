@@ -58,7 +58,7 @@ export function pruneSessionFiles(at = Date.now(), dir = join(config.dataDir, 's
   const state = new Map(rows.map((x) => [x.id, x.state]));
   let n = 0;
   for (const f of readdirSync(dir)) {
-    const m = /^([0-9a-f-]{36})\.(zsh|run\.zsh|box\.sb|err|state|role|agent|prompt)$/.exec(f);
+    const m = /^([0-9a-f-]{36})\.(zsh|run\.zsh|inner\.sh|box\.sb|agent\.sb|err|state|role|agent|prompt)$/.exec(f);
     if (!m) continue;
     const file = join(dir, f);
     const known = state.has(m[1]!);

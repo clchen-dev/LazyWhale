@@ -17,7 +17,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { connect as dial, type AddressInfo } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
@@ -227,10 +227,12 @@ try {
   const offered = (asked[0]!.body.tools as { function: { name: string } }[]).map((d) => d.function.name).sort();
   assert.deepEqual(offered.filter((d) => !d.startsWith('lazywhale_')), ['edit', 'glob', 'grep', 'opencode_worktree_remove', 'read', 'write'], 'no shell of its own, no web');
   assert.ok(offered.includes('lazywhale_run') && offered.includes('lazywhale_run_outside'));
-  const run = readFileSync(x.scriptOf(s.id), 'utf8');
+  const run = readFileSync(x.innerOf(s.id), 'utf8');
   assert.match(run, /"action":"provider\.use","resource":"\*","effect":"deny"\},\{"action":"provider\.use","resource":"opencode-go","effect":"allow"/, 'the subscription only');
 
   const pass = Object.values(P.boxSpec(s.id, true).headers)[0]!;
+  // What `ps` shows to other accounts is the command in this script: no pass, nothing of its environment.
+  assert.ok(run.includes(pass)); assert.ok(!readFileSync(x.scriptOf(s.id), 'utf8').includes(pass)); assert.equal(statSync(x.innerOf(s.id)).mode & 0o777, 0o600);
   const connect = (target: string, word?: string) => new Promise<number>((ok, no) => {
     const c = dial(own, '127.0.0.1', () => { c.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n${word === undefined ? '' : `Proxy-Authorization: Basic ${Buffer.from(`lazywhale:${word}`).toString('base64')}\r\n`}\r\n`); });
     c.once('data', (d) => { c.destroy(); ok(Number(/^HTTP\/1\.1 (\d+)/.exec(String(d))?.[1])); });

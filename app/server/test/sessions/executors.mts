@@ -18,7 +18,7 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -362,7 +362,7 @@ exit $code
   await idle();
   await tasks.teardown(t.id, { force: true });
   assert.ok(pruneSessionFiles(Date.now() + 40 * 86400_000) > 0);
-  assert.ok(!existsSync(x.scriptOf(s.id)), 'its script is gone with the task');
+  assert.deepEqual(readdirSync(join(config.dataDir, 'sessions')).filter((f) => f.startsWith(s.id)), [], 'its scripts and sandbox rules are gone with the task');
   await runRetention(Date.now() + 4000 * 86400_000);
   assert.equal(talk()[0]!.text, 'hello there', 'its conversation stays, however long ago it was');
   assert.equal(keptFor(t.id)?.count, 1, 'and is written out as a file');

@@ -14,10 +14,20 @@ PART=$MODEL_DIR.part
 MODEL_URL=https://huggingface.co/mlx-community/Qwen3-ASR-1.7B-8bit/resolve/a8379a2e2f9e313c9292cdf1af4055ab56d50d55
 SHA256=bf304b009cc7eca79283056f787b44c952d24ac22cec787b39732bba3c23c13c
 SIZE=2463307541
-SMALL_FILES="config.json generation_config.json preprocessor_config.json tokenizer_config.json chat_template.json vocab.json merges.txt model.safetensors.index.json"
+SMALL_SUMS="1b76b3b6c655fc54595da025f7a96474ad9fa86363303fbdd61a7d8483ccfaf7  config.json
+1da527824d81e07118facff437e03f2e24a23311e3bdeb2368973fe77e5f275c  generation_config.json
+45e120a4eda2c20c5d7f2ea9354e63536bf35e27aa573fb7cdf78017b378770d  preprocessor_config.json
+4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c  tokenizer_config.json
+75a8cfca24f00de72d796fbfed6858fc9614ef3dabd8696684cc3bc03a9c58ff  chat_template.json
+ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910  vocab.json
+8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5  merges.txt
+0a5d0ec11188602242ff81a9969883d0fdeb98cd5d85cd1413089d897c201af5  model.safetensors.index.json"
 UV_URL=https://github.com/astral-sh/uv/releases/download/0.14.0/uv-aarch64-apple-darwin.tar.gz
 UV_SHA256=9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1
 REQUIREMENTS=$ROOT/plugins/voice/src/qwen-requirements.txt
+
+# An address of this Mac is a test's (plugins/voice/test/voiceinstall.mts); everything else is https, also where it is sent on to.
+case "$MODEL_URL" in http://127.0.0.1:*) ONLY_HTTPS= ;; *) ONLY_HTTPS="--proto =https" ;; esac
 
 die() { echo "$1" >&2; exit 1; }
 sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
@@ -32,7 +42,7 @@ get() {
   done
   fetch "$@"
 }
-fetch() { curl -fsSL --connect-timeout 30 --speed-limit 1000 --speed-time 60 "$@"; }
+fetch() { curl -fsSL $ONLY_HTTPS --connect-timeout 30 --speed-limit 1000 --speed-time 60 "$@"; }
 
 [ "$(uname -m)" = arm64 ] || die "Qwen3-ASR runs on Apple silicon only"
 mkdir -p "$DATA/models"
@@ -88,7 +98,8 @@ if [ -z "$have" ]; then
   # Into a folder beside it first, so a download that stops half-way never looks installed; the next run goes on from
   # where it stopped.
   mkdir -p "$PART"
-  for f in $SMALL_FILES; do get -o "$PART/$f" "$MODEL_URL/$f"; done
+  for f in $(echo "$SMALL_SUMS" | cut -d' ' -f3); do get -o "$PART/$f" "$MODEL_URL/$f"; done
+  (cd "$PART" && echo "$SMALL_SUMS" | shasum -a 256 -c --status) || { rm -rf "$PART"; die "The model's settings did not have the expected checksums, so they were removed; run this again"; }
   BIG=$PART/model.safetensors
   # A complete file is not asked for again: the server refuses to go on after its end.
   if [ "$(size "$BIG")" -lt "$SIZE" ]; then get -C - -o "$BIG" "$MODEL_URL/model.safetensors"; fi

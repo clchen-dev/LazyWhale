@@ -952,6 +952,8 @@ export interface ToolDraft {
   /** The keys it names, with the value when the pasted text had one. */
   keys: (ToolKey & { value?: string })[];
 }
+/** The keys that end up in the program's command line, where every account on this Mac can read them while it runs. */
+export const keysInCommand = (d: ToolDraft): string[] => (d.kind === 'stdio' ? d.keys.map((k) => k.name).filter((n) => [d.command ?? '', ...(d.args ?? [])].some((a) => a.includes(`\${${n}}`))) : []);
 /** One tool of an added server, as the page shows it. */
 export interface AddedTool {
   name: string;

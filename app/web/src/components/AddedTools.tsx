@@ -2,7 +2,7 @@
 // JSON. Pasting only reads it; nothing starts before the button that says so. A key is typed in once and never shown.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { LIVE_STATES, type AddedServer, type ToolDraft, type ToolKey, type ToolSignIn } from '@ws/shared';
+import { LIVE_STATES, keysInCommand, type AddedServer, type ToolDraft, type ToolKey, type ToolSignIn } from '@ws/shared';
 import { ApiError, api, errorText } from '../api';
 import { tr } from '../lib/i18n';
 import { confirmed } from '../lib/confirmed';
@@ -65,6 +65,7 @@ function Draft({ from, onAdded }: { from: ToolDraft; onAdded: (id: string) => vo
         ])}
       </div>
       {d.keys.length > 0 && <p className="dim small">{tr('addedTools.theseAreKeptIn')}</p>}
+      {keysInCommand(d).length > 0 && <p className="toolwarn">{tr('addedTools.otherAccountsCanSee', { keys: keysInCommand(d).join(tr('common.and')) })}</p>}
       {d.kind === 'stdio' && <p className="toolwarn">{tr('addedTools.thisCommandRunsSomeone')}</p>}
       {bad && <><p className="capp-test bad" role="alert" ref={inView}>{bad.text}</p>{bad.detail && <pre className="capp-raw">{bad.detail}</pre>}</>}
       {sign && <SignIn to={sign} onDone={onAdded} onFail={(text, detail) => { setSign(null); setBad({ text, detail }); }} />}

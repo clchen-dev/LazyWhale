@@ -46,7 +46,7 @@ git reset --hard $OLD >> $LOG 2>&1
 # When the new one changed the database's tables, the old one puts the copy from before back (core/migrations.ts).
 : > ${LOG:h}/update-undone
 # --include=dev: started by the server, this runs under NODE_ENV=production, which would remove tsx and the build tools.
-[[ $LOCK -ne 0 ]] && npm install --prefix app --include=dev --no-audit --no-fund >> $LOG 2>&1
+[[ $LOCK -ne 0 ]] && npm install --prefix app --include=dev --ignore-scripts --no-audit --no-fund >> $LOG 2>&1 && npm run --prefix app -s postinstall >> $LOG 2>&1
 # Beside the live page and swapped in: if even this build fails, the page the new commit built stays.
 scripts/build-page.sh >> $LOG 2>&1
 PID=0

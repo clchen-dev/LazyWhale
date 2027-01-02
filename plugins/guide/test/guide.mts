@@ -197,6 +197,12 @@ esac
   const a = await agent('claude');
   assert.deepEqual([a.state, a.plugin, a.canSignIn], ['install', null, true]); assert.match(a.command!, /^curl -fsSL https:\/\/claude\.ai\/install\.sh/);
   text('<html>not available in your region</html>'); G.guideInstall('claude'); assert.match((await over()).error!, /may not be offered in this country/);
+  // Sent on to somewhere else: not run. To another address of theirs: run.
+  let ran = 0; I.outsideInstall.claude = () => { ran++; return spawn('/bin/bash', ['-c', 'echo stop >&2; exit 3']); };
+  const from = (url: string) => { I.outsideInstall.get = async () => Object.defineProperty(new Response('#!/bin/bash\n'), 'url', { value: url }); };
+  for (const url of ['https://example.com/bootstrap.sh', 'http://claude.ai/install.sh', 'https://claude.ai.example.com/x', 'https://notclaude.ai/x']) { from(url); G.guideInstall('claude'); assert.match((await over()).error!, /own address/, url); }
+  assert.equal(ran, 0);
+  from('https://downloads.claude.ai/claude-code-releases/bootstrap.sh'); G.guideInstall('claude'); assert.match((await over()).error!, /stop/); assert.equal(ran, 1);
   I.outsideInstall.claude = (s) => { const p = spawn('/bin/bash', ['-s'], { stdio: ['pipe', 'pipe', 'pipe'], detached: true }); p.stdin.end(s); return p; };
   text('#!/bin/bash\necho "no room on the disk" >&2; exit 3\n'); G.guideInstall('claude'); assert.match((await over()).error!, /no room on the disk/);
   text(`#!/bin/bash\ncat > '${FAKE}' <<'X'\n${CLAUDE}X\nchmod +x '${FAKE}'\n`); G.guideInstall('claude'); assert.equal((await over()).error, null);

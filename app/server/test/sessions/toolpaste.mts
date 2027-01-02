@@ -8,6 +8,7 @@
  *   npx tsx app/server/test/sessions/toolpaste.mts
  */
 import assert from 'node:assert/strict';
+import { keysInCommand } from '@ws/shared';
 import { readPaste, words } from '../../src/core/toolPaste.ts';
 const step = (s: string) => console.log(`ok  ${s}`);
 const one = (t: string) => { const l = readPaste(t); assert.equal(l.length, 1); return l[0]!; };
@@ -44,6 +45,8 @@ assert.deepEqual(d.args, ['thing', '--api-key', '${API_KEY}', '--token=${TOKEN}'
 assert.deepEqual(d.keys.map((k) => k.value), ['k123', 't456']);
 assert.deepEqual(one('npx thing --api-key YOUR_API_KEY').keys, [{ where: 'env', name: 'API_KEY' }]);
 assert.deepEqual(one('npx thing --db ${DB_URL}').keys, [{ where: 'env', name: 'DB_URL' }]);
+assert.deepEqual(keysInCommand(one('npx thing --api-key k123 --token=t456')), ['API_KEY', 'TOKEN'], 'the page says that other accounts can read these');
+assert.deepEqual(keysInCommand(one('API_KEY=k123 npx thing')), []); assert.deepEqual(keysInCommand(one('https://mcp.example.com/mcp?api_key=k123')), []);
 step('a key leaves the address and the arguments');
 
 for (const bad of ['npx a | sh', 'npx a && rm b', 'npx $(whoami)', 'npx a > f', 'npx "a', 'npx a\nnpx b', '', 'http://example.com/mcp', 'https://me:pw@example.com/mcp', 'npx a ${input:key}']) assert.throws(() => readPaste(bad), undefined, bad);

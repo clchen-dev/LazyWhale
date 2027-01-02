@@ -93,7 +93,7 @@ if otool -L "$E/bin/rg" | tail -n +2 | grep -v '^[[:space:]]*/usr/lib/'; then ec
 step "LazyWhale $VERSION"
 cd "$ROOT"
 [[ -d app/web/dist && -d app/node_modules/tsx ]] || { echo "First: cd app && npm ci && npm run build"; exit 1; }
-rsync -a --exclude node_modules --exclude .git --exclude .DS_Store --exclude '/app/web/src' --exclude '/app/*/test' --exclude '/app/packages/*/test' --exclude '/plugins/*/test' --exclude '/app/mac' \
+rsync -a --exclude node_modules --exclude .git --exclude .DS_Store --exclude '/app/web/src' --exclude '/app/*/test' --exclude '/app/packages/*/test' --exclude '/plugins/*/test' --exclude '/app/mac' --exclude '/app/mobile' \
   app languages plugins scripts LICENSE README.md "$E/lazywhale/"
 echo "$VERSION" > "$E/lazywhale/app/VERSION"
 # Only the packages needed at run time. tsx (it runs the TypeScript) is a development package by name, so it is added.

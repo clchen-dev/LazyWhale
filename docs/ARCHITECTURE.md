@@ -61,6 +61,24 @@ the README, `AGENTS.md` and the licence, which GitHub recognises only there.
 | `docs/` | `INSTALL.md` and `INSTALL.zh.md` (setup, per agent), `INSTALL-FOR-AGENTS.md` (the page a person hands to their agent), `AFTER-INSTALL.md` (apps, voice, settings), `MAC-APP.md` (the Mac app and how it is built), `ARCHITECTURE.md` (this map), `THEMES.md` (UI styles), `PETS.md` (pets). |
 | `app/lazywhale.config.example.json` | Every config key with an example. The real `lazywhale.config.json` is git-ignored. |
 
+### One repository, several clients
+
+The Mac app, the page and the server stay where they are. A phone app, when there is one, gets a folder of its own,
+`app/mobile/`; today a phone uses the page (`app/web/src/phone/`), and `plugins/mobile/` is only the switch for that.
+
+| Shared by every client | A client's own |
+|------------------------|----------------|
+| `app/shared/` (types, states, words), `app/packages/*-contract`, `app/packages/language`, `languages/`, `app/themes/*/theme.json`, the server's `/api` and its live events | Its screens, the permissions it asks for, its build files and lock file, its workflow, its signing |
+
+- Shared code imports neither Node nor a browser; `app/server/test/system/sharedcode.mts` checks it.
+- A client is not in the npm workspace list unless it is an npm package, and its native build never runs in `scripts/ci.sh`.
+  `scripts/mac-app.sh` leaves `app/mobile/` out of the Mac app.
+- Plugins stay in `plugins/`. They run beside the server, on the Mac; a client shows what they offer and never loads them.
+- Signing keys belong to a client's own GitHub environment. `release` is the Mac app's.
+- `mac-app.yml` runs on every merge, with no path filter: the Mac app holds the server, the page, the plugins and the
+  languages, so nearly every change is in it. Once `app/mobile/` exists, a merge that touches only that folder or `docs/`
+  can skip it (`paths-ignore`).
+
 ## Server modules
 
 Grouped by concern. "Go here when" says which file to open for a kind of change.

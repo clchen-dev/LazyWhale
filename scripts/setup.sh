@@ -201,12 +201,15 @@ yes_no 'Go on?' '继续吗？' || { info 'Nothing was changed.' '未做任何更
 
 # Without Homebrew, which wants the Mac's password: the same programs from conda-forge, in a folder of LazyWhale's own.
 own_tools() { # packages
-  local arch f from do=create
-  case $(uname -m) in arm64) arch=osx-arm64 ;; *) arch=osx-64 ;; esac
-  from=https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-$arch
+  local arch sum f do=create
+  # One version with its checksums here: a sum from the same place as the download would only tell that it arrived whole.
+  case $(uname -m) in
+    arm64) arch=osx-arm64 sum=488515013ecdeb3756bb81439a58d612866abecd0b3f3bbbc69de5e31a04efff ;;
+    *) arch=osx-64 sum=0d6a447ffb45a422089b10da0ee284a975e3c511e8445d561ce527626c542324 ;;
+  esac
   step "Installing $* in $TOOLS" "正在安装 $*，位置：$TOOLS"
   f=$(mktemp -d "${TMPDIR:-/tmp}/lazywhale-tools.XXXXXX") || die 'No temporary folder could be made.' '无法创建临时文件夹。'
-  if ! curl -fsSL "$from" -o "$f/mm" || [ "$(shasum -a 256 "$f/mm" | cut -d' ' -f1)" != "$(curl -fsSL "$from.sha256" | cut -d' ' -f1)" ]; then
+  if ! curl -fsSL --proto '=https' "https://github.com/mamba-org/micromamba-releases/releases/download/2.10.0-1/micromamba-$arch" -o "$f/mm" || [ "$(shasum -a 256 "$f/mm" | cut -d' ' -f1)" != "$sum" ]; then
     die 'The download failed. Check the connection, then run this again.' '下载失败。请检查网络后重新运行。'
   fi
   chmod +x "$f/mm"; [ -d "$TOOLS/env/conda-meta" ] && do=install
@@ -291,7 +294,7 @@ not_in() { # the command for Terminal
 if [ -n "$WANT_CLAUDE" ]; then
   if [ -z "$CLAUDE" ]; then
     step 'Installing Claude Code' '正在安装 Claude Code'
-    F=$(mktemp) && curl -fsSL https://claude.ai/install.sh -o "$F" && bash "$F"
+    F=$(mktemp) && curl -fsSL --proto '=https' https://claude.ai/install.sh -o "$F" && bash "$F"
     paths
     [ -n "$CLAUDE" ] || die 'Claude Code was not installed; see above. Its own guide: https://code.claude.com/docs/en/setup' 'Claude Code 安装失败，原因见上。官方说明：https://code.claude.com/docs/en/setup'
   fi

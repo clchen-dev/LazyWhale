@@ -69,6 +69,12 @@ cannot read what a commit, a push or a sent file holds, the call waits as a card
 | The gate's tests (`app/server/test/gate`) | Held and allowed calls, through the real hook | Ways out nobody thought of | "/ci" on every pull request |
 
 Packages are installed from a lock file with checksums, and a new version only when it has been out for a week (`app/.npmrc`).
+Programs that LazyWhale or its setup script fetches have a fixed version and a checksum. Two do not: Claude Code comes
+through Anthropic's own installer, which LazyWhale runs only from an address of Anthropic's, and Homebrew's packages come as
+Homebrew checks them.
+
+A tool you add runs with the command you pasted. A key inside that command can be read by other accounts on this Mac while the
+tool runs; the page says so and how to avoid it.
 
 ## Reporting a problem
 
