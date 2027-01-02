@@ -5,6 +5,7 @@
  * 2. Apple's no ends with 1, its log is shown either way, and a ticket is put on only when every file is accepted.
  * 3. The repeat workflow runs the newest run again only when that very attempt ended waiting for Apple.
  * 4. The release step publishes a version once, clears its own half-made draft, and leaves another build's version alone.
+ * 5. A run on another branch is a trial: it never reaches the release job, and its own job may not write to the repository.
  *
  *   npx tsx app/server/test/system/macrelease.mts
  */
@@ -77,4 +78,11 @@ for (const other of ['false bbb', 'true bbb']) { r = go(other); assert.equal(r.c
 // A release needs the checks, both builds and, with an account, Apple's yes.
 assert.deepEqual(jobs.release.needs, ['plan', 'checks', 'build', 'notarize']); assert.match(jobs.release.if, /needs\.notarize\.result == 'success'/);
 assert.ok(existsSync(join(root, 'scripts/mac-verify.sh')));
+
+// 5.
+assert.match(jobs.release.if, /github\.ref == 'refs\/heads\/main' &&/); assert.equal(jobs.trial.if, "github.ref != 'refs/heads/main'");
+assert.equal(flow('mac-app.yml').permissions.contents, 'read'); assert.equal(jobs.trial.permissions, undefined);
+assert.ok(!JSON.stringify(jobs.trial).includes('gh release'));
+const plan = (GITHUB_REF: string) => { const o = join(T, 'plan'); writeFileSync(o, ''); const x = bash(jobs.plan.steps[0].run, { GITHUB_REF, GITHUB_OUTPUT: o, GH_REPO: 'o/r', RUN: '7', WAITED: '', HAS: '' }); assert.equal(x.code, 0, x.out); return readFileSync(o, 'utf8').trim(); };
+assert.match(plan('refs/heads/first-version'), /^version=\d{8}\.1007$/);
 console.log('ok');
