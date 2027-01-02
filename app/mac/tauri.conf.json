@@ -6,6 +6,6 @@
   "app": { "withGlobalTauri": true, "windows": [] },
   "bundle": {
     "active": true, "targets": ["app"], "icon": ["icons/icon.icns"],
-    "macOS": { "signingIdentity": "-", "minimumSystemVersion": "13.0", "infoPlist": "Extra.plist", "hardenedRuntime": false }
+    "macOS": { "signingIdentity": "-", "minimumSystemVersion": "13.5", "infoPlist": "Extra.plist", "hardenedRuntime": false }
   }
 }

@@ -5,7 +5,7 @@ tested; the [usual install](INSTALL.md) stays the recommended one.
 
 ## Install
 
-1. Download the `.dmg` of the release marked **Latest** from [Releases](https://github.com/clchen-dev/LazyWhale/releases) (a **Pre-release** is a test version): `macos-arm64` for a Mac with an Apple chip, `macos-x64` for Intel. macOS 13 or newer.
+1. Download the `.dmg` of the release marked **Latest** from [Releases](https://github.com/clchen-dev/LazyWhale/releases) (a **Pre-release** is a test version): `macos-arm64` for a Mac with an Apple chip, `macos-x64` for Intel. macOS 13.5 or newer.
 2. Open it and drag LazyWhale onto Applications.
 3. Open LazyWhale. macOS stops it, because it is not signed with an Apple developer account. Close the message, then press
    **Open Anyway** in System Settings → Privacy & Security.

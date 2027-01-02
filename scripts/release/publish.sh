@@ -15,7 +15,7 @@ fi
 SIGNED=$(node scripts/sign-release.mjs sign "$VERSION" "$OUT"); unset UPDATE_SIGNING_KEY
 NOTES=$(mktemp); trap 'rm -f "$NOTES"' EXIT
 cat > "$NOTES" <<'TEXT'
-**Install:** download the `.dmg` for your Mac, open it and drag LazyWhale onto Applications. Needs macOS 13 or newer.
+**Install:** download the `.dmg` for your Mac, open it and drag LazyWhale onto Applications. Needs macOS 13.5 or newer.
 
 - `macos-arm64`: Apple chip (M1 and newer)
 - `macos-x64`: Intel
