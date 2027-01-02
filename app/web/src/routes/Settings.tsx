@@ -7,7 +7,7 @@ import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from 'rea
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AllowedBrowser, PluginInfo, ReleaseNote, Settings } from '@ws/shared';
-import type { VoiceStatus } from '@ws/shared';
+import { ENGINE_NAMES, type VoiceChoice, type VoiceEngine, type VoiceStatus } from '@ws/shared';
 import { api, errorText, recordingUrl } from '../api';
 import { usePluginState, useSnapshot } from '../queries';
 import { withBase } from '../lib/base';
@@ -193,47 +193,46 @@ function Pets() {
   );
 }
 
-const ENGINE = { whisper: 'Whisper', qwen: 'Qwen3-ASR' } as const;
+/** What each recognizer is good at, in plain words; the numbers behind it are in docs/ARCHITECTURE.md. */
+const ENGINE_WORDS: Record<VoiceEngine, () => string> = {
+  tiny: () => tr('settings.comesWithLazywhale'), xasr: () => tr('settings.hearsMuchBetterThan'), qwen: () => tr('settings.asGoodAsX'), whisper: () => tr('settings.theWhisperYouInstalled'),
+};
 
-/** Which recognizer listens: Qwen3-ASR (the default) with Whisper as its fallback, or Whisper alone; and how the download of the first one goes. */
-function VoiceEngineRow({ v }: { v: VoiceStatus }) {
+/** The speech recognizers this Mac can run: what each is good at, which one is in use, and getting the others. Until a download is done another one does the recordings. */
+function VoiceModels({ v }: { v: VoiceStatus }) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
-  const { supported, missing, canInstall, install } = v.qwen;
   const act = async (f: () => Promise<unknown>) => {
     setBusy(true);
     try { await f(); await qc.invalidateQueries({ queryKey: ['plugin', 'lazywhale.voice', 'status'] }); } catch (e) { toast(errorText(e), true); } finally { setBusy(false); }
   };
-  const running = install.state === 'running';
-  const state = !supported ? tr('settings.thisMacCannotRun')
-    : !missing.length ? null
-    : running ? tr('settings.downloadingQwen3AsrYes', { percent: install.percent, hasReady: !!v.ready })
-    : install.state === 'failed' ? tr('settings.theQwen3AsrDownload', { error: install.error })
-    : canInstall && v.engine === 'whisper' ? tr('settings.qwen3AsrIsNot')
-    : canInstall ? tr('settings.qwen3AsrIsNotDownloaded')
-    : tr('settings.qwen3AsrIsNotInstalled', { missing: missing.join(tr('common.and')) });
-  return (
-    <Row label={tr('settings.recognizer')} hint={<>{tr('settings.qwen3AsrIsFaster')}
-      {state && <> <b>{state}</b></>}
-      {supported && canInstall && missing.length > 0 && !running && <> <button type="button" className="btn sm" disabled={busy} onClick={() => void act(api.voiceInstallQwen)}>{install.state === 'failed' ? tr('common.tryAgain') : tr('settings.downloadNow')}</button></>}</>}>
-      <span className="seg" role="group" aria-label={tr('settings.recognizer')}>
-        {(['qwen', 'whisper'] as const).map((k) => (
-          <button key={k} type="button" aria-pressed={v.engine === k} disabled={busy || (k === 'qwen' && !supported)} onClick={() => void act(() => api.setSettings({ voiceEngine: k }))}>{ENGINE[k]}</button>
-        ))}
-      </span>
-    </Row>
-  );
+  const use = (voiceEngine: VoiceChoice) => void act(() => api.setSettings({ voiceEngine }));
+  // Whisper is installed by hand: without it there is nothing to pick.
+  return v.models.filter((m) => m.id !== 'whisper' || m.ready || v.engine === 'whisper').map((m) => {
+    const on = v.engine === m.id, { state, percent, error } = m.install, name = ENGINE_NAMES[m.id];
+    return (
+      <Row key={m.id} label={<>{name}{m.id === 'tiny' && <> <span className="chip off">{tr('settings.builtIn')}</span></>}</>} hint={<>{ENGINE_WORDS[m.id]()}
+        {!m.ready && !m.canInstall && <> <b>{tr('settings.missing')}{m.missing.join(tr('common.and'))}</b></>}
+        {state === 'failed' && <> <b>{tr('settings.theDownloadFailed', { error })}</b></>}
+        {on && !m.ready && v.ready && <> {tr('settings.untilItIsHere')}</>}
+        {state === 'running' && <div className="meter-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-label={tr('settings.downloadOf', { name })}><i style={{ width: `${percent}%` }} /></div>}</>}>
+        {state === 'running' ? <><span className="dim small">{percent}%</span><button type="button" className="btn sm" disabled={busy} onClick={() => use('auto')}>{tr('common.stop')}</button></>
+          : m.ready ? (on ? <span className="chip work">{tr('common.inUse')}</span> : <button type="button" className="btn sm" disabled={busy} onClick={() => use(m.id)}>{tr('settings.useThisOne')}</button>)
+          : m.canInstall && <button type="button" className="btn sm" disabled={busy} onClick={() => (on ? void act(api.voiceInstall) : use(m.id))}>{state === 'failed' ? tr('common.tryAgain') : tr('settings.downloadAndUse', { size: m.size })}</button>}
+      </Row>
+    );
+  });
 }
 
 function Voice() {
-  const v = useQuery({ queryKey: ['plugin', 'lazywhale.voice', 'status'], queryFn: api.voiceStatus, staleTime: 60_000, refetchInterval: (q) => (q.state.data?.qwen.install.state === 'running' ? 2000 : false) }).data;
+  const v = useQuery({ queryKey: ['plugin', 'lazywhale.voice', 'status'], queryFn: api.voiceStatus, staleTime: 60_000, refetchInterval: (q) => (q.state.data?.models.some((m) => m.install.state === 'running') ? 2000 : false) }).data;
   if (!v) return <p className="dim small">{tr('common.loading2')}</p>;
   return (
     <>
       <Row label={tr('common.status')} hint={!v.enabled ? <InConfig keyName="voice.enabled" /> : v.ready ? tr('settings.recordingsBecomeTextOn') : v.downloads ? tr('settings.theModelIsNot') : <>{tr('settings.missing')}{v.missing.join(tr('common.semicolon'))}{tr('settings.seeDocsInstallMd')}</>}>
         <span className={`chip ${!v.enabled ? 'off' : v.ready ? 'ok' : v.downloads ? 'you' : 'bad'}`}>{!v.enabled ? tr('common.off') : v.ready ? tr('settings.ready') : v.downloads ? tr('settings.notDownloaded') : tr('settings.notReady')}</span>
       </Row>
-      <VoiceEngineRow v={v} />
+      <VoiceModels v={v} />
       <Row label={tr('common.holdToTalk')} hint={tr('settings.holdItToTalk')}>
         <TalkKey /><Link to="/settings/$section" params={{ section: 'shortcuts' }} className="linky small">{tr('settings.change')}</Link>
       </Row>
@@ -271,7 +270,7 @@ function RecentRecordings() {
             return (
               <li key={r.id} className={r.error && !text ? 'failed' : ''}>
                 <div className="rec-h">
-                  <span className="dim small">{fmtTime(r.at)}{r.task ? ` · ${taskWords(r.task)}` : ''}{r.tries > 1 ? tr('settings.tries', { tries: r.tries }) : ''}{r.engine ? ` · ${ENGINE[r.engine]}` : ''}{r.fallback ? tr('settings.text', { fallback: r.fallback }) : ''}{r.engine && r.ms != null ? ` · ${(r.ms / 1000).toFixed(1)} s` : ''}</span>
+                  <span className="dim small">{fmtTime(r.at)}{r.task ? ` · ${taskWords(r.task)}` : ''}{r.tries > 1 ? tr('settings.tries', { tries: r.tries }) : ''}{r.engine ? ` · ${ENGINE_NAMES[r.engine]}` : ''}{r.fallback ? tr('settings.text', { fallback: r.fallback }) : ''}{r.engine && r.ms != null ? ` · ${(r.ms / 1000).toFixed(1)} s` : ''}</span>
                   <span className="grow" />
                   {text && <button type="button" className="btn sm quiet" onClick={() => void copyText(text).then(() => toast(tr('common.copied')))}>{tr('common.copy')}</button>}
                   <button type="button" className="btn sm" disabled={busy === r.id} onClick={() => void again(r.id)}>{busy === r.id ? tr('common.recognizing') : tr('settings.recognizeAgain')}</button>

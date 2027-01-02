@@ -4,6 +4,7 @@ app/web/dist.*/
 data/
 *.log
 .DS_Store
+plugins/voice/small/built/
 .env
 
 # Your setup (company, accounts, paths): never committed

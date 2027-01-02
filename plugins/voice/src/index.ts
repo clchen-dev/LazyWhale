@@ -1,12 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { definePlugin, PluginError, type FileIn } from '@lazywhale/plugin-sdk';
-import type { DictEntry, VoiceEngine } from '@lazywhale/voice-contract';
+import type { DictEntry, VoiceChoice } from '@lazywhale/voice-contract';
 import { tr, onTask, use } from './host.ts';
 import * as voice from './voice.ts';
 import * as dict from './voiceDict.ts';
 import * as rec from './voiceRecordings.ts';
-import { releaseQwen, stopQwen } from './qwen.ts';
-import { installQwen, qwenInstall, stopInstall } from './qwenInstall.ts';
+import { stopQwen } from './qwen.ts';
 
 type Args = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -23,15 +22,14 @@ export default definePlugin({
     on('status', () => voice.tellHealth());
     voice.tellHealth();
     // A recording started: the recognizer loads its model while you talk, or LazyWhale starts to download it.
-    on('warm', () => { voice.warmUp(); return { ok: true, install: qwenInstall() }; });
-    // Download Qwen3-ASR now (Settings), also right after a failure.
-    on('installQwen', () => { installQwen(true); return qwenInstall(); });
-    // Picked in Settings: get it now, not at the next recording. Whisper picked: no download, and its memory back.
-    let engine = ctx.settings.get<VoiceEngine>('voiceEngine');
+    on('warm', () => { voice.warmUp(); return { ok: true, install: voice.installNow() }; });
+    // Download the recognizer in use now (Settings), also right after a failure.
+    on('install', () => { voice.installInUse(); return voice.installNow(); });
+    let engine = ctx.settings.get<VoiceChoice>('voiceEngine');
     ctx.on('settings', () => {
       const before = engine;
-      engine = ctx.settings.get<VoiceEngine>('voiceEngine');
-      if (before !== engine) { if (engine === 'qwen') installQwen(true); else { stopInstall(); releaseQwen(); } }
+      engine = ctx.settings.get<VoiceChoice>('voiceEngine');
+      if (before !== engine) voice.picked(engine);
       voice.tellHealth();
     });
 
@@ -74,5 +72,5 @@ export default definePlugin({
     on<Args>('edited', (a) => voice.noteEdited(str(a.id), str(a.text), str(a.shown) || undefined));
     on<Args>('retry', async (a, { signal }) => voice.retranscribe(str(a.id), await onTask(a.task), signal).catch(naming));
   },
-  deactivate() { stopQwen(); stopInstall(); },
+  deactivate() { stopQwen(); voice.stopInstalls(); },
 });

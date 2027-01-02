@@ -1,14 +1,18 @@
-import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import type { DictEntry, VoiceEngine, VoiceHeard, VoiceRecording, VoiceStatus, VoiceTarget } from '@lazywhale/voice-contract';
+import { ENGINE_NAMES, type DictEntry, type ModelInstall, type VoiceChoice, type VoiceEngine, type VoiceHeard, type VoiceRecording, type VoiceStatus, type VoiceTarget } from '@lazywhale/voice-contract';
 import { cfg, chinese, ctx, dataDir, spoken, tr, onTask, type On } from './host.ts';
 import { run } from './run.ts';
 import { dictHints, hotTerms, learnFromEdit, pinnedTerms, promptTerms, tokensOf } from './voiceDict.ts';
-import { echoes, qwenContext, qwenHear, qwenMissing, qwenTerms, stopQwen, ticketKeys, warmQwen } from './qwen.ts';
-import { canInstallQwen, installQwen, qwenInstall, qwenSupported } from './qwenInstall.ts';
+import { echoes, qwenContext, qwenHear, qwenMissing, qwenTerms, releaseQwen, stopQwen, ticketKeys, warmQwen } from './qwen.ts';
+import type { Installer } from './modelInstall.ts';
+import { qwenInstaller, qwenSupported } from './qwenInstall.ts';
+import { smallHear, smallReady } from './small.ts';
 import { forgetIfNotKept, noteRecording, recordingFile, saveRecording } from './voiceRecordings.ts';
+import { pieces, RATE, readWav, writeWav } from './wav.ts';
+import { xasrHear, xasrInstaller, xasrMissing, xasrSupported } from './xasr.ts';
 
 /** The model before large-v3 q5_0 became the default: used while the default is not downloaded (docs/INSTALL.md). */
 const turbo = () => join(dataDir(), 'models', 'ggml-large-v3-turbo.bin');
@@ -17,18 +21,48 @@ export const modelInUse = () => (cfg().modelChosen || existsSync(cfg().model) ||
 
 /*
  * Voice input: the mic on the chat and reply boxes, the action card's edit box, and the terminal tab. Claude takes no audio, so it is two steps:
- *  1. transcribe: the page's recording → ffmpeg (16 kHz mono wav) → Qwen3-ASR (qwen.ts), with whisper.cpp (`whisper-cli`)
- *     as its fallback, or whisper.cpp alone when that is picked in Settings. Both run on the Mac's GPU. The audio never leaves this Mac. The recording is kept (the newest voice.keep, voiceRecordings.ts) so a failed
- *     run can be done again; the converted wav is deleted at once.
+ *  1. transcribe: the page's recording (16 kHz mono wav; ffmpeg makes one of anything else) → the recognizer picked in
+ *     Settings: TinyASR, which comes with LazyWhale (small.ts), X-ASR (xasr.ts) or Qwen3-ASR (qwen.ts), which it downloads, or
+ *     whisper.cpp (`whisper-cli`). When that one is not there yet or fails, another one on this Mac does it. The audio never leaves this Mac. The recording is kept (the newest voice.keep, voiceRecordings.ts) so a failed
+ *     run can be done again; what was made from it is deleted at once.
  *  2. polish, when it is on in Settings (it is off by default): one short question to the model (`voice.polishModel`) fixes what the recognizer misheard ("cloud" for
  *     Claude, "MOS" for LazyWhale), drops filler words and keeps the meaning, with the open task as context.
  * The page shows the raw text as soon as step 1 is done and lets the user insert it without waiting for step 2.
  */
 
 const dir = () => join(dataDir(), 'voice');
+const tempWav = () => join(dir(), `${randomBytes(6).toString('hex')}.wav`);
 
-/** The recognizer picked in Settings; whisper on a Mac that cannot run the other one. */
-const engineInUse = (): VoiceEngine => (qwenSupported() ? ctx.settings.get<VoiceEngine>('voiceEngine') : 'whisper');
+/** One recognizer. `size`: of what LazyWhale downloads for it. `hear` may throw: then another one is asked. */
+interface Engine { can: () => boolean; missing: () => string[]; installer?: Installer; size?: string; hear: (wav: string, task: On | null, signal?: AbortSignal) => Promise<string> }
+const ENGINES: Record<VoiceEngine, Engine> = {
+  tiny: { can: smallReady, missing: () => (smallReady() ? [] : ['scripts/voice-small.sh']), hear: hearWithSmall },
+  xasr: { can: xasrSupported, missing: xasrMissing, installer: xasrInstaller, size: '170 MB', hear: hearWithXasr },
+  qwen: { can: qwenSupported, missing: qwenMissing, installer: qwenInstaller, size: '2.7 GB', hear: hearWithQwen },
+  whisper: { can: () => true, missing: whisperMissing, hear: hearWithWhisper },
+};
+const IDS = Object.keys(ENGINES) as VoiceEngine[];
+const isReady = (e: VoiceEngine) => ENGINES[e].can() && !ENGINES[e].missing().length;
+
+/** The recognizer picked in Settings. Nothing picked, or one this Mac cannot run: the best one that is here, or else the best LazyWhale can get. */
+function engineInUse(): VoiceEngine {
+  const picked = ctx.settings.get<VoiceChoice>('voiceEngine');
+  if (picked !== 'auto' && ENGINES[picked].can()) return picked;
+  return (['qwen', 'xasr', 'whisper', 'tiny'] as const).find(isReady) ?? (['qwen', 'xasr'] as const).find((e) => ENGINES[e].installer!.can()) ?? 'whisper';
+}
+/** Who does a recording the one in use cannot do. Never Qwen3-ASR, whose model takes gigabytes of memory nobody asked for. */
+const standIn = (engine: VoiceEngine) => (['xasr', 'whisper', 'tiny'] as const).find((e) => e !== engine && isReady(e)) ?? null;
+/** How the download of the recognizer in use goes. */
+export const installNow = (): ModelInstall => ENGINES[engineInUse()].installer?.now() ?? { state: 'idle', percent: 0, error: null };
+/** Downloads the recognizer in use now, also right after a failure. */
+export const installInUse = () => ENGINES[engineInUse()].installer?.start(true);
+/** Another recognizer was picked: get it now, not at the next recording; stop the downloads of the others, and give Qwen3-ASR's memory back. */
+export function picked(to: VoiceChoice) {
+  for (const e of IDS) if (e !== to) ENGINES[e].installer?.stop();
+  if (to !== 'auto' && ENGINES[to].can()) ENGINES[to].installer?.start(true);
+  if (engineInUse() !== 'qwen') releaseQwen();
+}
+export const stopInstalls = () => { for (const e of IDS) ENGINES[e].installer?.stop(); };
 
 /** A program name resolves over PATH; a path must exist. */
 const found = (bin: string) => (isAbsolute(bin) ? existsSync(bin) : (process.env.PATH ?? '').split(':').some((d) => existsSync(join(d, bin))));
@@ -40,22 +74,18 @@ export function tellHealth(st = voiceStatus()) {
 }
 export function voiceStatus(): VoiceStatus {
   const v = cfg();
-  const missing: string[] = [];
-  if (!found(v.ffmpeg)) missing.push(tr('brewInstallFfmpeg', { ffmpeg: v.ffmpeg }));
   const model = modelInUse();
   const engine = engineInUse();
-  const qwen = { supported: qwenSupported(), missing: qwenMissing(), model: v.qwenModel, canInstall: canInstallQwen(), install: qwenInstall() };
-  const noWhisper = whisperMissing();
-  // One recognizer is enough. With neither, the one LazyWhale can download is what is missing, not the one you install by hand.
-  let downloads = false;
-  if (noWhisper.length && (engine !== 'qwen' || qwen.missing.length)) {
-    downloads = engine === 'qwen' && qwen.canInstall && !missing.length;
-    if (engine === 'qwen' && qwen.canInstall) missing.push(qwenState());
-    else missing.push(...noWhisper);
-  }
+  const ready = isReady(engine) || standIn(engine) !== null;
+  const downloads = !ready && !!ENGINES[engine].installer?.can();
+  const missing = ready ? [] : downloads ? [whyNot(engine)!] : ENGINES[engine].missing();
+  const models = IDS.filter((id) => ENGINES[id].can()).map((id) => {
+    const { missing: needs, installer, size } = ENGINES[id];
+    return { id, ready: !needs().length, missing: needs(), canInstall: !!installer?.can(), size: size ?? null, install: installer?.now() ?? { state: 'idle' as const, percent: 0, error: null } };
+  });
   // Still on turbo: say that the default model recognizes the team's words much better.
-  const better = !noWhisper.length && model !== v.model ? v.model : null;
-  return { enabled: v.enabled, ready: v.enabled && missing.length === 0, polish: ctx.settings.get<boolean>('polish'), missing, model, lang: spoken(), polishModel: v.polishModel, vad: existsSync(v.vadModel), better, downloads, engine, qwen };
+  const better = !whisperMissing().length && model !== v.model ? v.model : null;
+  return { enabled: v.enabled, ready: v.enabled && ready, polish: ctx.settings.get<boolean>('polish'), missing, model, lang: spoken(), polishModel: v.polishModel, vad: existsSync(v.vadModel), better, downloads, engine, models };
 }
 
 /** A recording being recognized when LazyWhale stopped left its plain copy behind: nothing uses it any more, and `voice.keep` does not know it. */
@@ -74,13 +104,15 @@ function whisperMissing(): string[] {
   return missing;
 }
 
-/** Why Qwen3-ASR cannot run yet, in a few words. */
-function qwenState(): string {
-  const { state, percent, error } = qwenInstall();
-  if (state === 'running') return tr('theQwen3AsrModel', { percent });
-  if (state === 'failed') return tr('theQwen3AsrDownload', { error });
-  if (canInstallQwen()) return tr('theQwen3AsrModelIs');
-  return tr('qwen3AsrIsNot', { qwenMissing: qwenMissing().join(tr('and')) });
+/** Why this recognizer cannot run yet, in a few words; null when it can. */
+function whyNot(engine: VoiceEngine): string | null {
+  const { missing, installer, size } = ENGINES[engine], name = ENGINE_NAMES[engine];
+  if (!missing().length) return null;
+  const { state, percent, error } = installer?.now() ?? { state: 'idle' as const, percent: 0, error: null };
+  if (state === 'running') return tr('modelDownloading', { name, percent });
+  if (state === 'failed') return tr('modelDownloadFailed', { name, error });
+  if (installer?.can()) return tr('modelNotDownloaded', { name, size });
+  return tr('modelNotInstalled', { name, missing: missing().join(tr('and')) });
 }
 
 /** Product words every recording may contain; the recognizer mostly gets them right, so they come last in its prompt. */
@@ -151,17 +183,52 @@ const projectKeys = (task: On | null) => [
  * that list back instead of listening, it listens once more without one. Empty when it heard no words.
  */
 async function hearWithQwen(wav: string, task: On | null, signal?: AbortSignal): Promise<string> {
-  if (qwenMissing().length) throw new Error(qwenState());
   const terms = qwenTerms(promptTerms(FIXED, about(task), 200));
   let text = (await qwenHear(wav, qwenContext(terms), { signal })).trim();
   if (echoes(text, terms)) text = (await qwenHear(wav, '', { signal })).trim();
   return ticketKeys(text, projectKeys(task));
 }
 
-/** A recording started: Qwen3-ASR, when it is the one in use, loads its model, or is downloaded when it is not there yet. */
+/** What a program of its own heard in what is made of the recording: each part is a file while it runs. */
+async function withParts(parts: Buffer[], hear: (files: string[]) => Promise<string>): Promise<string> {
+  const files = parts.map(() => tempWav());
+  try {
+    files.forEach((f, i) => writeFileSync(f, parts[i]!, { mode: 0o600 }));
+    return await hear(files);
+  } finally { for (const f of files) rmSync(f, { force: true }); }
+}
+const sound = (wav: string) => readWav(readFileSync(wav)) ?? new Int16Array();
+
+/** What TinyASR heard. It cuts a long recording by itself, and spells the words it is given as they are. */
+function hearWithSmall(wav: string, task: On | null, signal?: AbortSignal): Promise<string> {
+  const words = qwenTerms(promptTerms(FIXED, about(task), 200)).join(', ');
+  return withParts([writeWav(sound(wav), 0.3 * RATE, 0.5 * RATE)], async ([f]) => ticketKeys(await smallHear(f!, words, { signal }), projectKeys(task)));
+}
+
+/** What X-ASR heard. It was made for sentences and takes memory with the square of the length, so a long recording goes in pieces. */
+function hearWithXasr(wav: string, task: On | null, signal?: AbortSignal): Promise<string> {
+  return withParts(pieces(sound(wav), 5, 14).map((p) => writeWav(p)), async (files) => ticketKeys(joinSegments((await xasrHear(files, { signal })).join('\n')), projectKeys(task)));
+}
+
+async function hearWithWhisper(wav: string, task: On | null, signal?: AbortSignal): Promise<string> {
+  // --carry-initial-prompt keeps the word list in front of every 30-second window, not only the first; with VAD
+  // (when its model is there) silence is cut out first, which stops the repeating a long prompt can cause. Each only
+  // when this whisper.cpp knows it (whisperFlags).
+  const has = await whisperFlags();
+  const vad = has.vad && existsSync(cfg().vadModel) ? ['--vad', '-vm', cfg().vadModel] : [];
+  const w = await run(cfg().whisper, [
+    '-m', modelInUse(), '-f', wav, '-l', spoken(), '-nt', '-np', '-sns', ...(has.carry ? ['--carry-initial-prompt'] : []), ...vad,
+    '-t', String(Math.min(8, cpus().length)), '--prompt', whisperPrompt(task),
+  ], { timeoutMs: 180_000, signal });
+  if (w.code !== 0) throw new Error((w.stderr || w.stdout).slice(0, 200));
+  return joinSegments(w.stdout);
+}
+
+/** A recording started: the recognizer in use is downloaded when it is not there yet, and Qwen3-ASR loads its model. */
 export function warmUp() {
-  if (!cfg().enabled || engineInUse() !== 'qwen') return;
-  if (qwenMissing().length) installQwen(); else warmQwen();
+  if (!cfg().enabled) return;
+  const engine = engineInUse();
+  if (ENGINES[engine].missing().length) ENGINES[engine].installer?.start(); else if (engine === 'qwen') warmQwen();
 }
 
 type Heard = Omit<VoiceHeard, 'id' | 'polish'>;
@@ -210,41 +277,41 @@ async function transcribeNow(src: string, task: On | null, signal?: AbortSignal)
   const st = voiceStatus();
   if (!st.ready) throw new Error(st.enabled ? tr('voiceInputIsMissing', { missing: st.missing.join(tr('semicolon')) }) : tr('voiceInputIsOff'));
   mkdirSync(dir(), { recursive: true, mode: 0o700 });
-  const wav = join(dir(), `${randomBytes(6).toString('hex')}.wav`);
+  // The page sends the WAV the recognizers take. Older recordings, and what a browser could not convert, are something else.
+  const plain = readWav(readFileSync(src)) !== null;
+  const wav = plain ? src : tempWav();
   let t0 = Date.now();
+  const hear = async (engine: VoiceEngine) => {
+    const not = whyNot(engine);
+    if (not) throw new Error(not);
+    return (await ENGINES[engine].hear(wav, task, signal)).trim();
+  };
   try {
-    const f = await run(cfg().ffmpeg, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-i', src, '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', wav], { timeoutMs: 60_000, signal });
-    if (f.code !== 0) throw new Error(tr('couldNotConvertThe', { stderr: f.stderr.slice(0, 200) }));
-    let fallback: string | null = null;
-    if (st.engine === 'qwen') {
-      const tried = Date.now();
-      try {
-        const text = await hearWithQwen(wav, task, signal);
-        // No words, and nothing else to ask: that is the answer, and the page says it could not make out any.
-        if (text || whisperMissing().length) return { text, ms: Date.now() - t0, engine: 'qwen', fallback };
-        fallback = tr('itHeardNoWords');
-      } catch (e) {
-        if (signal?.aborted) throw new Error(tr('cancelled'));
-        fallback = (e as Error).message.slice(0, 200);
-        if (whisperMissing().length) throw new Error(tr('qwen3AsrDidNot', { fallback }));
-      }
-      ctx.log.warn(`Qwen3-ASR did not do it (${fallback}); whisper does`);
-      t0 += Date.now() - tried; // whisper's own time, to compare the two
-    } else stopQwen(); // whisper was picked again: give its memory back
-    // --carry-initial-prompt keeps the word list in front of every 30-second window, not only the first; with VAD
-    // (when its model is there) silence is cut out first, which stops the repeating a long prompt can cause. Each only
-    // when this whisper.cpp knows it (whisperFlags).
-    const has = await whisperFlags();
-    const vad = has.vad && existsSync(cfg().vadModel) ? ['--vad', '-vm', cfg().vadModel] : [];
-    const w = await run(cfg().whisper, [
-      '-m', modelInUse(), '-f', wav, '-l', spoken(), '-nt', '-np', '-sns', ...(has.carry ? ['--carry-initial-prompt'] : []), ...vad,
-      '-t', String(Math.min(8, cpus().length)), '--prompt', whisperPrompt(task),
-    ], { timeoutMs: 180_000, signal });
-    if (w.code !== 0) throw new Error(tr('recognitionFailed', { stderr: (w.stderr || w.stdout).slice(0, 200) }));
-    return { text: joinSegments(w.stdout), ms: Date.now() - t0, engine: 'whisper', fallback };
+    if (!plain) {
+      if (!found(cfg().ffmpeg)) throw new Error(tr('voiceInputIsMissing', { missing: tr('brewInstallFfmpeg', { ffmpeg: cfg().ffmpeg }) }));
+      const f = await run(cfg().ffmpeg, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-i', src, '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', wav], { timeoutMs: 60_000, signal });
+      if (f.code !== 0) throw new Error(tr('couldNotConvertThe', { stderr: f.stderr.slice(0, 200) }));
+    }
+    const { engine } = st, other = standIn(engine), tried = Date.now();
+    if (engine !== 'qwen') stopQwen(); // another one was picked: give its memory back
+    let fallback: string;
+    try {
+      const text = await hear(engine);
+      // No words, and nothing else to ask: that is the answer, and the page says it could not make out any.
+      if (text || !other) return { text, ms: Date.now() - t0, engine, fallback: null };
+      fallback = tr('itHeardNoWords');
+    } catch (e) {
+      if (signal?.aborted) throw new Error(tr('cancelled'));
+      fallback = (e as Error).message.slice(0, 200);
+      if (!other) throw new Error(tr('noOtherRecognizer', { name: ENGINE_NAMES[engine], fallback }));
+    }
+    ctx.log.warn(`${ENGINE_NAMES[engine]} did not do it (${fallback}); ${ENGINE_NAMES[other]} does`);
+    t0 += Date.now() - tried; // the other one's own time, to compare them
+    const text = await hear(other).catch((e: Error) => { throw new Error(signal?.aborted ? tr('cancelled') : tr('recognitionFailed', { stderr: e.message })); });
+    return { text, ms: Date.now() - t0, engine: other, fallback };
   } finally {
     // The recording itself stays (voiceRecordings.ts keeps the newest voice.keep); the converted wav does not.
-    rmSync(wav, { force: true });
+    if (!plain) rmSync(wav, { force: true });
   }
 }
 

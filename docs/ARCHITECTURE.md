@@ -37,7 +37,7 @@ tasks, sessions, the gate, the inbox, follow-ups, memory notes, UI styles and se
 ```
 
 Other processes the server starts for short jobs: `claude -p` (tool-less, JSON-schema output) for the dispatcher,
-briefs, the daily status, memory drafts and voice cleanup; `git` and `gh`; `ffmpeg`, a Python worker (Qwen3-ASR) and `whisper-cli` for voice.
+briefs, the daily status, memory drafts and voice cleanup; `git` and `gh`; for voice, TinyASR's own program, `sherpa-onnx-offline` (X-ASR), a Python worker (Qwen3-ASR) or `whisper-cli`.
 
 ## Repository map
 
@@ -113,7 +113,7 @@ Grouped by concern. "Go here when" says which file to open for a kind of change.
 | Extension host | `app/packages/plugin-sdk` (what a plugin sees), `app/packages/plugin-host` (its process; `programs.ts` the programs plugins run and how they are ended), `app/server/src/core/extensions.ts` (what plugins may do here), `app/server/src/core/pluginUsage.ts` (what each plugin does and uses) |
 | Is the network up | `core/reach.ts` | The internet first (Apple's captive-portal page, over whatever the Mac is connected to), then the service of every agent that is on (`service` in its plugin's manifest) and of each model API. `collectors/status.ts` asks every 10 minutes, every minute while something fails, and at once when the Mac joins another network. |
 | Other coding agents | `app/server/src/core/executors.ts` (starts their sessions, turns each step they ask about into a gate call), `plugins/codex/` (how to talk to Codex). `plugins/opencode/` runs a task on a model API of the user's, in LazyWhale's own sandbox (`core/box.ts`) and through its model port (`core/modelPort.ts`); docs/MODEL-ACCESS.md. Its second agent, `opencode-go`, is OpenCode on its own models: the free ones without an account, more with the account's Go subscription (`models.ts`: which are offered, never one paid by use). It is confined like Grok and answers the main chat able to do nothing (`question.ts`): its one tool, `read`, is always refused, and is there because OpenCode's server turns down a free request without it. An agent on free models (`ExecutorCheck.free`) is not changed to unasked: only the end of the setup guide or the user chooses it. `plugins/grok/` runs one on the user's Grok account: its sandbox reaches only LazyWhale's port, whose proxy lets it through to the hosts its manifest names (`box: { hosts }`), and it has no shell: its commands are LazyWhale's tool `run`, in a second sandbox without network. Claude is still built in: `sessions.ts`. Which one does the work is one choice in Settings → Models (`core/inUse.ts`); when it changes, every task, also a resident one, is handed over at its next message (`core/handover.ts`). A message sent during a reply is kept until that reply ends (`keptFor` in `sessions.ts`); if the new agent cannot start, the message stays, with the reason, and never goes to the one before. The page's terminal for a session that is not Claude's is `app/server/src/agentTerminal.ts`: the agent's own program where its plugin can attach one to a running session (`Executor.terminal`), else the conversation drawn as a terminal (`core/talkTerminal.ts`); what is typed in either is the user's message, and steps go through the gate as before Codex's own program is Codex's screen, connected to the session's server through `plugins/codex/src/terminal.ts`: that server does whatever a connection asks, so the screen gets a socket of its own where only reading the conversation, the user's words and stopping a turn go through, and it is never sent a question about a step. |
-| Voice | `plugins/voice/src/` (`voice.ts`, `qwen.ts` with `qwen_worker.py`, `qwenInstall.ts`, `voiceDict.ts`, `voiceRecordings.ts`) | Qwen3-ASR and its automatic install, whisper.cpp as the fallback, the optional Claude cleanup, the team dictionary, kept recordings. |
+| Voice | `plugins/voice/src/` (`voice.ts`, `qwen.ts` with `qwen_worker.py`, `small.ts` with `small/hear.c`, `xasr.ts`, `modelInstall.ts`, `qwenInstall.ts`, `wav.ts`, `voiceDict.ts`, `voiceRecordings.ts`) | The speech recognizers (`ENGINES` in `voice.ts`; [below](#voice-input)), downloading the ones that do not come with LazyWhale, the optional Claude cleanup, the team dictionary, kept recordings. |
 | UI styles | `themes.ts` | Loading `app/themes/` folders and building the stylesheet. |
 | Pets | `plugins/pets/src/` (`pets.ts` looks, `desktopPet.ts` the desktop window's supervisor) | Loading `app/pets/` looks; starting, adopting, restarting and stopping the Electron window in `app/desktop/`. |
 | Conversations export | `plugins/history/src/` (`index.ts` the commands and the zip, `write.ts` the files in it) | Reads the kept conversations through `ctx.conversations`, writes them as Markdown and JSON with the notes for other agents, and puts one zip in Downloads. The page is `app/web/src/components/TalkExport.tsx`. |
@@ -125,6 +125,24 @@ Grouped by concern. "Go here when" says which file to open for a kind of change.
 | Search, links, uploads, harness | `search.ts`, `taskLinks.ts`, `uploads.ts`, `harness.ts`, `workspace.ts`, `projects.ts` | The ⌘K palette, a task's tickets and PRs, pasted images, which harness drove a run, the workspace repo check. |
 | Shell helpers, i18n | `sh.ts` (`run`), `languages.ts` (the language files), `core/systemLanguage.ts` (this computer's language, for "System"), `core/phoneApp.ts` (the name on a phone's home screen), `i18n.ts` (`tr('key', { values })`), `bus.ts` (`broadcast`, `changed`, `onChanged`) | Running a command; the text in the set language; publishing a change. |
 
+## Voice input
+
+The page makes a 16 kHz WAV of each recording (`web/src/lib/wav.ts`), so nothing on the Mac has to convert it; `ffmpeg` is only asked for what
+is something else, such as an older kept recording. One of four recognizers turns it into text, all on this Mac:
+
+| | Size | Words wrong, mixed / Chinese / English | How it runs |
+|---|---|---|---|
+| TinyASR, built in | 52 MB, 37 MB of the download | 20 / 14 / 31 % | `small/hear.c`, a process per recording, 130 MB of memory. Takes the words to expect |
+| X-ASR | 170 MB download | 13 / 10 / 18 % | `sherpa-onnx-offline`, a process per recording, 700 MB. Long recordings go in pieces of 5 to 14 s, cut in the pauses |
+| Qwen3-ASR 1.7B | 2.7 GB download | 12 / 10 / 19 % | A Python worker that stays for 10 minutes, 2 to 4 GB. Takes the words to expect. Apple chips only |
+| Whisper | Installed by hand | Depends on its model | `whisper-cli`, a process per recording |
+
+The numbers are from 2027-01-02, on public recordings of real conversations with much noise and slang (clear speech is far better for all of
+them); measure again on the same files when one changes. `settings.voiceEngine` is `auto` until you pick one: the best one that is on the Mac,
+so a new install works at once and downloads nothing by itself. Picking one that is not there downloads it (`scripts/voice-xasr.sh`, `voice-qwen.sh`).
+When the one picked is missing, fails or hears no words, `standIn` asks another one, and the recording keeps why. TinyASR is built from its source by
+`scripts/voice-small.sh`, inside `scripts/mac-app.sh`; from source LazyWhale has it after running that script once.
+
 ## Data
 
 **SQLite** (`dataDir/lazywhale.db`, WAL). Tables: `tasks`, `sessions`, `events` (each task's timeline), `actions` (gate
@@ -134,7 +152,7 @@ ledger), `dispatch` (the LazyWhale chat), `inbox`, `signals`, `conversations`, `
 
 **Files** in `dataDir` (`~/.local/state/lazywhale`, `LAZYWHALE_DATA` in tests; the folder is set to 0700 at every start): `claude-hooks.json`, `gate-hook.sh`, `mcp.json`
 and `hook-secret` (written at start, used by sessions); `sessions/` (role prompts); `uploads/`; `voice/` (dictionary,
-recordings); `accounts/<id>/` (an added Claude account's own Claude Code profile); `agents/daily-status/<date>.json`; `models/` (whisper, Qwen3-ASR); `voice-qwen/`, `voice-qwen-uv/` (the Python of Qwen3-ASR); `app/themes/` (your own UI styles); `jira-token`
+recordings); `accounts/<id>/` (an added Claude account's own Claude Code profile); `agents/daily-status/<date>.json`; `models/` (whisper, X-ASR, Qwen3-ASR); `voice-qwen/`, `voice-qwen-uv/` (the Python of Qwen3-ASR); `app/themes/` (your own UI styles); `jira-token`
 (optional, mode 600, never copied anywhere; without it Jira is read through Claude Code's Atlassian connector).
 
 **Logs** (`dataDir/logs/<day>.jsonl`, days in UTC, folder 0700, files 0600): one JSON object a line with the time, the level, who

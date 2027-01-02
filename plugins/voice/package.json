@@ -68,7 +68,7 @@
       "commands": [
         "status",
         "warm",
-        "installQwen",
+        "install",
         "dictionary",
         "entries",
         "build",

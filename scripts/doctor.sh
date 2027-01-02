@@ -71,7 +71,7 @@ if [[ $(get signals.jira) != false ]]; then
   fi
 fi
 if [[ $(get voice.enabled) != false ]]; then
-  WB=${$(get voice.whisper):-whisper-cli}; FB=${$(get voice.ffmpeg):-ffmpeg}; VD=${LAZYWHALE_DATA:-$HOME/.local/state/lazywhale}
+  WB=${$(get voice.whisper):-whisper-cli}; VD=${LAZYWHALE_DATA:-$HOME/.local/state/lazywhale}
   VM=$(expand ${$(get voice.model):-$VD/models/ggml-large-v3-q5_0.bin})
   [[ -z $(get voice.model) && ! -f $VM && -f $VD/models/ggml-large-v3-turbo.bin ]] && VM=$VD/models/ggml-large-v3-turbo.bin
   QM=$(expand ${$(get voice.qwenModel):-$VD/models/Qwen3-ASR-1.7B-8bit})
@@ -81,12 +81,14 @@ if [[ $(get voice.enabled) != false ]]; then
     # LazyWhale's own environment is complete once it holds the checksum of its package list (scripts/voice-qwen.sh).
     [[ -n $QOWN || $(cat $VD/voice-qwen/lazywhale-packages 2>/dev/null || cat $VD/voice-qwen/moss-packages 2>/dev/null) == ${$(shasum -a 256 $ROOT/plugins/voice/src/qwen-requirements.txt)[1]} ]] && QOK=1
   fi
-  if ! command -v $FB >/dev/null; then warn "voice input is off until ffmpeg is there: brew install ffmpeg (docs/INSTALL.md step 7)"
-  elif [[ $(uname -m) == arm64 && -n $QOK ]]; then ok "voice input: $FB, ${QM:t}"
-  elif command -v $WB >/dev/null && [[ -f $VM ]]; then ok "voice input: $FB, $WB, ${VM:t}"
+  SMALL=; for d in $ROOT/plugins/voice/small/built $VD/voice-small; do [[ -x $d/hear ]] && SMALL=1; done
+  if [[ $(uname -m) == arm64 && -n $QOK ]]; then ok "voice input: ${QM:t}"
+  elif [[ -f $VD/models/x-asr-zh-en/tokens.txt ]]; then ok "voice input: X-ASR"
+  elif command -v $WB >/dev/null && [[ -f $VM ]]; then ok "voice input: $WB, ${VM:t}"
+  elif [[ -n $SMALL ]]; then ok "voice input: the built-in recognizer (Settings > Voice input has more accurate ones)"
   elif [[ $(uname -m) == arm64 && -n $QOWN ]]; then warn "voice input is off until these are there: $QP and the model in $QM (voice.qwenPython, voice.qwenModel)"
-  elif [[ $(uname -m) == arm64 ]]; then ok "voice input: $FB; LazyWhale downloads its speech model (2.7 GB) the first time you use a mic"
-  else warn "voice input is off until these are there: brew install whisper-cpp, and the model at $VM (docs/INSTALL.md step 7)"; fi
+  elif [[ $(uname -m) == arm64 ]]; then ok "voice input: LazyWhale downloads its speech model (2.7 GB) the first time you use a mic; a smaller one is in Settings > Voice input"
+  else ok "voice input: LazyWhale downloads its speech model (170 MB) the first time you use a mic"; fi
 fi
 [[ -d $ROOT/app/node_modules ]] && ok "npm install done" || bad "cd app && npm install"
 [[ -d $ROOT/app/web/dist ]] && ok "page built" || bad "cd app && npm run build"

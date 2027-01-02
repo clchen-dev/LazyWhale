@@ -4,7 +4,7 @@ export type { Text } from '@lazywhale/language';
 // and the /ws event stream.
 
 import type { PetWhere } from '@lazywhale/pets-contract';
-import type { VoiceEngine } from '@lazywhale/voice-contract';
+import type { VoiceChoice } from '@lazywhale/voice-contract';
 
 export * from '@lazywhale/cron-contract';
 export * from './cronWords.ts';
@@ -1340,7 +1340,7 @@ export interface Settings {
   /** Hidden until this time (ISO), from its menu: for an hour, or for the rest of the day. null: shown. */
   petHiddenUntil: string | null;
   /** Which speech recognizer voice input uses: Qwen3-ASR with whisper.cpp as its fallback (the default), or whisper.cpp alone. Without Apple silicon it is always whisper.cpp. */
-  voiceEngine: VoiceEngine;
+  voiceEngine: VoiceChoice;
   /** The keyboard shortcuts you can change (Settings → Shortcuts; app/shared/src/shortcuts.ts). '' = off. */
   shortcuts: Shortcuts;
   /** Several Claude accounts (app/server/src/core/accounts.ts, Settings → Accounts). With one account nothing here is used. */

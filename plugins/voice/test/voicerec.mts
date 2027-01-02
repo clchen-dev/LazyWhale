@@ -47,6 +47,7 @@ const { setSettings } = await import('../../../app/server/src/settings.ts');
 setSettings({ voiceEngine: 'whisper' });
 const { use } = await import('../src/host.ts');
 use((await import('../../../app/server/test/lib/pluginctx.ts')).pluginCtx('voice'));
+(await import('../src/small.ts')).places.all = () => []; // what may have been built in this checkout
 const voice = await import('../src/voice.ts');
 const rec = await import('../src/voiceRecordings.ts');
 const dict = await import('../src/voiceDict.ts');

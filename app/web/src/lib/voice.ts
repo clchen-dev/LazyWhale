@@ -1,5 +1,5 @@
 // Voice input for the chat and reply boxes, the action card's edit box, and the terminal. One controller per input: record in the browser, the server turns
-// it into text (Qwen3-ASR or whisper.cpp on this Mac), and one short Claude call cleans it up when that is on in Settings
+// it into text (the recognizer picked in Settings, on this Mac), and one short Claude call cleans it up when that is on in Settings
 // (plugins/voice/src/voice.ts). Nothing is
 // typed for the user until they press 插入 / Enter. Holding the talk key (Settings → Shortcuts) works anywhere; the mic button starts and
 // stops with a click. Only one recording runs at a time.
@@ -10,7 +10,7 @@
 // ready, goes into the box's draft, where the box shows it when it comes back. Only Cancel throws a recording away.
 import { taskOfPath } from './taskPath';
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore, type RefObject } from 'react';
-import { keyOf, type VoiceStatus, type VoiceTarget } from '@ws/shared';
+import { keyOf, type VoiceEngine, type VoiceStatus, type VoiceTarget } from '@ws/shared';
 import { api, ApiError, errorText } from '../api';
 import { toast } from '../store';
 import { getDraft, setDraft } from './drafts';
@@ -18,6 +18,7 @@ import { tr } from './i18n';
 import { microphone, permission } from './microphone';
 import { isLetGo, isShortcut, keyWords } from './shortcuts';
 import { composing } from './composing';
+import { toWav } from './wav';
 
 export type VoiceState = 'idle' | 'setup' | 'starting' | 'recording' | 'transcribing' | 'polishing' | 'ready' | 'error';
 export interface VoiceSnap {
@@ -41,6 +42,8 @@ export interface VoiceSnap {
   polished: boolean;
   /** Why whisper recognized it although Qwen3-ASR is picked; null when the picked recognizer did. */
   fallback: string | null;
+  /** The recognizer that did it. */
+  engine: VoiceEngine | null;
   /** An error with the recording still at hand: Retry recognizes it again (the server kept it, or the page still has it). */
   canRetry: boolean;
   /** macOS does not give the app the microphone: the panel leads to where that is changed, and stays until it is closed. */
@@ -51,7 +54,7 @@ const BARS = 32;
 const MAX_SECONDS = 300;
 /** A recording whose loudest moment stays below this (RMS) is silence: nothing is sent. */
 const SILENT = 0.012;
-const IDLE: VoiceSnap = { state: 'idle', held: false, seconds: 0, levels: Array(BARS).fill(0), raw: '', text: '', useRaw: false, edited: null, note: null, fallback: null, polished: false, canRetry: false, blocked: false };
+const IDLE: VoiceSnap = { state: 'idle', held: false, seconds: 0, levels: Array(BARS).fill(0), raw: '', text: '', useRaw: false, edited: null, note: null, fallback: null, engine: null, polished: false, canRetry: false, blocked: false };
 
 /** The task the page shows (/task/<id>): the server uses its title and goal as context. */
 const pageTask = () => taskOfPath(window.location.pathname);
@@ -85,7 +88,7 @@ async function readStatus(): Promise<VoiceStatus | null> {
   if (status && Date.now() - statusAt < 60_000) return status;
   try { status = await api.voiceStatus(); statusAt = Date.now(); } catch (e) {
     // The voice plugin is off or could not start, so voice input is off. Otherwise the server is down, or the plugin is just starting: the upload will say so.
-    if (e instanceof ApiError && (e.status === 404 || (e.status === 503 && await pluginDown()))) { status = { enabled: false, ready: false, polish: false, missing: [], model: '', lang: '', polishModel: '', vad: false, better: null, downloads: false, engine: 'whisper', qwen: { supported: false, missing: [], model: '', canInstall: false, install: { state: 'idle', percent: 0, error: null } } }; statusAt = Date.now(); }
+    if (e instanceof ApiError && (e.status === 404 || (e.status === 503 && await pluginDown()))) { status = { enabled: false, ready: false, polish: false, missing: [], model: '', lang: '', polishModel: '', vad: false, better: null, downloads: false, engine: 'whisper', models: [] }; statusAt = Date.now(); }
   }
   return status;
 }
@@ -195,11 +198,12 @@ export class VoiceController {
       // The model LazyWhale downloads by itself: this press starts it, unless it failed a moment ago, and the next one reads its state again.
       if (st.downloads) {
         statusAt = 0;
-        const { state, percent, error } = (await api.voiceWarm().catch(() => null))?.install ?? st.qwen.install;
+        const it = st.models.find((m) => m.id === st.engine)!;
+        const { state, percent, error } = (await api.voiceWarm().catch(() => null))?.install ?? it.install;
         if (stopped()) return;
         if (state === 'failed') return this.fail(tr('voice.theSpeechModelDownload', { error }));
-        if (st.qwen.install.state === 'running') return this.fail(tr('voice.theSpeechModelIs', { percent }));
-        return this.fail(tr('voice.lazywhaleIsDownloadingThe'));
+        if (it.install.state === 'running') return this.fail(tr('voice.theSpeechModelIs', { percent }));
+        return this.fail(tr('voice.lazywhaleIsDownloadingThe', { size: it.size }));
       }
       return this.fail(st.enabled ? tr('voice.voiceInputIsMissing', { missing: st.missing.join(tr('common.semicolon')) }) : tr('voice.voiceInputIsOff'));
     }
@@ -278,12 +282,15 @@ export class VoiceController {
     const ac = new AbortController();
     this.abort = ac;
     this.set({ state: 'transcribing', note: null, canRetry: false });
-    let raw: string, fallback: string | null = null, polish = false;
+    let raw: string, fallback: string | null = null, engine: VoiceEngine | null = null, polish = false;
+    if (!a.id) a.blob = await toWav(a.blob);
+    if (ac.signal.aborted || this.audio !== a) return;
     try {
       const r = a.id ? await api.voiceRetry(a.id, a.task, ac.signal) : await api.voiceTranscribe(a.blob, a.task, ac.signal);
       a.id = r.id;
       raw = r.text.trim();
       fallback = r.fallback;
+      engine = r.engine;
       polish = r.polish;
     } catch (e) {
       if (ac.signal.aborted || this.audio !== a) return;
@@ -299,7 +306,7 @@ export class VoiceController {
     }
     if (ac.signal.aborted || this.audio !== a) return;
     if (!raw) return this.failKeep(tr('voice.couldNotMakeOut'));
-    this.set({ state: polish ? 'polishing' : 'ready', raw, text: raw, fallback, polished: polish });
+    this.set({ state: polish ? 'polishing' : 'ready', raw, text: raw, fallback, engine, polished: polish });
     if (!polish) return this.deliver();
     try {
       const text = (await api.voicePolish(raw, a.task, this.target, ac.signal, a.id ?? undefined)).text.trim();

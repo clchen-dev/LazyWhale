@@ -93,9 +93,11 @@ if otool -L "$E/bin/rg" | tail -n +2 | grep -v '^[[:space:]]*/usr/lib/'; then ec
 step "LazyWhale $VERSION"
 cd "$ROOT"
 [[ -d app/web/dist && -d app/node_modules/tsx ]] || { echo "First: cd app && npm ci && npm run build"; exit 1; }
-rsync -a --exclude node_modules --exclude .git --exclude .DS_Store --exclude '/app/web/src' --exclude '/app/*/test' --exclude '/app/packages/*/test' --exclude '/plugins/*/test' --exclude '/app/mac' --exclude '/app/mobile' \
+rsync -a --exclude node_modules --exclude .git --exclude .DS_Store --exclude '/app/web/src' --exclude '/app/*/test' --exclude '/app/packages/*/test' --exclude '/plugins/*/test' --exclude '/plugins/voice/small/built' --exclude '/app/mac' --exclude '/app/mobile' \
   app languages plugins scripts LICENSE README.md "$E/lazywhale/"
 echo "$VERSION" > "$E/lazywhale/app/VERSION"
+# The speech recognizer that is there from the start: 52 MB, made here from its source.
+scripts/voice-small.sh "$E/lazywhale/plugins/voice/small/built"
 # Only the packages needed at run time. tsx (it runs the TypeScript) is a development package by name, so it is added.
 (cd app
  { npm ls --omit=dev --all --parseable 2>/dev/null || true; } | sed -n "s#^$ROOT/app/node_modules/#node_modules/#p"
@@ -111,6 +113,8 @@ find "$E/lazywhale/app/node_modules" \( -name 'win32*' -o -name 'linux*' -o -nam
 find "$E/lazywhale" "$E/lib" -type f \( -perm -u+x -o -name '*.node' -o -name '*.dylib' \) -print0 | while IFS= read -r -d '' f; do
   [[ $(file -b "$f") != *Mach-O* ]] || sign "$f"
 done
+# It still starts once it is signed: without a recording it says how it is called.
+rc=0; "$E/lazywhale/plugins/voice/small/built/hear" 2>/dev/null || rc=$?; [[ $rc = 64 ]] || { echo "the recognizer does not start ($rc)"; exit 1; }
 du -sh "$E" | cut -f1; du -sm "$E"/lib/* "$E"/bin/node "$E"/lazywhale/* "$E"/lazywhale/app/* | sort -rn | head -8 | sed "s#$E/##"
 
 step "The engine starts on a Mac with nothing else"

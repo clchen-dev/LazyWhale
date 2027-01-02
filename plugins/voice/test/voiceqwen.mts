@@ -1,7 +1,7 @@
 /*
- * The default speech recognizer (plugins/voice/src/qwen.ts, qwenInstall.ts, voice.ts), with stand-in ffmpeg, whisper, Qwen
+ * Qwen3-ASR, the most accurate of the speech recognizers (plugins/voice/src/qwen.ts, qwenInstall.ts, voice.ts), with stand-in ffmpeg, whisper, Qwen
  * and install programs; no model, no download (Apple silicon only: elsewhere whisper is used and this test says so and stops):
- * 1. It is the default. Not installed: whisper does it and says why; a Python or model of your own is never installed over.
+ * 1. Picked but not installed: whisper does it and says why; a Python or model of your own is never installed over.
  * 2. Installed: Qwen's text is used, one worker serves several recordings, and it gets no ticket key and not the title.
  * 3. A failed answer, a worker that dies, no words: whisper does it, and the reason is kept on the recording.
  * 4. Its own word list read back: it listens again without a list; the same words again were really said.
@@ -62,11 +62,14 @@ const q = await import('../src/qwen.ts');
 const rec = await import('../src/voiceRecordings.ts');
 const install = await import('../src/qwenInstall.ts');
 const { config } = await import('../../../app/server/src/config.ts');
+// The built-in one may have been made in this checkout; here whisper is the other one.
+(await import('../src/small.ts')).places.all = () => [];
+const qwen = () => voice.voiceStatus().models.find((m) => m.id === 'qwen')!;
 if (!install.qwenSupported()) { assert.equal(voice.voiceStatus().engine, 'whisper'); console.log('voiceqwen: not Apple silicon, whisper is used'); process.exit(0); }
 const say = (n: number, signal?: AbortSignal) => voice.transcribe(Buffer.alloc(400, n), 'audio/webm', null, signal);
 
 // 1.
-assert.equal(getSettings().voiceEngine, 'qwen');
+assert.equal(getSettings().voiceEngine, 'auto');
 setSettings({ voiceEngine: 'whisper' });
 mode('ok');
 let r = await say(1);
@@ -76,19 +79,19 @@ assert.equal(q.qwenRunning(), null, 'nothing is loaded while whisper is picked')
 setSettings({ voiceEngine: 'siri' as never });
 assert.equal(getSettings().voiceEngine, 'whisper', 'an unknown recognizer is refused');
 setSettings({ voiceEngine: 'qwen' });
-assert.equal(voice.voiceStatus().qwen.missing.length, 1);
+assert.equal(qwen().missing.length, 1);
 r = await say(2);
 assert.equal(r.engine, 'whisper');
 assert.match(r.fallback ?? '', /not installed.*qwen-model/);
 install.installer.script = () => join(tmp, 'install');
 voice.warmUp();
-assert.equal(install.qwenInstall().state, 'idle', 'your own qwenModel is not installed over');
+assert.equal(install.qwenInstaller.now().state, 'idle', 'your own qwenModel is not installed over');
 assert.equal(lines('starts').length, 0);
 
 // 2.
 mkdirSync(qmodel);
 for (const f of ['config.json', 'model.safetensors']) writeFileSync(join(qmodel, f), '{}');
-assert.deepEqual(voice.voiceStatus().qwen.missing, []);
+assert.deepEqual(qwen().missing, []);
 voice.warmUp();
 const pid = q.qwenRunning();
 assert.ok(pid, 'the warm-up starts it');
@@ -190,31 +193,31 @@ assert.deepEqual(q.qwenMissing(), [], 'the older name of that file counts');
 rmSync(join(env, 'moss-packages')); writeFileSync(stamp, packages);
 rmSync(qmodel, { recursive: true });
 script('install', `echo x >> '${tmp}/installs'; echo $$ >> '${tmp}/install-pid'\nwhile [ ! -f '${tmp}/go' ]; do sleep 0.05; done\nr=$(cat '${tmp}/go'); rm '${tmp}/go'\n[ "$r" = bad ] && { echo 'no network' >&2; exit 1; }\nmkdir -p '${qmodel}'; echo '{}' > '${qmodel}/config.json'; echo x > '${qmodel}/model.safetensors'\n`);
-const go = async (how: string) => { writeFileSync(join(tmp, 'go'), how); await until(() => install.qwenInstall().state !== 'running'); };
+const go = async (how: string) => { writeFileSync(join(tmp, 'go'), how); await until(() => install.qwenInstaller.now().state !== 'running'); };
 let st = voice.voiceStatus();
 assert.deepEqual([st.ready, st.downloads, st.missing.length], [false, true, 1], 'the mic can be pressed: that starts the download');
 voice.warmUp(); voice.warmUp();
-assert.equal(install.qwenInstall().state, 'running');
+assert.equal(install.qwenInstaller.now().state, 'running');
 assert.match(voice.voiceStatus().missing[0]!, /still downloading \(0%\)/);
 await go('bad');
-assert.deepEqual([install.qwenInstall().state, install.qwenInstall().error], ['failed', 'no network']);
+assert.deepEqual([install.qwenInstaller.now().state, install.qwenInstaller.now().error], ['failed', 'no network']);
 assert.match(voice.voiceStatus().missing[0]!, /no network/);
 voice.warmUp();
-assert.equal(install.qwenInstall().state, 'failed', 'not tried again by itself right after a failure');
+assert.equal(install.qwenInstaller.now().state, 'failed', 'not tried again by itself right after a failure');
 assert.equal(lines('installs').length, 1);
 config.voice.whisper = join(tmp, 'whisper');
 assert.ok(voice.voiceStatus().ready, 'whisper does the recordings until then');
 assert.match((await say(11)).fallback ?? '', /no network/);
-install.installQwen(true);
+install.qwenInstaller.start(true);
 await go('good');
-assert.deepEqual([install.qwenInstall().state, lines('installs').length], ['idle', 2]);
+assert.deepEqual([install.qwenInstaller.now().state, lines('installs').length], ['idle', 2]);
 config.voice.whisper = join(tmp, 'no-whisper');
 st = voice.voiceStatus();
 assert.deepEqual([st.ready, st.downloads, st.missing], [true, false, []], 'whisper is not needed once it is there');
 mode('ok');
 assert.equal((await say(12)).engine, 'qwen');
 mode('error');
-await assert.rejects(say(13), /bad audio.*no Whisper/);
+await assert.rejects(say(13), /bad audio.*no other recognizer/);
 mode('empty');
 r = await say(13);
 assert.deepEqual([r.text, r.engine], ['', 'qwen'], 'no words and no whisper: an empty text, not a broken setup');
@@ -231,15 +234,15 @@ pick('whisper');
 assert.ok(await until(() => !alive(loaded)), 'whisper picked: its memory is given back at once');
 rmSync(qmodel, { recursive: true });
 pick('qwen');
-assert.equal(install.qwenInstall().state, 'running', 'picked: downloaded now');
+assert.equal(install.qwenInstaller.now().state, 'running', 'picked: downloaded now');
 assert.ok(await until(() => lines('install-pid').length === 3));
 const installing = Number(lines('install-pid').at(-1));
 pick('whisper');
-assert.equal(install.qwenInstall().state, 'idle');
+assert.equal(install.qwenInstaller.now().state, 'idle');
 assert.ok(await until(() => !alive(installing)), 'whisper picked: the download stops');
 config.voice.enabled = false;
-install.installQwen(true);
-assert.equal(install.qwenInstall().state, 'idle', 'nothing is downloaded while voice input is off');
+install.qwenInstaller.start(true);
+assert.equal(install.qwenInstaller.now().state, 'idle', 'nothing is downloaded while voice input is off');
 config.voice.enabled = true;
 mkdirSync(qmodel);
 for (const f of ['config.json', 'model.safetensors']) writeFileSync(join(qmodel, f), '{}');

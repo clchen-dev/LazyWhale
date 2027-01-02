@@ -27,8 +27,8 @@ const FAIL = join(tmp, 'fail'), SLOW = join(tmp, 'slow'), PID = join(tmp, 'pid')
 process.env.LAZYWHALE_ELECTRON = bin('electron', 'exec sleep 300');
 process.env.LAZYWHALE_CLAUDE = bin('claude', `echo '{"structured_output":{"text":"Hello, ClickHouse."}}'`);
 const voice = {
-  ffmpeg: bin('ffmpeg', 'in=; prev=; for a in "$@"; do [ "$prev" = "-i" ] && in="$a"; prev="$a"; done; cp "$in" "${@: -1}"'),
-  whisper: bin('whisper', `[ "$1" = "--help" ] && exit 0\n[ -e '${FAIL}' ] && { echo "whisper crashed" >&2; exit 1; }\n[ -e '${SLOW}' ] && { echo $$ > '${PID}'; exec sleep 60; }\necho "hello ClickHouse"`),
+  ffmpeg: bin('ffmpeg', `[ -e '${FAIL}' ] && { echo "no sound in it" >&2; exit 1; }\n` + 'in=; prev=; for a in "$@"; do [ "$prev" = "-i" ] && in="$a"; prev="$a"; done; cp "$in" "${@: -1}"'),
+  whisper: bin('whisper', `[ "$1" = "--help" ] && exit 0\n[ -e '${SLOW}' ] && { echo $$ > '${PID}'; exec sleep 60; }\necho "hello ClickHouse"`),
   model: join(tmp, 'model.bin'),
 };
 writeFileSync(voice.model, 'x');
@@ -112,7 +112,7 @@ try {
   writeFileSync(FAIL, '');
   const bad = await send();
   assert.equal(bad.status, 400);
-  assert.match(bad.body.error!, /whisper crashed/);
+  assert.match(bad.body.error!, /no sound in it/);
   assert.ok(bad.body.id, 'the page can retry it');
   rmSync(FAIL);
   const again = await cmd<VoiceHeard>('voice', 'retry', { id: bad.body.id, task: null });

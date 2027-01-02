@@ -1,7 +1,7 @@
 // The mic button and the voice panel (recording with a live waveform → recognizing → cleaning up → insert). The same two
 // pieces sit on every text box and on the terminal tab; the logic is in lib/voice.ts.
 import { taskWords } from '../lib/taskWords';
-import type { PhoneAccessState } from '@ws/shared';
+import { ENGINE_NAMES, type PhoneAccessState } from '@ws/shared';
 import { useEffect, useMemo, useRef, useState, type TextareaHTMLAttributes } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, errorText } from '../api';
@@ -142,7 +142,7 @@ export function VoicePanel({ c, overlay = false, hint }: { c: VoiceController; o
                 </>}
             {cancel}
           </div>
-          {s.fallback && <div className="voice-hint dim small">{tr('voice.whisperRecognizedThis', { fallback: s.fallback })}</div>}
+          {s.fallback && s.engine && <div className="voice-hint dim small">{tr('voice.anotherRecognizedThis', { name: ENGINE_NAMES[s.engine], fallback: s.fallback })}</div>}
           {hint && s.state === 'ready' && <div className="voice-hint dim small">{hint}</div>}
         </>
       )}

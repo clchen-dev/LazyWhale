@@ -5,7 +5,7 @@ import { useEffect } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 
 import type { BorrowedState, PluginCatalog, AllowedBrowser, GuideState, GuideWork, ApiBalance, ApiDraft, ApiModels, ModelApi, ModelApis, PastTalk, PastTalkPage, AddedServer, LocalTool, ToolDraft, ToolSignIn, ToolSignInState, ToolKey, AppConnection, WatchId, WatchItem, ConnectionTest, AutoRulesView, CronView, CronOverlap, Conversation, Signal, DoctorReport, SlotStatus, LogLine, PluginInfo, PluginUsage, PetsView, PhoneAccessState, PhonePush, TalkExportState, UiThemesView, DailyStatusView, DailyStatusIndexDay, DictEntry, VoiceHeard, VoiceRecording, VoiceStatus, VoiceTarget, DictStatus, NoteStatus, NoteTest, UpdateNotes, MemoryNote, MemoryView, SyncResult, WatchHealth, ActionItem, ServerEvent, FeedbackHow, SessionActivity, SessionMessage, SessionSummary, Snapshot, TaskDetail, TaskSummary, Freshness, SearchHit, TaskLinks } from '@ws/shared';
-import type { Leaving } from '@ws/shared';
+import type { Leaving, ModelInstall } from '@ws/shared';
 import { keepHidden, qk, setConnection, setLeaving, setOlder } from './store';
 import { isNewer } from './lib/newer';
 import { tr } from './lib/i18n';
@@ -279,10 +279,10 @@ export const api = {
   catalogShapeDraft: (key: string) => postJSON<{ task: import('@ws/shared').TaskSummary; existed: boolean }>('api/gate/catalog/shapes/draft', { key }),
   catalogReload: () => postJSON<import('@ws/shared').CatalogView>('api/gate/catalog/reload', {}),
   gateShadow: () => getJSON<import('@ws/shared').GateShadow>('api/gate/shadow'),
-  /** Download Qwen3-ASR now, also right after a failure. */
-  voiceInstallQwen: () => voice('installQwen'),
+  /** Download the recognizer in use now, also right after a failure. */
+  voiceInstall: () => voice('install'),
   /** A recording starts: the server loads the recognizer's model meanwhile, or downloads it; `install` says how that goes. */
-  voiceWarm: () => voice<{ ok: true; install: VoiceStatus['qwen']['install'] }>('warm'),
+  voiceWarm: () => voice<{ ok: true; install: ModelInstall }>('warm'),
   voiceTranscribe: (audio: Blob, task: string | null, signal?: AbortSignal) =>
     request<VoiceHeard>('POST', `api/plugins/lazywhale.voice/file/transcribe${task ? `?task=${enc(task)}` : ''}`, audio, signal),
   /** Recognizes a recording the server kept again (Retry, or Recent recordings in Settings). */

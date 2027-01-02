@@ -93,7 +93,7 @@ may do on its own. It runs on your Mac and is built for everyday work.
 | **It watches for you** | Slack, GitHub, Jira and Confluence are watched on their own cadence, which speeds up when messages come and slows down when it is quiet; Slack is checked most often. Each new message is stored once and grouped with its conversation. It is then routed to the right task, suggested as a new one, or shown to you, with a desktop notification when someone waits. |
 | **It cleans up** | When a task ends, LazyWhale releases what it took: the process, the tmux window, the worktree and the branch. Unpushed work stops the cleanup, and LazyWhale asks first. |
 | **A pet to talk to** | LazyWhale as a small character on your desktop, above every app, or in a corner of the page. Click it to talk to LazyWhale by typing or voice. It mostly stays in place, breathing and blinking: it shows what LazyWhale is doing, makes a small move now and then or when you point at it, and says a word now and then. You can add your own look: [docs/PETS.md](docs/PETS.md). |
-| **And more** | Memory notes learned from your corrections. A daily status that shows today live and each past day's done list. Voice input that runs on your Mac (Qwen3-ASR, or Whisper) with your own vocabulary. Automations on a schedule. Export of every conversation. Light and dark. Self-update with release notes. |
+| **And more** | Memory notes learned from your corrections. A daily status that shows today live and each past day's done list. Voice input that runs on your Mac (a small recognizer is built in, more accurate ones are a click away) with your own vocabulary. Automations on a schedule. Export of every conversation. Light and dark. Self-update with release notes. |
 
 ## How it works
 
@@ -233,7 +233,7 @@ thread already on the page is notified like the first message. Details:
 | Node 24 | Runs the server and builds the page. |
 | Claude Code or Codex | Your own sign-in. The chat, the summaries and the message watchers need Claude Code; tasks run on either. |
 | A folder for your projects | `~/lazywhale-workspace`, which LazyWhale makes. Pick another one in Settings → General. |
-| Optional | `gh` for GitHub; your claude.ai connectors for Slack, Gmail, Jira and Confluence; ffmpeg for voice input. |
+| Optional | `gh` for GitHub; your claude.ai connectors for Slack, Gmail, Jira and Confluence. |
 
 Everything you can add later is in [docs/AFTER-INSTALL.md](docs/AFTER-INSTALL.md).
 

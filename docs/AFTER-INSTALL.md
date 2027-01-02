@@ -49,15 +49,20 @@ LazyWhale uses it within 10 minutes. The Keychain works too:
 
 ## Voice input
 
-```sh
-brew install ffmpeg
-```
+The Mac app has a small recognizer inside, so the microphone works at once. Settings → Voice input lists the more accurate ones, each with
+**Download and use**; until the download is done, the small one does your recordings. All run on your Mac, and the audio never leaves it.
 
-On Apple silicon that is all. The recognizer (Qwen3-ASR 1.7B, about 2.7 GB) is downloaded the first time you click a
-microphone; Settings → Voice input shows how far it is. It runs on your Mac and the audio never leaves it. It uses about
-2.5 GB of memory while in use, freed after 10 idle minutes. To fetch it beforehand: `scripts/voice-qwen.sh`.
+| | Download | Good to know |
+|---|---|---|
+| TinyASR | Built in | Quick and light, for short messages. Gets more words wrong, most of all where Chinese and English are mixed |
+| X-ASR | 170 MB | Far fewer words wrong. Holds no memory between recordings. Does not know your dictionary |
+| Qwen3-ASR | 2.7 GB | About as accurate, and knows your dictionary. Apple chips only. Uses 2 to 4 GB of memory, freed after 10 idle minutes |
 
-**Whisper** is the fallback, and what an Intel Mac uses:
+**From source** the small one is not there: LazyWhale downloads Qwen3-ASR (X-ASR on an Intel Mac) the first time you click a microphone. To
+have the small one too, run `scripts/voice-small.sh` once (it needs Rust). `ffmpeg` is needed only to recognize a recording again that an
+older LazyWhale kept: `brew install ffmpeg`.
+
+**Whisper** is used when you install it yourself:
 
 ```sh
 brew install whisper-cpp

@@ -26,7 +26,7 @@ What those services keep, for how long, and whether they train on it is set by y
 
 ## Your voice
 
-Speech becomes text on the Mac itself, with Qwen3-ASR or Whisper. The recording is not sent to any service. Spoken on the
+Speech becomes text on the Mac itself, with the recognizer picked in Settings → Voice input. The recording is not sent to any service. Spoken on the
 phone, it goes to your Mac over your own connection and nowhere else. The newest 20 recordings stay on the Mac so that one
 can be recognised again (`voice.keep`; `0` keeps none).
 
