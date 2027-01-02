@@ -63,6 +63,8 @@ jobs:
     needs: plan
     environment: release
     strategy:
+      # What goes wrong on one chip says nothing of the other.
+      fail-fast: false
       matrix:
         runner: [macos-15, macos-15-intel]
     runs-on: ${{ matrix.runner }}

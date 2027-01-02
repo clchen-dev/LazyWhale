@@ -44,13 +44,19 @@ if [[ -n $TEAM ]]; then
   grep -qx "TeamIdentifier=$TEAM" <<< "$said" || no "$name.dmg: not signed by the team $TEAM"
   grep -q '^Timestamp=' <<< "$said" || no "$name.dmg: no time from Apple in the signature"
   # Apple's own list of what its check would refuse (macOS 14 and newer have it). Before Apple's check it always says that
-  # Gatekeeper rejects the app, with no reason: only that one is left out.
+  # Gatekeeper rejects the app, with no reason: that one is left out. So is the scanner for malware failing by itself, as
+  # it does on GitHub's machines: what it finds, and a certificate taken back, have words of their own. Apple scans anyway.
   if [[ -z $NOTARIZED ]] && command -v syspolicy_check > /dev/null && ! syspolicy_check notary-submission "$A" --json > "$W/policy" 2> /dev/null; then
     for ((i = 0; ; i++)); do
       long=$(plutil -extract "output.$i.SyspolicyCheckLongError" raw "$W/policy" 2> /dev/null) || break
-      [[ $long = "Gatekeeper rejected this file."* ]] || no "Apple's check of the app would fail: $long"
+      case $long in
+        "Gatekeeper rejected this file."*) ;;
+        "One or more files in your application triggered an Xprotect error."*) echo "$name: this Mac's scanner for malware did not work, so only Apple's own will look" ;;
+        *) no "Apple's check of the app would fail: $long" ;;
+      esac
     done
     [[ $i -gt 0 ]] || no "Apple's check of the app failed without saying why"
+    [[ $bad = 0 ]] || cat "$W/policy"
   fi
 fi
 if [[ -n $NOTARIZED ]]; then

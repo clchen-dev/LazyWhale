@@ -7,9 +7,10 @@ import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
+// Not under the temporary folder, where everything may go: names only, nothing is made there.
+process.env.HOME = '/Users/Shared/lw-not-there/home';
 const { config } = await import('../../src/config.ts');
 const { riskOf } = await import('../../src/core/risky.ts');
-// Not under the temporary folder, where everything may go: a name only, nothing is made there.
 const H = homedir(), cwd = '/Users/Shared/lw-not-there/task';
 const sh = (command: string, dir = cwd) => riskOf('Bash', { command }, dir, cwd);
 
@@ -48,7 +49,7 @@ assert.equal(riskOf('mcp__x__get', {}, cwd), null, 'a connector is the gate\'s')
 assert.equal(riskOf('Bash', { command: 'rm -rf Documents' }, H, H), 'delete', 'the home folder is no task folder');
 // A link out of the task's folder.
 const work = join(config.dataDir, 'work'), out = join(config.dataDir, 'kept'); for (const d of [work, out]) mkdirSync(d, { recursive: true });
-writeFileSync(join(out, 'a'), ''); symlinkSync('/Users/Shared', join(work, 'link'));
+writeFileSync(join(out, 'a'), ''); symlinkSync('/usr', join(work, 'link'));
 assert.equal(riskOf('Bash', { command: 'rm -rf link/app' }, work, work), 'delete'); assert.equal(riskOf('Bash', { command: 'rm link' }, work, work), null);
 console.log('risky: all passed');
 process.exit(0);

@@ -44,7 +44,8 @@ write('bad', `
   ctx.commands.handle('reject', () => { void Promise.reject(new Error('nobody waits')); return 'ok'; });
   ctx.commands.handle('exit', () => { process.exit(1); });
   ctx.commands.handle('hang', () => { for (;;); });
-  ctx.commands.handle('oom', () => { const a = []; for (;;) a.push(new Array(1e6).fill(Math.random())); });
+  // It answers in between: on a slow machine it would otherwise be stopped for not answering before its memory ends.
+  ctx.commands.handle('oom', async () => { const a = []; for (;;) { a.push(new Array(1e6).fill(Math.random())); await new Promise((r) => setImmediate(r)); } });
   ctx.commands.handle('never', () => new Promise(() => {}));
   ctx.commands.handle('ping', () => 'pong');`, { contributes: { commands: ['uncaught', 'reject', 'exit', 'hang', 'oom', 'never', 'ping'] } });
 write('lazy', `fs.writeFileSync(ctx.dataDir + '/started', '1'); ctx.commands.handle('hi', () => 'hi');`, { activationEvents: [], contributes: { commands: ['hi'] } });
