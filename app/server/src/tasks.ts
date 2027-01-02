@@ -4,7 +4,7 @@ import { liftLimit, markOutside } from './core/outside.ts';
 import { goalText } from './core/fence.ts';
 import { tr, type Key } from './i18n.ts';
 import { names } from './slackNames.ts';
-import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { HarnessVersion, Priority, QueueItem, TaskDetail, TaskEvent, TaskState, TaskSummary } from '@ws/shared';
 import { pagesOf } from './pages.ts';
@@ -1271,7 +1271,10 @@ export function refreshRoles() {
   for (const r of db.prepare("SELECT * FROM tasks WHERE state NOT IN ('archived','dropped','proposed')").all() as Row[]) {
     for (const s of sessionsForTask(r.id)) {
       const f = join(config.dataDir, 'sessions', `${s.id}.role`);
-      if (existsSync(f)) writeFileSync(f, sessionRole({ id: r.id, title: r.title, goal: r.goal, workdir: r.workdir, blank: isBlank(r) }));
+      if (!existsSync(f)) continue;
+      // A running agent still has the former fixed-language system prompt in memory.
+      if (readFileSync(f, 'utf8').includes('even when their message or the tool output')) kv.set('chat.oldRole.' + s.id, true);
+      writeFileSync(f, sessionRole({ id: r.id, title: r.title, goal: r.goal, workdir: r.workdir, blank: isBlank(r) }));
     }
   }
 }

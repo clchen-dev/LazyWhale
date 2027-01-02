@@ -74,9 +74,9 @@ async function workspaceCommit(cwd: string): Promise<string> {
 
 export const label = (h: HarnessVersion) => `ws ${h.workspace} · lazywhale ${h.lazywhale} · ov ${h.override} · ${h.model}${h.cli ? ` · cli ${h.cli}` : ''}`;
 
-export async function current(cwd: string): Promise<HarnessVersion> {
+export async function current(cwd: string, model = config.workModel): Promise<HarnessVersion> {
   const s = await slowParts();
-  const parts = { workspace: await workspaceCommit(cwd), lazywhale: s.lazywhale, override: overrideHash(), model: config.workModel, cli: s.cli };
+  const parts = { workspace: await workspaceCommit(cwd), lazywhale: s.lazywhale, override: overrideHash(), model, cli: s.cli };
   return { id: 'h-' + sha(JSON.stringify(parts)).slice(0, 8), ...parts };
 }
 
@@ -90,9 +90,9 @@ export function get(id: string | null | undefined): HarnessVersion | null {
 }
 
 /** A session of this task is being launched in `cwd`: record what drives it. The timeline says so when it changed. */
-export async function stamp(task: string, session: string, cwd: string): Promise<HarnessVersion | null> {
+export async function stamp(task: string, session: string, cwd: string, model = config.workModel): Promise<HarnessVersion | null> {
   try {
-    const h = await current(cwd);
+    const h = await current(cwd, model);
     db.prepare('INSERT OR IGNORE INTO harness (id, workspace, lazywhale, override, model, cli, first_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(h.id, h.workspace, h.lazywhale, h.override, h.model, h.cli, now());
     const before = (db.prepare('SELECT harness FROM tasks WHERE id = ?').get(task) as { harness: string | null } | undefined)?.harness ?? null;

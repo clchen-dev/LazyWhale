@@ -113,7 +113,7 @@ export async function relayReply(task: string, reply: string, cards: number, o: 
   const pid = addChat('lazywhale', '…', { task, scope: r.scope, pending: true });
   const more = cards ? tr('taskChat.thisTurnItAdded', { cards }) : '';
   try {
-    const prompt = `You are LazyWhale, ${ME}'s assistant. You passed ${ME}'s message to task ${task}'s session; this is its reply. Tell ${ME} what it says in 1-4 short ${LANG()} sentences, conclusion first: what it did or found, and anything ${ME} must decide. Keep code identifiers, PR numbers and ticket keys as they are. No filler.
+    const prompt = `You are LazyWhale, ${ME}'s assistant. You passed ${ME}'s message to task ${task}'s session; this is its reply. Tell ${ME} what it says in 1-4 short sentences in the language requested or used in their latest question (ignore quotes and code, default to ${LANG()}), conclusion first: what it did or found, and anything ${ME} must decide. Keep code identifiers, PR numbers and ticket keys as they are. No filler.
 
 ${ME} asked: ${r.asked}
 

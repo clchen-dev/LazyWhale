@@ -25,7 +25,15 @@ function findCodex(own: string): string | null {
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /** What is remembered of a session: its conversation, whether it has begun, how many answers were passed on, and whether a turn was going on. */
-interface Memo { thread: string; begun: boolean; said: number; busy: boolean }
+interface Memo { base?: { model: string; effort: string }; overridden?: boolean; thread: string; begun: boolean; said: number; busy: boolean }
+function offered(data: unknown, includeHidden = false) {
+  return (Array.isArray(data) ? data : []).map(obj).flatMap(m => {
+    if ((!includeHidden && m.hidden) || typeof m.model !== 'string' || !m.model) return [];
+    const efforts = (Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts : [])
+      .map(x => obj(x).reasoningEffort).filter((x): x is string => typeof x === 'string');
+    return [{ model: m.model, efforts, normal: typeof m.defaultReasoningEffort === 'string' ? m.defaultReasoningEffort : undefined }];
+  });
+}
 interface Talk {
   rpc: Rpc; close: () => void; memo: Memo; save: () => void;
   turn: string | null; last: string;
@@ -74,12 +82,16 @@ export default definePlugin({
       if (!bin) return { ok: false, problem: ctx.tr('codexIsNotInstalled'), need: 'install' };
       const version = /(\d+\.\d+\.\S+)/.exec(await run(bin, ['--version']))?.[1] ?? '';
       if (!TESTED.includes(version)) return { ok: false, version, problem: ctx.tr('codexHasNotBeen', { version, TESTED: TESTED.join(ctx.tr('and')) }), need: 'version' };
-      const a = await ask(bin, home, (rpc) => rpc.request('account/read', { refreshToken: false }, 10_000));
+      const { a, modelOptions } = await ask(bin, home, async (rpc) => {
+        const a = await rpc.request('account/read', { refreshToken: false }, 10_000);
+        const list = await rpc.request('model/list', { limit: 100 }, 4000).catch(() => null);
+        return { a, modelOptions: offered(list?.data) };
+      });
       if (a.requiresOpenaiAuth && !a.account) {
         return { ok: false, version, problem: ctx.tr('codexIsNotSigned'), need: 'signIn' };
       }
       const a1 = obj(a.account);
-      return { ok: true, version, ...(a.account ? { who: typeof a1.email === 'string' ? a1.email : a1.type === 'apiKey' ? 'API key' : 'ChatGPT' } : {}) };
+      return { ok: true, version, ...(modelOptions.length ? { modelOptions } : {}), ...(a.account ? { who: typeof a1.email === 'string' ? a1.email : a1.type === 'apiKey' ? 'API key' : 'ChatGPT' } : {}) };
     }
     async function check(home: string): Promise<ExecutorCheck> {
       // One that was removed or put back since is looked at again at once.
@@ -279,6 +291,8 @@ export default definePlugin({
         const thread = obj(r.thread);
         if (typeof thread.id !== 'string' || (old?.begun && thread.id !== old.thread)) throw new Error(ctx.tr('gaveNoConversation'));
         const memo: Memo = old?.begun ? old : { thread: thread.id, begun: false, said: 0, busy: false };
+        // A turn override sticks to the thread, even across resume. Remember the original pair before changing it.
+        if (!memo.base && typeof r.model === 'string') memo.base = { model: r.model, effort: typeof r.reasoningEffort === 'string' ? r.reasoningEffort : '' };
         if (at.gone) throw new Error(ctx.tr('connectionClosed'));
         const t: Talk = { rpc, close: c.close, memo, save: () => saveMemo(s.id, memo), turn: null, last: '', allowed: new Map(), changes: new Map(), sending: Promise.resolve() };
         t.save();
@@ -308,11 +322,23 @@ export default definePlugin({
     }
     const talk = (r: SessionRef): Talk => { const t = talks.get(r.id); if (!t) throw new Error(ctx.tr('notConnectedToThis')); return t; };
 
-    async function deliver(t: Talk, text: string) {
+    async function deliver(t: Talk, text: string, choice: SessionRef['choice']) {
       const input = [{ type: 'text', text, text_elements: [] }], threadId = t.memo.thread;
       // The turn may end just now: then the message begins the next one.
       if (t.turn) { try { await t.rpc.request('turn/steer', { threadId, expectedTurnId: t.turn, input }); return; } catch { /* below */ } }
-      await t.rpc.request('turn/start', { threadId, input });
+      const use = choice?.model ? choice : t.memo.overridden ? t.memo.base : undefined;
+      // An omitted or null effort keeps the last turn's override. Resolve the model's own default explicitly.
+      let effort = use?.effort;
+      if (use && !effort) {
+        effort = checked?.result.modelOptions?.find(m => m.model === use.model)?.normal;
+        if (!effort) {
+          const list = await t.rpc.request('model/list', { limit: 100, includeHidden: true }, 4000).catch(() => null);
+          effort = offered(list?.data, true).find(m => m.model === use.model)?.normal;
+        }
+      }
+      await t.rpc.request('turn/start', { threadId, input, ...(use ? { model: use.model, effort: effort || null } : {}) });
+      t.memo.overridden = !!choice?.model;
+      t.save();
     }
 
     ctx.executors.provide('codex', {
@@ -323,7 +349,7 @@ export default definePlugin({
         return { command, args: ['app-server', '--listen', `unix://${s.socket}`, ...(await settings(s)).flatMap((x) => ['-c', x])], env: { CODEX_HOME: s.home } };
       },
       open,
-      async send(r, text) { const t = talk(r); const p = t.sending.then(() => deliver(t, text)); t.sending = p.catch(() => undefined); await p; },
+      async send(r, text) { const t = talk(r); const p = t.sending.then(() => deliver(t, text, r.choice)); t.sending = p.catch(() => undefined); await p; },
       async interrupt(r) { const t = talk(r); if (t.turn) await t.rpc.request('turn/interrupt', { threadId: t.memo.thread, turnId: t.turn }); },
       async close(r) { const t = talks.get(r.id); if (!t) return; talks.delete(r.id); t.memo.busy = false; t.save(); t.close(); },
     });

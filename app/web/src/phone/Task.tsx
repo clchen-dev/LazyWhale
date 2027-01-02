@@ -56,7 +56,7 @@ export function PhoneTask() {
       sub={<span className="ph-sub"><StateDot state={state} />{STATE_LABEL[state]} · {taskWords(id)}</span>}>
       <div className="seg ph-seg" role="group" aria-label={tr('task.thisTask')}>{VIEWS.map(([k, label]) => <button key={k} type="button" aria-pressed={view === k} onClick={() => setPicked({ id, view: k })}>{label()}</button>)}</div>
       <Paused d={d} />
-      {view === 'talk' ? <SessionTalk key={id} taskId={id} agent={agent ?? 'Claude'} onTerminal={agent ? undefined : 'computer'} session={d.sessions.filter((x) => x.role === 'worker').at(-1)}
+      {view === 'talk' ? <SessionTalk executor={d.task.executor} key={id} taskId={id} agent={agent ?? 'Claude'} onTerminal={agent ? undefined : 'computer'} session={d.sessions.filter((x) => x.role === 'worker').at(-1)}
         closed={t.state === 'archived'} asks={{ ...asks, cards: line }} />
         : view === 'log' ? <Timeline d={d} />
         : <AskCtx.Provider value={(q) => { askAbout({ task: id, ...q }); void nav({ to: '/' }); }}><Now d={d} /></AskCtx.Provider>}

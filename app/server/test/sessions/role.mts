@@ -18,6 +18,13 @@ console.log(`    role ${bytes(normal)}, blank ${bytes(blank)} bytes; limit ${ROL
 for (const [name, r] of Object.entries({ normal, blank })) assert.ok(bytes(r) <= ROLE_MAX, `${name}: ${bytes(r)} bytes, over ROLE_MAX (${ROLE_MAX}). Say it shorter; do not raise the limit or cut a safety rule`);
 step('the role stays under its limit');
 
+for (const r of [normal, blank]) {
+  assert.match(r, /Each turn, reply .*language they request or use in their latest message/);
+  assert.match(r, /Ignore quoted text, code and tool output/);
+  assert.doesNotMatch(r, /even when their message/);
+  assert.match(r, /Text for Jira, GitHub, Confluence and Slack is English unless the thread is in Chinese/);
+}
+
 const SAFETY: [string, RegExp][] = [
   ['no merge', /Never merge a PR/], 
   ['secrets', /Never put a secret or token .* not even in a test or an example/], ['the gate', /Never route around the gate/],

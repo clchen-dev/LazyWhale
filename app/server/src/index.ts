@@ -17,7 +17,8 @@ import { config } from './config.ts';
 import { setHandsOn as markInUse } from './core/slots.ts';
 import { db, kv } from './db.ts';
 import { broadcast, onChanged, subscribe, changed } from './bus.ts';
-import { executorUsage, listExecutors } from './core/executors.ts';
+import { claudeOptions, modelInfo, saveModel, supported } from './core/sessionModel.ts';
+import { agentCheck, executorUsage, listExecutors } from './core/executors.ts';
 import { once, outcomeOf } from './core/onceSent.ts';
 import * as sessions from './sessions.ts';
 import * as mcp from './mcpApi.ts';
@@ -349,6 +350,23 @@ app.register(async (f) => {
 
 // What a new task can run on: Claude, and the executors of the plugins that are on.
 app.get('/api/executors', async () => listExecutors());
+app.route({
+  method: ['GET', 'POST'], url: '/api/executors/:id/model',
+  async handler(req, reply) {
+    try {
+      const agent = (req.params as { id: string }).id;
+      const task = (req.query as { task?: string }).task;
+      if (!supported(agent) || (task !== undefined && (!task || typeof task !== 'string' || tasks.getTask(task)?.executor !== agent))) throw new Error(tr('modelPick.invalid'));
+      const options = agent === 'claude' ? claudeOptions() : (await agentCheck(agent)).modelOptions ?? [];
+      if (req.method === 'POST') {
+        const b = body(req);
+        if (b.reset !== true && (typeof b.model !== 'string' || typeof b.effort !== 'string')) throw new Error(tr('modelPick.invalid'));
+        saveModel(agent, task, options, b.reset === true ? null : { model: String(b.model), effort: String(b.effort) });
+      }
+      return modelInfo(agent, task, options);
+    } catch (e) { return fail(reply, e); }
+  },
+});
 // The one choice of what does the work (core/inUse.ts).
 app.get('/api/in-use', async () => { await inUse.settle(); return inUse.inUse(); });
 app.post('/api/in-use', async (req, reply) => {

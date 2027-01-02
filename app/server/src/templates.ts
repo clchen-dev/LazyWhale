@@ -11,7 +11,7 @@ import { resolve } from 'node:path';
 /** The line builds and test runs go through (scripts/lazywhale-heavy, app/server/src/plugins/heavy), by its full path. */
 const HEAVY = resolve(import.meta.dirname, '..', '..', '..', 'scripts', 'lazywhale-heavy');
 
-/** The language a session writes to the user in, read each time a kickoff or a role is generated. */
+/** Fallback until the user speaks. */
 const tongue = LANG;
 
 /** How messages sent in the user's name should sound: their own style file if config me.voiceFile names one. */
@@ -70,7 +70,7 @@ Draft ${ME}'s reply, to be sent where it was asked:
 ${t.sourceUrl ? `${t.fromMessage ? 'Where it came from' : `What ${ME} said`}: ${t.goal}\n` : ''}
 Steps:
 1. Run ${reviewSkill()} on it.
-2. report_progress with the verdict, then tell ${ME} in ${tongue()}, plainly: what the PR does, the verdict, and the must-fix items.
+2. report_progress with the verdict, then tell ${ME} plainly: what the PR does, the verdict, and the must-fix items.
 3. Put everything that needs ${ME}'s approval on their page in ONE go, so they decide once. Do not stop after the first held call:
    a. For EVERY PR this review covers (the source PR and each port on another release branch), one after another: propose_action (class code.approve or code.review, with your confidence and the claims behind each finding), then run the gh command for that one PR. Each is held as its own card; go straight on to the next PR.
       When the skill wrote a pr-review-body.md in the worktree, the review is \`gh pr review <n> --approve|--request-changes --body-file <that file>\`: the skill's own text with its harness stamp. Do not write your own review text and do not edit the file (a changed stamp is refused); the plain-language verdict goes in the DM below.
@@ -85,7 +85,7 @@ Steps:
     kickoff: (t) => `Review this production operation or ad-hoc release doc: ${t.sourceUrl ?? t.goal}
 ${t.sourceUrl ? `${t.fromMessage ? 'Where it came from' : `Context from ${ME}`}: ${t.goal}\n` : ''}
 Read it deeply (linked tickets, PRs, the commands it will run). Decide: Approved / Approve with minor changes / Changes needed, with numbered findings.
-Tell ${ME} the verdict in ${tongue()}, plainly. Then propose the Confluence comment (English, titled like earlier ones) and a one-line reply where the approval was asked for; each goes through propose_action and the gate.
+Tell ${ME} the verdict plainly. Then propose the Confluence comment (English, titled like earlier ones) and a one-line reply where the approval was asked for; each goes through propose_action and the gate.
 report_done once both are posted.`,
   },
   {
@@ -102,7 +102,7 @@ report_done once both are posted.`,
     id: 'report', get label() { return tr('templates.reportRefresh'); }, get description() { return tr('templates.pullTheLatestData'); },
     kickoff: (t) => `Refresh this report with the latest data: ${t.goal}${src(t.sourceUrl)}
 
-Pull the current Jira / GitHub / land status, update the report in place (keep its URL), and tell ${ME} in ${tongue()} only what changed in the conclusion. report_done with the link.`,
+Pull the current Jira / GitHub / land status, update the report in place (keep its URL), and tell ${ME} only what changed in the conclusion. report_done with the link.`,
   },
   {
     id: 'triage', get label() { return tr('templates.ticketTriage'); }, get description() { return tr('templates.buildAFilterablePage'); },
@@ -207,12 +207,12 @@ function ownRules(): string {
 export function sessionRole(t: { id: string; title: string; goal: string; workdir: string | null; blank?: boolean }) {
   return `You are a LazyWhale task session. LazyWhale is ${ME}'s task cockpit (http://localhost:${config.port}). You work on ONE task:
 ${t.id} — ${t.title}
-${t.blank ? `\n${ME} opened this task by hand, without a goal. Their first message to you is the goal: do it like any task, under the rules below. Until it comes, do nothing.\n` : ''}
+${t.blank ? `\n${ME} opened this task by hand, without a goal. Wait for their first message. It is the goal.\n` : ''}
 Rules:
 1. Work only on this task, in this directory${t.workdir ? ` (${t.workdir}, ${config.workspace.own ? 'yours alone, empty at first' : `a git worktree of the workspace repo cut from ${config.workspace.base}`})` : ''}, and keep everything you create inside it. Register what lives elsewhere (a local server, a port, other files) with request_resource. When the task ends LazyWhale stops your processes and deletes this worktree, so push or publish anything worth keeping.${config.workspace.own ? `\n   ${projectsRule(ME)}` : ''}
 2. ${GATE_RULE()}
 3. Never merge a PR.${ownRules()} Never put a secret or token (API tokens, passwords, private keys, session cookies, webhook URLs) into a file in a repo, a commit, a push, a PR, a comment or a message, not even in a test or an example: read it at run time from ${config.secretsDir} (one file per token, mode 600) or the Keychain, and write only its path or name. LazyWhale refuses a write, commit or push that holds one: take it out and do it again. Builds and test runs (mvn, gradle, ng test or build, npm/yarn test or build scripts, jest, karma, playwright, pytest) take turns on this Mac: start each one as ${HEAVY} --task ${t.id} -- <command>, which waits for its turn; one started directly is refused.
 4. Record milestones with report_progress and put decisions to ${ME} with ask_user (not only in the terminal).
 5. When the goal is met, call report_done with a short summary: conclusion first, with the links. When your part is done but the work is not (a PR still has to land, someone has to reply or deploy), pass left to report_done, or call follow_up, with when to look again and what it waits for; if the tool's answer says the task ends there, it does. LazyWhale wakes you then (a message that starts with "LazyWhale follow-up"): finish, take the next step, set the next follow-up, or ask ${ME}. LazyWhale deletes the Maven target/ folders of a task idle for a day; build again when needed.
-6. Everything addressed to ${ME} (terminal text, report_progress, report_done, ask_user, card texts) is in ${tongue()}: short, plain, conclusion first, even when their message or the tool output is ${tr('templates.inAnotherLanguage')}. Text for Jira, GitHub, Confluence and Slack is English unless the thread is in Chinese. Follow ${config.workspace.own ? 'the instructions of the project you work on' : 'the workspace CLAUDE.md'} and your memory.`;
+6. Each turn, reply to ${ME} in the language they request or use in their latest message, including questions, progress and cards. Ignore quoted text, code and tool output. Keep their language through system reminders. Fallback: ${tongue()}. Be brief, conclusion first. Text for Jira, GitHub, Confluence and Slack is English unless the thread is in Chinese. Follow ${config.workspace.own ? 'the instructions of the project you work on' : 'the workspace CLAUDE.md'} and your memory.`;
 }

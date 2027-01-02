@@ -1,0 +1,41 @@
+import { kv } from '../db.ts';
+import { config } from '../config.ts';
+import { tr } from '../i18n.ts';
+
+export type Choice = { model: string; effort: string };
+export type Option = { model: string; efforts: string[]; normal?: string };
+const key = (agent: string, task?: string | null) => 'chat.model.' + JSON.stringify([agent, task || null]);
+const effortKey = (agent: string, model: string) => 'chat.effort.' + JSON.stringify([agent, model]);
+export const supported = (agent: string) => ['claude', 'codex', 'opencode-go'].includes(agent);
+export const claudeOptions = (): Option[] => [...new Set([config.workModel, 'opus', 'sonnet', 'haiku'])].map(model => ({
+  model, efforts: /opus|sonnet/i.test(model) ? ['low', 'medium', 'high'] : [],
+}));
+export function sessionModel(agent: string, task?: string | null): Choice {
+  const own = task && kv.get<Choice | null>(key(agent, task));
+  return own || kv.get<Choice>(key(agent)) || { model: agent === 'claude' ? config.workModel : '', effort: '' };
+}
+export function modelInfo(agent: string, task: string | undefined, options: Option[]) {
+  const own = task ? kv.get<Choice | null>(key(agent, task)) : null;
+  return { own: !!own, choice: sessionModel(agent, task), base: sessionModel(agent),
+    options: options.map(o => {
+      const previous = kv.get<string>(effortKey(agent, o.model));
+      return { ...o, preferred: previous && o.efforts.includes(previous) ? previous : '' };
+    }) };
+}
+export function saveModel(agent: string, task: string | undefined, options: Option[], choice: Choice | null) {
+  if (!supported(agent)) throw new Error(tr('modelPick.invalid'));
+  if (choice) {
+    const o = options.find(x => x.model === choice.model);
+    if (!o || (choice.effort !== '' && !o.efforts.includes(choice.effort))) throw new Error(tr('modelPick.invalid'));
+    if (!task) kv.set(effortKey(agent, choice.model), choice.effort);
+  }
+  kv.set(key(agent, task), choice);
+}
+const stamp = (id: string) => 'chat.started.' + id;
+export function rememberModel(id: string, choice: Choice) { kv.set(stamp(id), choice); }
+export function modelChanged(r: { id: string; executor: string; task: string | null }) {
+  if (!r.task || !supported(r.executor)) return false;
+  const before = kv.get<Choice>(stamp(r.id)) ?? { model: r.executor === 'claude' ? config.workModel : '', effort: '' };
+  const next = sessionModel(r.executor, r.task);
+  return next.model !== before.model || next.effort !== before.effort;
+}

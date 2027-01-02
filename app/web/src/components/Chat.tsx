@@ -1,3 +1,4 @@
+import { ModelPick } from './ModelPick';
 // The main chat (主会话): everything said to LazyWhale. SessionTalk is the other conversation: with the task's own session, directly.
 import { TaskLink } from './TaskLink';
 import { useEffect, useRef, useState } from 'react';
@@ -223,7 +224,7 @@ export interface Asks { n: number; key: string; cards: React.ReactNode }
  * What you type goes to it directly, not through LazyWhale's chat. For an agent without a terminal (Codex) it is the
  * only view; for Claude the other one is its terminal (`onTerminal`), where its own questions are answered.
  */
-export function SessionTalk({ taskId, session, agent, closed, top, asks, onTerminal }: { taskId: string; session: SessionSummary | undefined; agent: string; closed: boolean; top?: React.ReactNode; asks: Asks; /** `computer`: its terminal is not on this page. */ onTerminal?: (() => void) | 'computer' }) {
+export function SessionTalk({ executor, taskId, session, agent, closed, top, asks, onTerminal }: { executor: string; taskId: string; session: SessionSummary | undefined; agent: string; closed: boolean; top?: React.ReactNode; asks: Asks; /** `computer`: its terminal is not on this page. */ onTerminal?: (() => void) | 'computer' }) {
   const [n, setN] = useState(PAGE);
   const { data, error, isFetching } = useMessages(session?.id, n);
   const activity = useSessionActivity(session?.id);
@@ -291,6 +292,7 @@ export function SessionTalk({ taskId, session, agent, closed, top, asks, onTermi
         </div>
       </div>
       <div className="lazywhale-ask">
+        {!closed && <ModelPick agent={executor} task={taskId} />}
         {any && !inView && <button type="button" className="asks-jump" onClick={() => asksRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })}>{tr('chat.thingOneOtherWaiting', { n: asks.n })} <span aria-hidden>↓</span></button>}
         <ReplyBox draft={`session:${taskId}`} chat autoFocus onStop={working && session ? () => api.interrupt(session.id) : undefined} minRows={1} placeholder={closed ? tr('chat.thisTaskIsCleaned') : tr('chat.messageThisTask')} short={closed ? tr('phoneView.writeToReopenIt') : undefined} onSend={send} />
       </div>

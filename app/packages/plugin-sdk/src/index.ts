@@ -222,6 +222,7 @@ export interface Connector {
 // ----- executors: the plugin knows how to talk to an agent; LazyWhale decides what the agent may do -----
 
 export interface SessionRef {
+  choice?: { model: string; effort: string };
   id: string;
   task: string | null;
   /** The task's folder: the agent works here. */
@@ -256,7 +257,7 @@ export interface LaunchSpec {
   confine?: { programs: string[]; writes: string[]; locked: string[]; listens?: boolean };
 }
 /** Whether the agent can be used on this Mac now; `problem` tells the user what to do about it. */
-export interface ExecutorCheck { ok: boolean; version?: string; /** The account it is signed in to, when it can also sign out (`signOut`). */ who?: string; /** Why, for the user: ctx.tr. */ problem?: string; /** What would help: getting it, getting the version this plugin knows, signing in. Without it only `problem` is shown. */ need?: 'install' | 'version' | 'signIn' }
+export interface ExecutorCheck { modelOptions?: { model: string; efforts: string[]; normal?: string }[]; ok: boolean; version?: string; /** The account it is signed in to, when it can also sign out (`signOut`). */ who?: string; /** Why, for the user: ctx.tr. */ problem?: string; /** What would help: getting it, getting the version this plugin knows, signing in. Without it only `problem` is shown. */ need?: 'install' | 'version' | 'signIn' }
 /** A sign-in to the agent's own account. idle: none goes on, or it is done (`check` says which). open: the user signs in on the page at `url`; `opened`: the agent opened it in the browser itself. */
 export interface ExecutorSignIn { state: 'idle' | 'starting' | 'open' | 'failed'; url: string | null; opened?: boolean; /** In words for the user. */ error: string | null }
 /** How much of the agent's account is used, as the agent itself says. What it does not tell is null. */

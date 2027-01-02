@@ -15,7 +15,7 @@ import { api, ApiError, errorText } from '../api';
 import { toast } from '../store';
 import { getDraft, setDraft } from './drafts';
 import { tr } from './i18n';
-import { inApp } from './notify';
+import { microphone, permission } from './microphone';
 import { isLetGo, isShortcut, keyWords } from './shortcuts';
 import { composing } from './composing';
 
@@ -59,7 +59,7 @@ const pageTask = () => taskOfPath(window.location.pathname);
 const refused = (e: unknown) => ['NotAllowedError', 'SecurityError'].includes((e as { name?: string })?.name ?? '');
 function micError(e: unknown): string {
   const name = (e as { name?: string })?.name;
-  if (refused(e)) return tr(inApp ? 'voice.macosBlocksTheMicrophone' : 'voice.theBrowserBlockedThe');
+  if (refused(e)) return tr(microphone ? 'voice.captureDenied' : 'voice.theBrowserBlockedThe');
   if (name === 'NotFoundError' || name === 'OverconstrainedError') return tr('voice.noMicrophoneFound');
   if (name === 'NotReadableError') return tr('voice.anotherAppIsHolding');
   return tr('voice.couldNotOpenThe', { error: errorText(e) });
@@ -91,6 +91,7 @@ async function readStatus(): Promise<VoiceStatus | null> {
 }
 
 export class VoiceController {
+  private attempt = 0;
   private snap: VoiceSnap = IDLE;
   private subs = new Set<() => void>();
   private rec: Rec | null = null;
@@ -177,30 +178,41 @@ export class VoiceController {
     if (!window.isSecureContext) { this.release(); return this.set({ ...IDLE, state: 'setup' }); }
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') return this.fail(tr('voice.thisPageCannotReach'));
     // Made before the permission prompt, while the click still counts as a user gesture; made after, it can start suspended.
+    const attempt = ++this.attempt;
+    const stopped = () => attempt !== this.attempt || this.snap.state !== 'starting' || active !== this;
     const ctx = new AudioContext();
+    const access = await permission(microphone);
+    if (stopped()) { void ctx.close(); return; }
+    if (access !== 'web' && access !== 'granted') {
+      void ctx.close();
+      if (access === 'denied') return this.fail(tr('whaleDesktop' in window ? 'voice.petDenied' : 'voice.macosBlocksTheMicrophone'), true);
+      return this.fail(tr(access === 'restricted' ? 'voice.micRestricted' : 'voice.micUnavailable'));
+    }
     const st = await readStatus();
+    if (stopped()) { void ctx.close(); return; }
     if (st && !st.ready) {
       void ctx.close();
       // The model LazyWhale downloads by itself: this press starts it, unless it failed a moment ago, and the next one reads its state again.
       if (st.downloads) {
         statusAt = 0;
         const { state, percent, error } = (await api.voiceWarm().catch(() => null))?.install ?? st.qwen.install;
+        if (stopped()) return;
         if (state === 'failed') return this.fail(tr('voice.theSpeechModelDownload', { error }));
         if (st.qwen.install.state === 'running') return this.fail(tr('voice.theSpeechModelIs', { percent }));
         return this.fail(tr('voice.lazywhaleIsDownloadingThe'));
       }
       return this.fail(st.enabled ? tr('voice.voiceInputIsMissing', { missing: st.missing.join(tr('common.semicolon')) }) : tr('voice.voiceInputIsOff'));
     }
-    if (this.snap.state !== 'starting' || active !== this) { void ctx.close(); return; }
     void api.voiceWarm().catch(() => undefined);
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
     } catch (e) {
       void ctx.close();
-      return this.fail(micError(e), inApp && refused(e));
+      if (!stopped()) return this.fail(micError(e), !!microphone && !microphone.ask && refused(e));
+      return;
     }
-    if (this.snap.state !== 'starting' || active !== this) { stream.getTracks().forEach((t) => t.stop()); void ctx.close(); return; }
+    if (stopped()) { stream.getTracks().forEach((t) => t.stop()); void ctx.close(); return; }
     const mime = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find((m) => MediaRecorder.isTypeSupported(m));
     const recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
     const analyser = ctx.createAnalyser();

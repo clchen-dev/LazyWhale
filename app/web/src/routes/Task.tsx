@@ -577,7 +577,7 @@ export function TaskPage() {
         {tab === 'timeline' && <Timeline d={d} />}
         {tab === 'resources' && <Resources d={d} />}
         {tab === 'term' && (chat
-          ? <SessionTalk key={id} onTerminal={agent ? undefined : () => showAs('term')} taskId={id} agent={agent ?? 'Claude'} asks={waitingHere(d, snap?.queue ?? [], hiddenIds, now)} session={d.sessions.filter((x) => x.role === 'worker').at(-1)} closed={d.task.state === 'archived'} top={d.task.blank ? <BlankHint here /> : null} />
+          ? <SessionTalk executor={d.task.executor} key={id} onTerminal={agent ? undefined : () => showAs('term')} taskId={id} agent={agent ?? 'Claude'} asks={waitingHere(d, snap?.queue ?? [], hiddenIds, now)} session={d.sessions.filter((x) => x.role === 'worker').at(-1)} closed={d.task.state === 'archived'} top={d.task.blank ? <BlankHint here /> : null} />
           : <Term d={d} tools={tools} />)}
       </main>
     </>

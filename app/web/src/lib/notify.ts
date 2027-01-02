@@ -3,18 +3,19 @@
 // click brings this window forward on what it is about. macOS shows the rest through osascript, and a click on one of
 // those opens Script Editor instead.
 import type { DesktopNote, NoteLink, PageMessage } from '@ws/shared';
+import { microphone } from './microphone';
 import { PHONE } from './view';
 
 export type NotePermission = NotificationPermission | 'unsupported';
 
 /** What the Mac app offers its page (app/mac/src/main.rs PAGE). Each answer is macOS' own. */
 interface AppNotes { state(): Promise<NotificationPermission>; ask(): Promise<NotificationPermission>; settings(): Promise<void>; show(n: { title: string; body: string; tag: string; link: string }): Promise<void> }
-const shell = typeof window === 'undefined' ? undefined : (window as { lazywhaleApp?: { notes?: AppNotes; mic?: { settings(): Promise<void> } } }).lazywhaleApp;
+const shell = typeof window === 'undefined' ? undefined : (window as { lazywhaleApp?: { notes?: AppNotes } }).lazywhaleApp;
 const app = shell?.notes;
 /** This page is in the Mac app's window. */
 export const inApp = !!app;
 /** Opens macOS' own page for the microphone. An app from before it was there cannot. */
-export const openMicSettings = shell?.mic ? () => void shell.mic!.settings().catch(() => undefined) : null;
+export const openMicSettings = microphone ? () => void microphone!.settings().catch(() => undefined) : null;
 let appState: NotificationPermission = 'default';
 
 /** Whether this page may notify. In a browser only a secure address (127.0.0.1, localhost, https) can ask at all. */

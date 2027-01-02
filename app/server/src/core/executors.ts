@@ -1,3 +1,4 @@
+import { rememberModel, sessionModel, supported } from './sessionModel.ts';
 import { serverNow } from './oldNames.ts';
 import { mkdirSync, realpathSync, rmSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
@@ -108,7 +109,7 @@ const boxFile = (id: string) => join(sessDir, `${id}.box.sb`);
 const madeHome = (executor: string) => { for (const d of [homes, homeOf(executor)]) mkdirSync(d, { recursive: true, mode: 0o700 }); return homeOf(executor); };
 
 export interface ExecRow { id: string; task: string | null; cwd: string; executor: string }
-export const refOf = (r: ExecRow): SessionRef => ({ id: r.id, task: r.task, cwd: r.cwd, socket: socketOf(r.id), home: runsApis(r.executor) ? join(homeOf(r.executor), shortOf(r.id)) : homeOf(r.executor) });
+export const refOf = (r: ExecRow): SessionRef => ({ ...(supported(r.executor) ? { choice: sessionModel(r.executor, r.task) } : {}), id: r.id, task: r.task, cwd: r.cwd, socket: socketOf(r.id), home: runsApis(r.executor) ? join(homeOf(r.executor), shortOf(r.id)) : homeOf(r.executor) });
 /** LazyWhale's tools for a session, as a program to run. */
 export const mcpOf = (r: ExecRow): SessionSpec['mcp'] => ({
   name: 'lazywhale', command: process.execPath, args: [join(config.root, 'app/node_modules/tsx/dist/cli.mjs'), join(config.root, 'app/server/src/mcp-stdio.ts')],
@@ -189,7 +190,12 @@ export function startState(id: string): { began: boolean; listens: boolean; code
 }
 
 export const openSession = (r: ExecRow) => call(r.executor, 'open', [specOf(r)]);
-export const sendTo = (r: ExecRow, text: string) => { tellAgain(r.id); return call(r.executor, 'send', [refOf(r), text]); };
+export const sendTo = async (r: ExecRow, text: string) => {
+  tellAgain(r.id);
+  const ref = refOf(r);
+  await call(r.executor, 'send', [ref, text]);
+  if (r.executor === 'codex' && ref.choice) rememberModel(r.id, ref.choice);
+};
 export const interruptIt = (r: ExecRow) => call(r.executor, 'interrupt', [refOf(r)]);
 /** Homes of sandboxed sessions that are gone. One whose task was cleaned up stays: it holds the conversation. */
 export function pruneHomes(at = Date.now()): number {

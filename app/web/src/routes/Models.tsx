@@ -1,3 +1,4 @@
+import { ModelPick } from '../components/ModelPick';
 // Settings → Models: every coding agent a task can run on, in one list (docs/MODEL-ACCESS.md). Claude Code runs from the core and
 // is always there; the others come from plugins that provide an executor, each with its own switch here.
 import { Link } from '@tanstack/react-router';
@@ -62,6 +63,7 @@ function ClaudeRow({ problem, setup }: { problem: string | null; setup: boolean 
     <Row label={<span className="plug-name"><SettingsIcon id="claude" />Claude Code</span>} hint={<>
       <span className={(problem ? !setup : out) ? 'bad' : undefined}>{state}</span><br />{tr('guide.aboutClaude')}
     </>}>
+      <ModelPick agent="claude" />
       {problem && guide && <Link to="/guide" className="btn sm">{tr('guide.setUp')}</Link>}
       <Link to="/settings/$section" params={{ section: 'accounts' }} className="btn sm">{tr('models.accountsAndUsage')}</Link>
     </Row>
@@ -82,6 +84,7 @@ function AgentRow({ id, p, title, second, e, asking, again }: { id: string; p: P
     <Row label={<span className="plug-name"><SettingsIcon id={sectionOf(p)} />{title}</span>} hint={<>
       <span className={bad && !asking && !e?.setup ? 'bad' : undefined}>{state}</span>{p.on && !bad && e && <UsageLine id={e.id} />}<br />{id === 'opencode-go' ? tr('guide.aboutOpencodeGo') : id === 'opencode' ? tr('guide.aboutOpencode') : pick(p.description)}
     </>}>
+      {p.on && <ModelPick agent={id} />}
       {p.on && (bad || !e) && <button type="button" className="btn sm" disabled={asking} onClick={again}>{tr('common.checkAgain')}</button>}
       {p.on && bad && !asking && guide && <Link to="/guide" className="btn sm">{tr('guide.setUp')}</Link>}
       {p.on && !bad && e?.who && <button type="button" className="btn sm quiet" disabled={asking || leaving} onClick={() => void signOut()}>{tr('models.signOut')}</button>}

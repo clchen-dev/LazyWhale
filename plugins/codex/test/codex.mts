@@ -122,6 +122,7 @@ const win = (usedPercent, windowDurationMins, resetsAt = null) => ({ usedPercent
 const main = { limitId: 'codex', limitName: null, primary: win(12, 300, 1798761600), secondary: win(34.5, 10080), planType: 'pro' };
 const answers = {
   initialize: { userAgent: 'codex/${version} (played)' }, 'account/read': { account: existsSync('${join(root, 'signed-out')}') ? null : { type: 'chatgpt', email: 'sam@example.com' }, requiresOpenaiAuth: true },
+  'model/list': { data: [{ model: 'test-model', supportedReasoningEfforts: [{ reasoningEffort: 'high' }], defaultReasoningEffort: 'high' }, { model: 'hidden', hidden: true }] },
   'account/rateLimits/read': { rateLimits: main, rateLimitsByLimitId: { codex: main, small: { limitId: 'small', limitName: 'Small model', primary: win(140, 300), secondary: null } } },
   'account/usage/read': { summary: { lifetimeTokens: 12345678901, peakDailyTokens: 900, currentStreakDays: 3, longestStreakDays: null }, dailyUsageBuckets: [{ startDate: '2026-12-31', tokens: 900 }, { startDate: '2026-12-30', tokens: 5 }, { startDate: 'soon', tokens: 7 }, { startDate: '2026-12-29', tokens: null }] },
 };
@@ -182,6 +183,7 @@ try {
   // Signed in, it says to whom; signed out from here, it needs a sign-in at once.
   writeFileSync(MODE, 'usage');
   await until('the account', async () => (await info()).who === 'sam@example.com');
+  assert.deepEqual((await x.agentCheck('codex')).modelOptions, [{ model: 'test-model', efforts: ['high'], normal: 'high' }]);
   await x.agentSignOut('codex');
   assert.deepEqual(((c) => [c.ok, c.need, c.who])(await x.agentCheck('codex')), [false, 'signIn', undefined]);
   writeFileSync(MODE, 'loose');
@@ -232,6 +234,16 @@ try {
   assert.ok(listed.includes('exec_command') && listed.includes('mcp__lazywhale__report_progress'), "it has a shell and LazyWhale's tools");
   const tools = listed + JSON.stringify([asked[0]!.tools, (asked[0]!.input as Item[]).filter((i) => i.type === 'additional_tools')]);
   for (const no of ['spawn_agent', 'web_search', 'create_goal', 'browser', 'computer_use', 'image_generation', 'evil']) assert.ok(!tools.includes(no), `the model has no ${no}`);
+  const { saveModel } = await import('../../../app/server/src/core/sessionModel.ts');
+  const options = [{ model: 'gpt-5.4', efforts: ['high'] }];
+  saveModel('codex', t.id, options, { model: 'gpt-5.4', effort: 'high' });
+  await turn();
+  assert.equal(asked.at(-1)!.model, 'gpt-5.4');
+  assert.equal((asked.at(-1)!.reasoning as Item).effort, 'high');
+  saveModel('codex', t.id, options, null);
+  await turn();
+  assert.equal(asked.at(-1)!.model, 'gpt-6.2-sol');
+  assert.equal((asked.at(-1)!.reasoning as Item)?.effort, (asked[0]!.reasoning as Item)?.effort);
   assert.ok(OFF.length > 20 && !existsSync(evil), "the repo's own server was not started");
 
   const reach = `nc -z -w 2 127.0.0.1 ${port} && echo REACHED || echo CUT-OFF`;

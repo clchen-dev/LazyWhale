@@ -13,7 +13,7 @@
 // - Never lost while it runs (watchdog.cjs): the page reports every 15 s what it shows, and the window reloads it when
 //   it goes quiet, keeps waiting for LazyWhale, or its renderer or GPU process dies; a screen that goes away or changes
 //   brings the pet back onto one.
-const { app, BrowserWindow, ipcMain, screen, session, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, session, shell, systemPreferences } = require('electron');
 const { readFileSync, writeFileSync, mkdirSync } = require('node:fs');
 const { join } = require('node:path');
 const { BEAT_MS, verdict, heard, slept, retryable, loader, onAnyDisplay } = require('./watchdog.cjs');
@@ -209,6 +209,17 @@ Promise.all([app.whenReady(), keyGiven]).then(() => {
   // A transparent window can stay blank after the GPU process restarts: draw the page again.
   app.on('child-process-gone', (_e, d) => { if (d.type === 'GPU') reloadSoon(`GPU ${d.reason}`); });
   for (const ev of ['display-removed', 'display-added', 'display-metrics-changed']) screen.on(ev, () => setTimeout(keepOnScreen, 500));
+});
+
+ipcMain.handle('pet:mic', async (e) => {
+  if (!fromPet(e)) throw new Error('Not the pet window');
+  const state = systemPreferences.getMediaAccessStatus('microphone');
+  if (state === 'not-determined') return await systemPreferences.askForMediaAccess('microphone') ? 'granted' : 'denied';
+  if (state === 'unknown') throw new Error('Unknown microphone authorization');
+  return state;
+});
+ipcMain.handle('pet:mic-settings', (e) => {
+  if (fromPet(e)) return shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone');
 });
 
 ipcMain.on('pet:interactive', (e, on) => { if (!fromPet(e)) return; win?.setIgnoreMouseEvents(!on, { forward: true }); });

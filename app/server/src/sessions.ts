@@ -37,6 +37,7 @@ import { ask as busAsk } from './core/bus.ts';
 import { keepSession, readableTranscript, restoreTranscript } from './core/conversations.ts';
 import { cutShort, executorNow, hasQuota, markCut, nameOf, ranOut, settle } from './core/inUse.ts';
 import { withoutBrief } from './core/handover.ts';
+import { modelChanged, rememberModel, sessionModel } from './core/sessionModel.ts';
 import { taskApi } from './core/modelApis.ts';
 import { toolsStamp } from './core/addedTools.ts';
 import { CLAUDE, addMessage, below, boxed, closeIt, doingNow, execWork, gateCalls, interruptIt, lastErrors, startState, messagesOf, openSession, sendTo, setDoing, titleOf, writeScript, TYPED, runsApis } from './core/executors.ts';
@@ -910,7 +911,9 @@ export const asArgument = (text: string) => (text.startsWith('-') ? ` ${text}` :
 export const transcriptFor = (cwd: string, id: string) => join(config.claudeProjects, cwd.replace(/[/.]/g, '-'), `${id}.jsonl`);
 
 /** Runs claude in a new window of the task's tmux session; the window stays as a shell after it exits. */
-async function launch(id: string, task: string | null, cwd: string, claudeArgs: string) {
+async function launch(id: string, task: string | null, cwd: string, args: string) {
+  const choice = sessionModel('claude', task);
+  const claudeArgs = baseArgs(choice) + ' ' + args;
   assertNotObserve('starting a Claude session');
   // The gate must see this session: its hook files are LazyWhale's own, and no settings file turns hooks off.
   const fixed = ensureHookFiles();
@@ -934,7 +937,7 @@ async function launch(id: string, task: string | null, cwd: string, claudeArgs: 
     `export LAZYWHALE_URL=http://127.0.0.1:${config.port}`,
     // Read by the workspace's harness-stamp / ledger-append (its review skill): which interaction layer and model ran.
     `export HARNESS_LAYER=${q('lazywhale@' + (await import('./harness.ts').then((h) => h.whaleCommit()).catch(() => '?')))}`,
-    `export HARNESS_MODEL=${q(config.workModel)}`,
+    `export HARNESS_MODEL=${q(choice.model)}`,
     ...(profile ? [`unset ${LOGIN_VARS.join(' ')}`, `export CLAUDE_CONFIG_DIR=${q(profile)}`, `export ANTHROPIC_CONFIG_DIR=${q(join(profile, 'anthropic'))}`] : []),
     ...Object.entries(GIT_ENV).map(([k, v]) => `export ${k}=${q(v)}`),
     `${q(config.claude)} ${claudeArgs} --settings ${q(hooksFile)} --mcp-config ${q(mcpFile)}${lookArg()}`,
@@ -942,11 +945,13 @@ async function launch(id: string, task: string | null, cwd: string, claudeArgs: 
     'exec /bin/zsh -l',
   ].join('\n') + '\n', { mode: 0o700 });
   // What drives this run (harness.ts), taken before claude starts so the task's first action already carries it.
-  if (task) await import('./harness.ts').then((h) => h.stamp(task, id, cwd)).catch(() => null);
+  if (task) await import('./harness.ts').then((h) => h.stamp(task, id, cwd, choice.model)).catch(() => null);
   const open = () => ensureWindow(sess, win, cwd, `/bin/zsh -l ${q(script)}`);
   let target = await open();
   // Its script ends in a shell, so the window stays whatever Claude Code does. Gone means tmux itself failed.
   if (!(await hasTarget(target))) { log.warn('a window closed by itself, made again', { session: id }); target = await open(); if (!(await hasTarget(target))) throw new Error(tr('sessions.windowWentAway')); }
+  if (oldRole(id)) kv.set('chat.oldRole.' + id, false);
+  rememberModel(id, choice);
   setAccountOf(id, account);
   void acceptStartupPrompts(target, cwd);
   return target;
@@ -988,6 +993,7 @@ async function launchForeignNow(r: Row, again = false): Promise<string> {
   const api = runsApis(r.executor) ? taskApi()?.id ?? null : null;
   // What a slow or failed start is looked up by: how long each step took, never what was said or which keys it has.
   const t0 = Date.now(), ms: Record<string, number> = {}, stage = (name: string) => { ms[name] = Date.now() - t0; };
+  const choice = sessionModel(r.executor, r.task);
   const script = await writeScript(r);
   stage('checked');
   const target = await ensureWindow(safeName(r.task ?? 'lazywhale'), `agent-${r.id.slice(0, 6)}`, r.cwd, `/bin/zsh -l ${q(script)}`);
@@ -995,6 +1001,8 @@ async function launchForeignNow(r: Row, again = false): Promise<string> {
   try {
     await untilListening(r, target, stage);
     await openSession(r);
+    if (oldRole(r.id)) kv.set('chat.oldRole.' + r.id, false);
+    rememberModel(r.id, choice);
     stage('connected');
     log.info('an agent started', { executor: r.executor, session: r.id, ms, again });
   } catch (e) {
@@ -1060,7 +1068,7 @@ export function agentArgs(id: string, cwd: string): string {
 }
 // Unless nothing is asked about, it starts in the normal mode whatever a project's own settings say; only LazyWhale's own
 // tools are not asked about. What the middle level lets through is answered in letsThrough.
-export const baseArgs = () => `${permissionLevel() !== 'all' ? '--permission-mode default --allowedTools mcp__lazywhale' : '--dangerously-skip-permissions'} --model ${q(config.workModel)}`;
+export const baseArgs = (choice = sessionModel('claude')) => `${permissionLevel() !== 'all' ? '--permission-mode default --allowedTools mcp__lazywhale' : '--dangerously-skip-permissions'} --model ${q(choice.model)}${choice.effort ? ` --effort ${q(choice.effort)}` : ''}`;
 /**
  * What "don't ask about this again" would let through, from what Claude Code offers for it: for this session only, never
  * kept in the project's files, and never a mode that asks about nothing.
@@ -1128,7 +1136,7 @@ async function resumeNow(id: string): Promise<SessionSummary> {
   const saved = !foreign(row) && restoreTranscript(row.transcript ?? transcriptFor(row.cwd, id));
   // The role and the agent are system prompts, which --resume doesn't keep: pass them again.
   // After a /clear in its window the session continues as another conversation (adoptNewConversation): resume that one.
-  const target = foreign(row) ? await launchForeign(row).catch((e) => { setAsleep(id, true); throw e; }) : await launch(id, row.task, row.cwd, `${baseArgs()} ${saved ? `--resume ${convId(id)}` : `--session-id ${id}`}${agentArgs(id, row.cwd)}${roleArgs(id)}`);
+  const target = foreign(row) ? await launchForeign(row).catch((e) => { setAsleep(id, true); throw e; }) : await launch(id, row.task, row.cwd, `${saved ? `--resume ${convId(id)}` : `--session-id ${id}`}${agentArgs(id, row.cwd)}${roleArgs(id)}`);
   db.prepare("UPDATE sessions SET target = ?, state = 'idle', updated_at = ? WHERE id = ?").run(target, now(), id);
   if (row.task) void import('./ledger.ts').then((l) => l.hold(row.task!, 'tmux-window', target, `session ${id.slice(0, 8)}`)).catch(quiet);
   changed('sessions');
@@ -1145,7 +1153,7 @@ export async function startSession(opts: { task: string | null; cwd: string; pro
   const promptFile = join(sessDir, `${id}.prompt`);
   if (opts.prompt) writeFileSync(promptFile, asArgument(opts.prompt));
   const name = opts.name ? ` --name ${q(opts.name)}` : '';
-  const target = await launch(id, opts.task, opts.cwd, `${baseArgs()} --session-id ${id}${name}${agentArgs(id, opts.cwd)}${roleArgs(id)}${opts.prompt ? ` "$(cat ${q(promptFile)})"` : ''}`);
+  const target = await launch(id, opts.task, opts.cwd, `--session-id ${id}${name}${agentArgs(id, opts.cwd)}${roleArgs(id)}${opts.prompt ? ` "$(cat ${q(promptFile)})"` : ''}`);
   const t = now();
   db.prepare(`INSERT INTO sessions (id, task, role, cwd, target, state, title, transcript, last_text, created_at, updated_at, prev)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)`)
@@ -1727,8 +1735,9 @@ export function currentId(id: string): string {
   return id;
 }
 /** The choice changed since this session's last turn began: the task's next message goes to the chosen one. */
+const oldRole = (id: string) => kv.get<boolean>('chat.oldRole.' + id);
 const movesOn = (r: Row) => !!r.task && r.role === 'worker'
-  && ((db.prepare('SELECT executor FROM tasks WHERE id = ?').get(r.task) as { executor: string } | undefined)?.executor !== r.executor || onOldApi(r));
+  && ((db.prepare('SELECT executor FROM tasks WHERE id = ?').get(r.task) as { executor: string } | undefined)?.executor !== r.executor || onOldApi(r) || modelChanged(r));
 /** Claude sessions whose turn is over, though commands they started may still run (their state is then still "working"). */
 const turnOver = new Set<string>();
 /**
@@ -1798,7 +1807,7 @@ async function sendNow(id: string, text: string, opts: { notify?: boolean; actio
     }
     if (!busy && tasks.changesAgent(to)) return tasks.handOver(id, text, opts.notify !== false);
     // The same agent on another model API, or one that does not know the tools there are now: it starts again with its conversation.
-    if (to.target && !busy && (onOldApi(to) || onOldTools(to))) await sleepRow(to);
+    if (to.target && !busy && (onOldApi(to) || onOldTools(to) || oldRole(to.id) || (to.executor !== 'codex' && modelChanged(to)))) await sleepRow(to);
   }
   if (isResumable(id)) await resumeSession(id).then(async (s) => { if (s.target) await ready(id, s.target, 90_000); });
   const row = getRow(id);

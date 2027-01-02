@@ -244,10 +244,10 @@ export default definePlugin({
       ...talking,
     });
     ctx.executors.provide(GO, {
-      async check(home) { const { models: _, ...c } = await onAccount.get(home); return c; },
+      async check(home) { const { models, ...c } = await onAccount.get(home); return { ...c, modelOptions: models?.map(model => ({ model, efforts: [] })) }; },
       signIn: mine.signIn, signOut: mine.signOut,
       async launchSpec(s) {
-        const command = bin(), c = await onAccount.get(s.home), model = ctx.settings.get<string>('goModel').trim().replace(`${GO}/`, '');
+        const command = bin(), c = await onAccount.get(s.home), model = s.choice?.model || ctx.settings.get<string>('goModel').trim().replace(`${GO}/`, '');
         if (!command) throw new Error(ctx.tr('opencodeIsNotInstalled'));
         if (!s.box?.proxy) throw new Error(ctx.tr('noSandbox'));
         // Said here: OpenCode itself would go on with another one.

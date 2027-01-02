@@ -3,6 +3,10 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('whaleDesktop', {
+  ...(process.platform === 'darwin' ? { mic: {
+    ask: () => ipcRenderer.invoke('pet:mic'),
+    settings: () => ipcRenderer.invoke('pet:mic-settings'),
+  } } : {}),
   /** true while the pointer is over the pet, its bubble, box or menu: clicks land there; elsewhere they fall through. */
   interactive: (on) => ipcRenderer.send('pet:interactive', !!on),
   dragStart: () => ipcRenderer.send('pet:drag', 'start'),

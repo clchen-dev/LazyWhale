@@ -540,6 +540,40 @@ fn note_settings(app: AppHandle) {
     let id = &app.config().identifier;
     Command::new("/usr/bin/open").arg(format!("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={id}")).spawn().ok();
 }
+// WebKit can refuse capture before macOS has ever asked. Ask the OS directly on a recording gesture.
+#[link(name = "AVFoundation", kind = "framework")]
+extern "C" {
+    static AVMediaTypeAudio: *const objc2_foundation::NSString;
+}
+
+fn microphone_status() -> isize {
+    use objc2::{class, msg_send};
+    unsafe { msg_send![class!(AVCaptureDevice), authorizationStatusForMediaType: AVMediaTypeAudio] }
+}
+
+#[tauri::command(async)]
+fn mic_ask() -> Result<&'static str, String> {
+    use objc2::{class, msg_send, runtime::Bool};
+    if microphone_status() == 0 {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let answer = block2::RcBlock::new(move |_: Bool| { tx.send(()).ok(); });
+        unsafe {
+            let _: () = msg_send![class!(AVCaptureDevice), requestAccessForMediaType: AVMediaTypeAudio, completionHandler: &*answer];
+        }
+        rx.recv_timeout(Duration::from_secs(300)).map_err(|_| "macOS did not answer".to_string())?;
+    }
+    mic_result(microphone_status())
+}
+
+fn mic_result(status: isize) -> Result<&'static str, String> {
+    match status {
+        3 => Ok("granted"),
+        2 => Ok("denied"),
+        1 => Ok("restricted"),
+        _ => Err("Unknown microphone authorization".into()),
+    }
+}
+
 /// System Settings → Privacy & Security → Microphone.
 #[tauri::command(async)]
 fn mic_settings() {
@@ -632,7 +666,7 @@ if (location.hostname === 'localhost') {
     show: (o) => call('note_show', { title: o.title, body: o.body || '', tag: o.tag || `note-${Date.now()}-${++n}`, link: o.link || '' }),
   };
   Object.defineProperty(window, 'lazywhaleApp', { value: {
-    notes, mic: { settings: () => call('mic_settings') },
+    notes, mic: { ask: () => call('mic_ask'), settings: () => call('mic_settings') },
     mac: { state: () => call('mac_state'), awake: (on) => call('mac_awake', { on }), login: (on) => call('mac_login', { on }), loginSettings: () => call('login_settings') },
   } });
   class N extends EventTarget {
@@ -723,7 +757,7 @@ fn main() {
         .manage(Asking::default())
         .manage(Busy::default())
         .manage(system::Awake::default())
-        .invoke_handler(tauri::generate_handler![note_show, note_state, note_ask, note_settings, mic_settings, mac_state, mac_awake, mac_login, login_settings])
+        .invoke_handler(tauri::generate_handler![note_show, note_state, note_ask, note_settings, mic_ask, mic_settings, mac_state, mac_awake, mac_login, login_settings])
         .setup(|app| {
             let h = app.handle().clone();
             log(&h, "app start");
@@ -795,6 +829,15 @@ mod tests {
 
     const ARM: &str = "LazyWhale-20270101.2-macos-arm64.dmg";
     fn maker() -> SigningKey { SigningKey::from_bytes(&[7; 32]) }
+    #[test]
+    fn microphone_decisions() {
+        assert!(mic_result(0).is_err());
+        assert_eq!(mic_result(1).unwrap(), "restricted");
+        assert_eq!(mic_result(2).unwrap(), "denied");
+        assert_eq!(mic_result(3).unwrap(), "granted");
+        assert!(include_str!("../Extra.plist").contains("NSMicrophoneUsageDescription"));
+        assert!(include_str!("../signing/app.plist").contains("com.apple.security.device.audio-input"));
+    }
     #[test]
     fn what_stays_in_the_window() {
         let stays = |u: &str| ours(&u.parse().unwrap(), 8860);
