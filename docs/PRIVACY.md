@@ -12,6 +12,7 @@ What leaves the Mac goes to the services you connect, listed here.
 | The AI in use, for short questions | New messages from the apps being watched, to judge whether they need you; a task's words, for its title, its summary and the lines on a card | The message watcher is on; a task moves on |
 | The AI in use, after you speak | The recognised text, the words of the open task and your dictionary. Never the recording | "AI cleanup" is on (Settings → Voice input). It is off until you turn it on |
 | Slack, GitHub, Jira, Confluence, Gmail and other apps you connect | Requests to read; what you approved to be sent, or a rule of yours sends | They are connected |
+| The maker of each agent you are signed in to | A request for the list of apps your account there is connected to. LazyWhale keeps their names and whether they work | You open Settings → Connectors |
 | claude.ai | What a connector of your Claude account is asked and answers passes through Anthropic | You use a connector of claude.ai |
 | The push service of your phone's browser (Apple, Google, Mozilla, Microsoft) | The notification, encrypted for that phone: the service cannot read it | Phone notifications are on |
 | Tailscale | The connection between your phone and the Mac, encrypted end to end | You turned phone access on |

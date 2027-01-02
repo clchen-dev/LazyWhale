@@ -5,7 +5,7 @@
  */
 
 /** The API's version. A plugin's `engines.lazywhale` names the range it was written for. */
-export const API_VERSION = '0.1.14';
+export const API_VERSION = '0.1.15';
 
 /** What looks like a ticket and is not: standards, ciphers, model and hardware names. */
 const NO_TICKET = /^(?:UTF|ISO|SHA|SHA2|SHA3|AES|RSA|ECDSA|RFC|HTTP|HTTPS|TLS|SSL|TCP|UDP|CVE|CWE|PEP|JEP|JSR|IEEE|ECMA|ANSI|ASCII|WINDOWS|LATIN|GPT|CLAUDE|GLM|LLAMA|QWEN|COVID|USB|HDMI)-/;
@@ -278,6 +278,9 @@ export type AgentAnswer =
   | { ok: true; text: string; model: string | null; tokens: { input: number; cached: number; output: number } | null }
   | { ok: false; why: 'setup' | 'limit' | 'other'; problem: string };
 
+/** An app the agent's account is connected to, at the agent's own maker. off: connected, but the account does not let the agent use it. */
+export interface AgentApp { id: string; name: string; state: 'ok' | 'off' }
+
 export interface Executor {
   /** `home`: this executor's own folder (SessionRef.home). */
   check(home: string): Promise<ExecutorCheck>;
@@ -293,6 +296,8 @@ export interface Executor {
    * Without this method, LazyWhale asks another agent or API.
    */
   ask?(home: string, q: AgentQuestion, signal: AbortSignal): Promise<AgentAnswer>;
+  /** Which apps (Gmail, Slack…) the account in `home` is connected to; only for an agent whose maker keeps such a list. Throws, in words for the user, when it cannot be read now. */
+  apps?(home: string): Promise<AgentApp[]>;
   launchSpec(s: SessionSpec): Promise<LaunchSpec>;
   /** The process was started: connect to it, and start the session's conversation or go on with the one it had. Throws when the agent is not confined as it should be. */
   open(s: SessionSpec): Promise<void>;

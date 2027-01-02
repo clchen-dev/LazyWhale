@@ -134,6 +134,15 @@ export const outsideAccounts = {
   /** `email` fills in the address on the sign-in page. `open`: Claude Code opens the page in the browser itself and hears from it, without a code; only for the first login of this Mac. */
   login: (id: string, email: string | null, open = false): ChildProcessWithoutNullStreams => spawn(config.claude, ['auth', 'login', ...(email ? ['--email', email] : [])],
     { env: { ...profileEnv(id), ...(open ? {} : { BROWSER: 'true' }) }, cwd: id === MAC ? homedir() : profileDir(id) }),
+  /** What `claude mcp list` says for an account: the apps it has connected at claude.ai. No model call, about 10 s, since Claude Code tries each one. Null when it did not answer. */
+  apps: (id: string) => new Promise<string | null>((done) => {
+    const cwd = join(config.dataDir, 'sync');
+    mkdirSync(cwd, { recursive: true });
+    const p = spawn(config.claude, ['mcp', 'list'], { env: profileEnv(id), cwd, stdio: ['ignore', 'pipe', 'ignore'], timeout: 90_000 });
+    let out = '';
+    p.stdout.on('data', (d) => { out += d; });
+    p.on('error', () => done(null)); p.on('close', (code) => done(code === 0 ? out : null));
+  }),
   /** Deletes the profile's own Keychain item (macOS); its value is never read. */
   forgetLogin: (id: string) => new Promise<void>((done) => {
     if (process.platform !== 'darwin' || !/^[0-9a-f]{8}$/.test(id)) return done();

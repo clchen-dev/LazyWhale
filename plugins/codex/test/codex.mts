@@ -33,6 +33,7 @@ if (!SOCK || /^(lazywhale|lazywhale(-dev)?)$/.test(SOCK)) throw new Error('run w
 const { TESTED, OFF } = await import('../src/settings.ts');
 const steps = await import('../src/steps.ts');
 const { Rpc } = await import('../src/rpc.ts');
+const { appsSettings } = await import('../src/question.ts');
 const real = [...(process.env.PATH ?? '').split(':'), '/opt/homebrew/bin', '/usr/local/bin'].map((d) => join(d, 'codex')).find(existsSync);
 const version = real ? /(\d+\.\d+\.\S+)/.exec(execFileSync(real, ['--version'], { encoding: 'utf8' }))?.[1] ?? '' : '';
 
@@ -110,7 +111,7 @@ mkdirSync(bin);
 writeFileSync(join(bin, 'codex'), `#!/bin/bash
 mode=$(cat '${MODE}' 2>/dev/null)
 if [ "$mode" = old ] && [ "$1" = --version ]; then echo 'codex-cli 0.1.0'; exit 0; fi
-if [ "$mode" = usage ] && [ "$1" = app-server ]; then exec '${process.execPath}' '${join(root, 'usage.mjs')}'; fi
+if [ "$mode" = usage ] && [ "$1" = app-server ]; then exec '${process.execPath}' '${join(root, 'usage.mjs')}' "$@"; fi
 args=()
 for a in "$@"; do case "$mode:$a" in loose:web_search=*) a='web_search="live"';; esac; args+=("$a"); done
 exec '${real}' "\${args[@]}"
@@ -127,7 +128,7 @@ const answers = {
   'account/rateLimits/read': { rateLimits: main, rateLimitsByLimitId: { codex: main, small: { limitId: 'small', limitName: 'Small model', primary: win(140, 300), secondary: null } } },
   'account/usage/read': { summary: { lifetimeTokens: 12345678901, peakDailyTokens: 900, currentStreakDays: 3, longestStreakDays: null }, dailyUsageBuckets: [{ startDate: '2026-12-31', tokens: 900 }, { startDate: '2026-12-30', tokens: 5 }, { startDate: 'soon', tokens: 7 }, { startDate: '2026-12-29', tokens: null }] },
 };
-createInterface({ input: process.stdin }).on('line', (l) => { const m = JSON.parse(l); if (m.method === 'account/logout') writeFileSync('${join(root, 'signed-out')}', ''); if (m.id !== undefined) console.log(JSON.stringify({ id: m.id, result: answers[m.method] ?? {} })); });
+createInterface({ input: process.stdin }).on('line', (l) => { const m = JSON.parse(l); if (m.method === 'app/list') { const more = m.params.cursor === 'p2', on = process.argv.join(' ').includes('features.apps=false') ? null : true; console.log(JSON.stringify({ id: m.id, result: more ? { data: [{ id: 'c3', name: 'Outlook', isAccessible: on, isEnabled: false }], nextCursor: null } : { data: [{ id: 'c1', name: 'Gmail', isAccessible: on, isEnabled: true }, { id: 'c2', name: 'Notion', isAccessible: false, isEnabled: true }], nextCursor: 'p2' } })); return; } if (m.method === 'account/logout') writeFileSync('${join(root, 'signed-out')}', ''); if (m.id !== undefined) console.log(JSON.stringify({ id: m.id, result: answers[m.method] ?? {} })); });
 `);
 
 const { config } = await import('../../../app/server/src/config.ts');
@@ -201,11 +202,24 @@ try {
     for (const [m, q] of [['account/rateLimits/read', undefined], ['account/usage/read', {}]] as const) await assert.rejects(rpc.request(m, q, 10_000), /authentication|sign|log ?in/i, m);
     p.kill('SIGKILL');
   }
+  // It starts with the settings for reading the account's apps, and knows that question.
+  {
+    const p = spawn(real, ['app-server', ...appsSettings().flatMap((c) => ['-c', c])], { env: { PATH: childPath, HOME: homedir(), CODEX_HOME: home }, cwd: home, stdio: ['pipe', 'pipe', 'ignore'] });
+    const rpc = new Rpc((l) => { p.stdin.write(`${l}\n`); }, { told: () => undefined, asked: async () => null, closed: () => undefined });
+    createInterface({ input: p.stdout }).on('line', (l) => rpc.got(l));
+    await rpc.hello();
+    const said = await rpc.request('app/list', { limit: 200 }, 20_000).then((a) => JSON.stringify(a).slice(0, 300), (e: Error) => e.message);
+    assert.doesNotMatch(said, /unknown|invalid|not found|experimental/i, said);
+    console.log(`      signed out, app/list says: ${said}`);
+    p.kill('SIGKILL');
+  }
   await assert.rejects(x.executorUsage('codex'), /ChatGPT/, 'no usage, and why');
   writeFileSync(MODE, 'usage');
   const use = (await x.executorUsage('codex'))!;
   assert.deepEqual(use.limits, [{ name: null, minutes: 300, usedPct: 12, resetsAt: '2027-01-01T00:00:00.000Z' }, { name: null, minutes: 10080, usedPct: 34.5, resetsAt: null }, { name: 'Small model', minutes: 300, usedPct: 100, resetsAt: null }]);
   assert.deepEqual([use.plan, use.tokens], ['pro', { total: 12345678901, peakDay: 900, streak: 3, longestStreak: null, days: [{ date: '2026-12-30', tokens: 5 }, { date: '2026-12-31', tokens: 900 }] }]);
+  // The apps of the account: of the whole list only its own, over every page.
+  assert.deepEqual(await x.agentApps('codex'), [{ id: 'c1', name: 'Gmail', state: 'ok' }, { id: 'c3', name: 'Outlook', state: 'off' }]);
   writeFileSync(MODE, '');
   step('2. unusable or not confined: it says why and does not start');
 

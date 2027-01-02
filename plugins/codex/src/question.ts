@@ -20,6 +20,9 @@ export const askSettings = (): string[] => [
   ...[...OFF, ...TOOLS].map((f) => `features.${f}=false`),
 ];
 
+/** For reading which apps the account is connected to: the same, but with the feature that knows them. No conversation is started, so nothing can use one. */
+export const appsSettings = (): string[] => askSettings().filter((x) => x !== 'features.apps=false');
+
 const HOW = 'You answer one question for LazyWhale, a program on the user\'s computer. You have no tools and need none: everything you need is in the message. Answer at once with the answer itself, and nothing about how you got to it.';
 
 type Schema = { [k: string]: unknown };

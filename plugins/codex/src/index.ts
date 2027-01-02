@@ -2,8 +2,8 @@ import { execFile } from 'node:child_process';
 import { accessSync, constants, mkdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
-import { definePlugin, type AgentAnswer, type AgentQuestion, type ExecutorCheck, type ExecutorSignIn, type ExecutorUsage, type GateAnswer, type GateCall, type SessionEvent, type SessionRef, type SessionSpec } from '@lazywhale/plugin-sdk';
-import { askSettings, question } from './question.ts';
+import { definePlugin, type AgentAnswer, type AgentApp, type AgentQuestion, type ExecutorCheck, type ExecutorSignIn, type ExecutorUsage, type GateAnswer, type GateCall, type SessionEvent, type SessionRef, type SessionSpec } from '@lazywhale/plugin-sdk';
+import { appsSettings, askSettings, question } from './question.ts';
 import { connect, obj, Rpc, type Obj } from './rpc.ts';
 import { loose, looseThread, settings, TESTED } from './settings.ts';
 import { commandStep, filesStep, plain, toolStep } from './steps.ts';
@@ -170,6 +170,22 @@ export default definePlugin({
       used = mine;
       mine.result.catch(() => { if (used === mine) used = null; });
       return mine.result;
+    }
+
+    /** The apps the ChatGPT account is connected to (app/list, experimental). The list holds every app there is; only the account's own count. */
+    async function apps(home: string): Promise<AgentApp[]> {
+      const c = await check(home), bin = findCodex(join(ctx.dataDir, 'bin'));
+      if (!c.ok || !bin) throw new Error(c.problem ?? ctx.tr('codexIsNotInstalled'));
+      return ask(bin, home, async (rpc) => {
+        const mine: AgentApp[] = [];
+        let cursor: unknown = null;
+        for (let page = 0; page < 30; page++) {
+          const r: Obj = await rpc.request('app/list', { limit: 200, ...(cursor ? { cursor } : {}) }, 30_000);
+          for (const a of (Array.isArray(r.data) ? r.data : []).map(obj)) if (a.isAccessible === true && typeof a.id === 'string') mine.push({ id: a.id, name: typeof a.name === 'string' && a.name ? a.name : a.id, state: a.isEnabled === false ? 'off' : 'ok' });
+          if (!(cursor = r.nextCursor)) break;
+        }
+        return mine;
+      }, undefined, appsSettings());
     }
 
     // ----- a session -----
@@ -348,7 +364,7 @@ export default definePlugin({
     }
 
     ctx.executors.provide('codex', {
-      check, usage, signIn, signOut, ask: answer,
+      check, usage, signIn, signOut, ask: answer, apps,
       async launchSpec(s) {
         const command = findCodex(join(ctx.dataDir, 'bin'));
         if (!command) throw new Error(ctx.tr('codexIsNotInstalled'));

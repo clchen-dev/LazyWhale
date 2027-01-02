@@ -7,6 +7,7 @@ import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import type { AppConnection, ConnectionTest, ConnectorCategory } from '@ws/shared';
 import { api, errorText } from '../api';
 import { AddedTools } from '../components/AddedTools';
+import { BorrowedApps } from '../components/BorrowedApps';
 import { MailConnect } from '../components/MailConnect';
 import { SetupForm } from '../components/SetupForm';
 import { ConnList } from '../components/Side';
@@ -130,6 +131,7 @@ export function Connectors() {
           <button type="button" className="btn sm" disabled={looking} onClick={() => void look()}>{looking ? tr('common.checking') : tr('common.checkAgain')}</button></div>
         <div className="capps-checks"><ConnList list={base} /></div>
       </section>}
+      <BorrowedApps />
       <AddedTools adding={item === ADD} onClose={() => show(null)} before={
         q.data ? groups.map((g) => (
           <section key={g} className="plug-group">

@@ -843,6 +843,17 @@ export interface AppSetup { key: string; title: string; steps: string[]; example
 export type SignInWay = 'claude' | 'token' | 'oauth' | 'code' | 'cli' | 'own';
 /** What an app is for: the Connectors page groups by it. */
 export type ConnectorCategory = 'chat' | 'mail' | 'work' | 'code' | 'design' | 'other';
+/**
+ * An app a coding agent's account is connected to (app/server/src/core/borrowed.ts). signIn: the agent's maker offers it,
+ * and the account has not signed in to it. own: an MCP server the user set up in the agent, not a connection of the account.
+ */
+export interface BorrowedApp { id: string; name: string; state: 'ok' | 'signIn' | 'failed' | 'off'; own?: boolean }
+/** `problem`: why the list is missing or may be old. `at`: when it was read; null: not yet. */
+export interface BorrowedAccount { id: string; who: string | null; apps: BorrowedApp[]; problem: string | null; at: string | null }
+/** `lists` false: this agent has no list of connected apps. `manageUrl`: where the user connects more. */
+export interface BorrowedAgent { id: string; title: string; lists: boolean; manageUrl: string | null; accounts: BorrowedAccount[] }
+/** GET /api/borrowed. `looking`: a look goes on, ask again soon. */
+export interface BorrowedState { agents: BorrowedAgent[]; looking: boolean }
 /** One sign-in on the Connectors page (app/server/src/plugins/watchers/connections.ts). It may bring several things: Atlassian has Jira and Confluence. */
 export interface AppConnection {
   id: string;

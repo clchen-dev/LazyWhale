@@ -133,7 +133,7 @@ function contextOf(l: Live): PluginContext {
     executors: {
       provide: (id, e) => handle('executor', (c.executors ?? []).map((x) => x.id), id, ((a: { method: keyof Executor; args: unknown[] }, { signal }: { signal: AbortSignal }) => {
         const f = e[a.method] as unknown;
-        if (typeof f !== 'function' && ['usage', 'signIn', 'signOut', 'ask'].includes(a.method)) return null;
+        if (typeof f !== 'function' && ['usage', 'signIn', 'signOut', 'ask', 'apps'].includes(a.method)) return null;
         if (typeof f !== 'function') throw new Error(`executor ${id} has no ${a.method}`);
         return (f as (...x: unknown[]) => unknown).apply(e, a.method === 'ask' ? [...a.args, signal] : a.args);
       }) as never),

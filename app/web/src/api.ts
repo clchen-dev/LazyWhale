@@ -4,7 +4,7 @@ import { browserKey, checkBrowser, notAllowed, openSocket } from './lib/browser'
 import { useEffect } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 
-import type { PluginCatalog, AllowedBrowser, GuideState, GuideWork, ApiBalance, ApiDraft, ApiModels, ModelApi, ModelApis, PastTalk, PastTalkPage, AddedServer, LocalTool, ToolDraft, ToolSignIn, ToolSignInState, ToolKey, AppConnection, WatchId, WatchItem, ConnectionTest, AutoRulesView, CronView, CronOverlap, Conversation, Signal, DoctorReport, SlotStatus, LogLine, PluginInfo, PluginUsage, PetsView, PhoneAccessState, PhonePush, TalkExportState, UiThemesView, DailyStatusView, DailyStatusIndexDay, DictEntry, VoiceHeard, VoiceRecording, VoiceStatus, VoiceTarget, DictStatus, NoteStatus, NoteTest, UpdateNotes, MemoryNote, MemoryView, SyncResult, WatchHealth, ActionItem, ServerEvent, FeedbackHow, SessionActivity, SessionMessage, SessionSummary, Snapshot, TaskDetail, TaskSummary, Freshness, SearchHit, TaskLinks } from '@ws/shared';
+import type { BorrowedState, PluginCatalog, AllowedBrowser, GuideState, GuideWork, ApiBalance, ApiDraft, ApiModels, ModelApi, ModelApis, PastTalk, PastTalkPage, AddedServer, LocalTool, ToolDraft, ToolSignIn, ToolSignInState, ToolKey, AppConnection, WatchId, WatchItem, ConnectionTest, AutoRulesView, CronView, CronOverlap, Conversation, Signal, DoctorReport, SlotStatus, LogLine, PluginInfo, PluginUsage, PetsView, PhoneAccessState, PhonePush, TalkExportState, UiThemesView, DailyStatusView, DailyStatusIndexDay, DictEntry, VoiceHeard, VoiceRecording, VoiceStatus, VoiceTarget, DictStatus, NoteStatus, NoteTest, UpdateNotes, MemoryNote, MemoryView, SyncResult, WatchHealth, ActionItem, ServerEvent, FeedbackHow, SessionActivity, SessionMessage, SessionSummary, Snapshot, TaskDetail, TaskSummary, Freshness, SearchHit, TaskLinks } from '@ws/shared';
 import type { Leaving } from '@ws/shared';
 import { keepHidden, qk, setConnection, setLeaving, setOlder } from './store';
 import { isNewer } from './lib/newer';
@@ -193,6 +193,8 @@ export const api = {
   testTool: (id: string) => postJSON<AddedServer>(`api/tools/${enc(id)}/test`),
   setTool: (id: string, change: { on?: boolean; scope?: 'all' | string[]; name?: string; release?: { tool: string; on: boolean }; key?: ToolKey & { value: string } }) => postJSON<AddedServer>(`api/tools/${enc(id)}`, change),
   removeTool: (id: string) => postJSON(`api/tools/${enc(id)}/remove`),
+  borrowed: () => getJSON<BorrowedState>('api/borrowed'),
+  checkBorrowed: () => postJSON<BorrowedState>('api/borrowed/check'),
   connections: () => getJSON<AppConnection[]>('api/signals/connections'),
   watches: () => getJSON<WatchItem[]>('api/signals/watches'),
   testConnection: (id: string) => postJSON<ConnectionTest>(`api/signals/connections/${enc(id)}/test`),

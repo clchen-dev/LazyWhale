@@ -4,7 +4,7 @@ import { mkdirSync, realpathSync, rmSync, existsSync, readdirSync, readFileSync,
 import { userInfo } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import type { ExecutorInfo, ExecutorUsage, SessionActivity, SessionMessage } from '@ws/shared';
-import type { AgentAnswer, AgentQuestion, Executor, ExecutorCheck, ExecutorSignIn, GateAnswer, GateCall, LaunchSpec, SessionRef, SessionSpec } from '@lazywhale/plugin-sdk';
+import type { AgentAnswer, AgentApp, AgentQuestion, Executor, ExecutorCheck, ExecutorSignIn, GateAnswer, GateCall, LaunchSpec, SessionRef, SessionSpec } from '@lazywhale/plugin-sdk';
 import { broadcast } from '../bus.ts';
 import { config, ME } from '../config.ts';
 import { db, now } from '../db.ts';
@@ -78,6 +78,10 @@ export const agentSignIn = async (id: string, act: 'start' | 'state' | 'cancel')
 export const agentSignOut = async (id: string): Promise<void> => { await call(id, 'signOut', [madeHome(id)]); };
 /** One question to the agent's model alone (askAi.ts); null for an agent that cannot be asked one. Throws when its plugin is off or does not run. */
 export const agentAsk = async (id: string, q: AgentQuestion, signal?: AbortSignal): Promise<AgentAnswer | null> => await call(id, 'ask', [madeHome(id), q], signal, q.timeoutMs + 15_000) ?? null;
+/** The apps the agent's account is connected to (borrowed.ts); null for an agent without such a list. Throws as above. */
+export const agentApps = async (id: string): Promise<AgentApp[] | null> => await call(id, 'apps', [madeHome(id)], undefined, 60_000) ?? null;
+/** The agents of the plugins that are on, without asking them anything. */
+export const otherAgents = (): { id: string; title: string }[] => source.list().map(({ id, title }) => ({ id, title }));
 /** A name a task can be made with: Claude, or an executor of a plugin that is on. */
 export function known(id: unknown): string {
   if (id === undefined || id === null || id === CLAUDE) return CLAUDE;

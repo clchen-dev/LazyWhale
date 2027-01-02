@@ -31,6 +31,7 @@ import * as autoRules from './autoRules.ts';
 import * as plans from './plans.ts';
 import { collectStatus } from './collectors/status.ts';
 import * as accounts from './core/accounts.ts';
+import { borrowed, readBorrowed } from './core/borrowed.ts';
 import { ackLogin, remindLogins } from './core/loginExpiry.ts';
 import { checkConnectors } from './signals/connectors.ts';
 import * as accountRoute from './core/accountRoute.ts';
@@ -484,6 +485,9 @@ app.get('/api/languages', async () => { rereadLanguages(); await followSystemLan
 app.get('/api/language/:code', async (req, reply) => languageFile((req.params as { code: string }).code) ?? reply.code(404).send({ error: tr('index.noSuchLanguage') }));
 // Settings → Accounts (core/accounts.ts): the Claude accounts, their usage, and which one the next task session gets.
 app.get('/api/accounts', async () => accounts.accountsState());
+// The apps the agents' accounts are connected to (core/borrowed.ts), for Settings → Connectors. Answers with what is known; `looking` while it is read anew.
+app.get('/api/borrowed', async () => { void readBorrowed(); return borrowed(); });
+app.post('/api/borrowed/check', async () => { void readBorrowed(true); return borrowed(); });
 app.post('/api/accounts/check', async () => accounts.checkAccounts());
 app.post('/api/accounts/sign-in', async (req) => accounts.startSignIn(str(body(req).id) ?? null));
 app.post('/api/accounts/sign-in/code', async (req) => accounts.enterCode(str(body(req).code) ?? ''));
