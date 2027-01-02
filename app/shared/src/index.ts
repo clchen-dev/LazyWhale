@@ -132,11 +132,11 @@ export interface HarnessVersion { id: string; workspace: string; lazywhale: stri
 
 /**
  * `at`: when LazyWhale looks at the task next (null while its session works or a card waits on the user). `waitingOn`: what
- * it waits for. `n`: follow-ups since anything new happened. `unattended`: asleep, nothing waits on the user, no time set.
+ * it waits for. `n`: follow-ups since anything new happened.
  * `keep`: the user's choice (the "Follow up" box), else the default of the task's kind.
  */
 export interface TaskFollow {
-  on: boolean; at: string | null; waitingOn: string | null; n: number; unattended: boolean;
+  on: boolean; at: string | null; waitingOn: string | null; n: number;
   /** When its session's part is done and something is left for other people: true = the task stays and is followed up; false = it ends there. */
   keep: boolean;
 }

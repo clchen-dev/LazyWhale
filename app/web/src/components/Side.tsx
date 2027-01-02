@@ -18,7 +18,6 @@ import { fmtAgo, LOW_DISK_GB } from '../lib/format';
 import { safeHref } from '../lib/safeHref';
 import { tr } from '../lib/i18n';
 import { LoginChip } from './LoginExpiry';
-import { TaskLink } from './TaskLink';
 import { Limit, usedPct } from './UsageLimit';
 
 type ClaudeUsage = NonNullable<ReturnType<typeof useSnapshot>['data']>['status']['claudeUsage'];
@@ -252,7 +251,7 @@ function UpdateLines({ u }: { u: UpdateInfo }) {
 export function useTrouble(): boolean {
   const { data } = useSnapshot();
   const now = useNow(60_000), st = data?.status, u = st?.claudeUsage;
-  return !!st && (st.access.some((a) => a.health.state === 'bad') || (pctOf(u, now) ?? 0) >= NEARLY_FULL || (pctOf(u?.week, now) ?? 0) >= NEARLY_FULL || !!data.tasks.some((t) => t.follow?.unattended) || !!st.update?.error);
+  return !!st && (st.access.some((a) => a.health.state === 'bad') || (pctOf(u, now) ?? 0) >= NEARLY_FULL || (pctOf(u?.week, now) ?? 0) >= NEARLY_FULL || !!st.update?.error);
 }
 
 /** What needs a look, a line each; nothing while all is well. */
@@ -260,7 +259,6 @@ export function SideAlerts() {
   const { data } = useSnapshot();
   const lost = useUi(linkTrouble), now = useNow(60_000);
   const st = data?.status, u = st?.claudeUsage;
-  const lone = data?.tasks.filter((t) => t.follow?.unattended) ?? [];
   const bad = st?.access.filter((a) => a.health.state === 'bad') ?? [];
   const full = ([[tr('common.n5Hour'), pctOf(u, now)], [tr('side.weekly'), pctOf(u?.week, now)]] as const).filter(([, p]) => p !== null && p >= NEARLY_FULL);
   const free = st?.machine && st.machine.diskFreeGb < LOW_DISK_GB ? st.machine.diskFreeGb : null;
@@ -277,11 +275,6 @@ export function SideAlerts() {
       )}
       {full.map(([name, p]) => <Line key={name} bad act={<Link to="/settings/$section" params={{ section: 'models' }}>{tr('side.look')}</Link>}>{tr('side.allowanceUsed', { name, percent: Math.round(p!) })}</Line>)}
       {free !== null && <Line bad act={<Link to="/settings/$section" params={{ section: 'machine' }}>{tr('side.cleanUp')}</Link>}>{tr('side.onlyGbOfDisk', { free })}</Line>}
-      {lone.length > 0 && (
-        <Line bad title={tr('side.openTasksWhoseSession')}>
-          {tr('side.unattended')}{lone.slice(0, 2).map((t, i) => <span key={t.id}>{i > 0 && tr('common.and')}<TaskLink id={t.id} className="" /></span>)}{lone.length > 2 && tr('side.inAll', { n: lone.length })}
-        </Line>
-      )}
       {st?.update && <UpdateLines u={st.update} />}
     </div>
   );

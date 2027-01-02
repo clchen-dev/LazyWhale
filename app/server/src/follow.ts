@@ -45,7 +45,7 @@ export const keepOf = (r: { template: string; follow_keep: number | null }): boo
 
 export const followOf = (r: { state: string; template: string; resident: number; follow: number; follow_keep: number | null; follow_at: string | null; follow_on: string | null; follow_n: number }): TaskFollow => {
   const on = !!r.follow && !r.resident && !CLOSED.includes(r.state);
-  return { on, at: on ? r.follow_at : null, waitingOn: on ? r.follow_on : null, n: r.follow_n, unattended: on && r.state === 'sleeping' && !r.follow_at, keep: keepOf(r) };
+  return { on, at: on ? r.follow_at : null, waitingOn: on ? r.follow_on : null, n: r.follow_n, keep: keepOf(r) };
 };
 
 /** Moves a time into working hours (weekdays, local time): a follow-up never wakes a session at night or on a weekend. */

@@ -1,18 +1,18 @@
 import { ModelPick, picksModel } from './ModelPick';
 // The main chat (主会话): everything said to LazyWhale. SessionTalk is the other conversation: with the task's own session, directly.
 import { TaskLink } from './TaskLink';
-import { useEffect, useRef, useState } from 'react';
-import type { DispatchEntry, SessionMessage, SessionSummary } from '@ws/shared';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ActionState, DispatchEntry, SessionMessage, SessionSummary } from '@ws/shared';
 import { api, errorText } from '../api';
 import { askAbout } from '../store';
 import { Link } from '@tanstack/react-router';
-import { useMessages, useSessionActivity, useSnapshot } from '../queries';
+import { useMessages, useSessionActivity, useSnapshot, useTask } from '../queries';
 import { fmtTime, STATE_LABEL } from '../lib/format';
 import { taskWords } from '../lib/taskWords';
 import { shownState, StateDot } from './Board';
 import { tr } from '../lib/i18n';
 import { withBase } from '../lib/base';
-import { doingInWords, noticeInWords, stepName, stepsInWords } from '../lib/steps';
+import { doingInWords, grouped, heldInWords, noticeInWords, stepName, stepsInWords, type CardStates } from '../lib/steps';
 import { useChatBox } from '../lib/chatBox';
 import { setDraft, useDraft } from '../lib/drafts';
 import { Markdown } from './Markdown';
@@ -168,12 +168,12 @@ const inTurn = (taskId: string, send: () => Promise<unknown>) => { const p = (li
 const holds = (all: string, part: string) => all.replace(/\s+/g, ' ').includes(part.replace(/\s+/g, ' ').trim());
 
 /** The steps between two answers, as one line of words that opens: each step, and the call itself under it. `live`: the last one is going on now. */
-function Steps({ list, live }: { list: SessionMessage[]; live: boolean }) {
-  const now = live ? stepName(list.at(-1)!) : '';
+function Steps({ list, live, states }: { list: SessionMessage[]; live: boolean; states?: CardStates }) {
+  const last = live ? list.findLast((m) => m.role === 'tool') : undefined, now = last ? stepName(last) : '';
   return (
     <details className="msg did">
       <summary><span>{stepsInWords(list)}{now && <span className="did-now"> · {now}</span>}</span><span className="did-open" aria-hidden /></summary>
-      <ol>{list.map((m) => { const name = stepName(m); return <li key={m.seq}>{name && <span>{name}</span>}<code>{m.text}</code></li>; })}</ol>
+      <ol>{list.map((m) => { if (m.role !== 'tool') return <li key={m.seq}><span>{heldInWords(m, states)}</span></li>; const name = stepName(m); return <li key={m.seq}>{name && <span>{name}</span>}<code>{m.text}</code></li>; })}</ol>
     </details>
   );
 }
@@ -185,21 +185,11 @@ function Notice({ text }: { text: string }) {
   return <details className="msg did said-note"><summary><span>{short}</span><span className="did-open" aria-hidden /></summary><p>{text}</p></details>;
 }
 
-/** Messages, with the steps that follow each other put together. */
-function grouped(list: SessionMessage[]): (SessionMessage | SessionMessage[])[] {
-  const out: (SessionMessage | SessionMessage[])[] = [];
-  for (const m of list) {
-    const last = out.at(-1);
-    if (m.role !== 'tool') out.push(m); else if (Array.isArray(last)) last.push(m); else out.push([m]);
-  }
-  return out;
-}
-
-/** What was said and done, in order: the bubbles, the steps between them on one line, the notices. `working`: it is still going on. */
-export function SaidRows({ list, working = false }: { list: SessionMessage[]; working?: boolean }) {
-  const rows = grouped(list);
+/** What was said and done, in order: the bubbles, the steps between them on one line, the notices. `working`: it is still going on. `states`: how the cards of its held steps stand. */
+export function SaidRows({ list, working = false, states }: { list: SessionMessage[]; working?: boolean; states?: CardStates }) {
+  const rows = grouped(list, states);
   return <>{rows.map((m, i) => {
-    if (Array.isArray(m)) return <Steps key={m[0]!.seq} list={m} live={working && i === rows.length - 1} />;
+    if (Array.isArray(m)) return <Steps key={m[0]!.seq} list={m} live={working && i === rows.length - 1} states={states} />;
     if (m.role === 'note' || m.role === 'system') return <Notice key={m.seq} text={m.text} />;
     // LazyWhale's own notices to the session (a card approved, a follow-up) start with its name.
     const you = m.role === 'user';
@@ -229,6 +219,8 @@ export function SessionTalk({ executor, taskId, session, agent, closed, top, ask
   const { data, error, isFetching } = useMessages(session?.id, n);
   const activity = useSessionActivity(session?.id);
   const list = data ?? [];
+  const { data: task } = useTask(taskId);
+  const states = useMemo(() => new Map<string, ActionState>(task?.actions.map((a) => [a.id, a.state])), [task?.actions]);
   const [, redraw] = useState(0);
   const waiting = (unsent.get(taskId) ?? []).filter((u) => !list.some((m) => m.role === 'user' && Date.parse(m.at) >= u.at - 5000 && holds(m.text, u.text)));
   unsent.set(taskId, waiting);
@@ -272,7 +264,7 @@ export function SessionTalk({ executor, taskId, session, agent, closed, top, ask
           {said >= n && <button type="button" className="btn quiet sm talk-more" disabled={isFetching} onClick={() => setN(n * 4)}>{tr('common.showEarlier')}</button>}
           {!data && !error && session && <p className="dim empty-note">{tr('common.loading2')}</p>}
           {!list.length && !waiting.length && !error && (data || !session) && <p className="dim empty-note">{tr('chat.sayBelowWhatTo')}</p>}
-          <SaidRows list={list} working={working} />
+          <SaidRows list={list} working={working} states={states} />
           {kept?.said.map((k) => (
             <div key={`k${k.at}`} className="msg me pending">
               <div className="bubble"><YourText text={k.text} md /></div>

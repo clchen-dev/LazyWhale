@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import type { SessionMessage } from '../../shared/src/index.ts';
-import { doingInWords, noticeInWords, stepName, stepsInWords } from '../src/lib/steps.ts';
+import { doingInWords, grouped, heldInWords, noticeInWords, stepName, stepsInWords } from '../src/lib/steps.ts';
 import { lang } from '../src/lib/lang.ts';
 
 const en = lang() === 'en';
@@ -21,8 +21,19 @@ assert.equal(stepName(m('ls -la', 'run')), '', 'only the command itself');
 is(stepName(m('Read /a/long path/b.ts', 'read')), 'Read b.ts', '读取 b.ts');
 
 const held = "PreToolUse:Bash hook error: LazyWhale action gate: held as A-21 (Commit (the secret check could not read the commit)) for the user's approval. Do not retry this exact call; more words.";
-is(noticeInWords(held), 'Held for your approval: Commit (the secret check could not read the commit) (A-21)', '已拦下，等你批准：Commit (the secret check could not read the commit)（A-21）');
-is(noticeInWords('LazyWhale action gate: held as A-1'), 'Held for your approval: A-1', '已拦下，等你批准：A-1');
+is(noticeInWords(held), 'Waiting for your approval: Commit (the secret check could not read the commit) (A-21)', '等你批准：Commit (the secret check could not read the commit)（A-21）');
+is(noticeInWords('LazyWhale action gate: held as A-1'), 'Waiting for your approval: A-1', '等你批准：A-1');
+// A held step stands out only while its card waits; once decided or taken back it is one of the steps, with its end.
+{
+  const ls = m('ls', 'run'), note: SessionMessage = { ...m(held), role: 'note', seq: 1 }, pwd = m('pwd', 'run');
+  assert.deepEqual(grouped([ls, note, pwd], new Map([['A-21', 'pending']])), [[ls], note, [pwd]]);
+  for (const states of [new Map([['A-21', 'withdrawn' as const]]), new Map([['A-21', 'executed' as const]]), new Map(), undefined]) assert.deepEqual(grouped([ls, note, pwd], states), [[ls, note, pwd]]);
+  is(stepsInWords([ls, note, pwd]), 'Ran 2 commands', '运行了 2 条命令');
+  is(heldInWords(note, new Map([['A-21', 'withdrawn']])), 'Asked for approval: Commit (the secret check could not read the commit) (A-21) · Withdrawn', '申请批准：Commit (the secret check could not read the commit)（A-21） · 已撤回');
+  is(heldInWords(note), 'Asked for approval: Commit (the secret check could not read the commit) (A-21)', '申请批准：Commit (the secret check could not read the commit)（A-21）');
+  const other: SessionMessage = { ...m('[Request interrupted by user]'), role: 'note' };
+  assert.deepEqual(grouped([ls, other], new Map()), [[ls], other], 'another notice stays as it is');
+}
 is(noticeInWords('PreToolUse:Bash hook error: LazyWhale hard rule: never merge a PR. Do not retry.'), 'Not run: never merge a PR.', '没有执行：never merge a PR.');
 is(noticeInWords('LazyWhale 硬性规则：不操作 k8s。别的话。'), 'Not run: 不操作 k8s。', '没有执行：不操作 k8s。');
 is(noticeInWords('LazyWhale 硬规则：不碰 k8s。别的话。'), 'Not run: 不碰 k8s。', '没有执行：不碰 k8s。'); // wording before 2027, still in old conversations
