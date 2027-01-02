@@ -48,7 +48,7 @@ export function Watches() {
   useConnectors(); // keeps this list fresh too: a look that ended, a switch
   const q = useQuery({ queryKey: ['watches'], queryFn: api.watches, refetchInterval: 60_000 });
   const apps = [...new Set((q.data ?? []).map((w) => w.app))].map((a) => q.data!.filter((w) => w.app === a));
-  const paid = (q.data ?? []).filter((w) => w.costs && !isUnset(w));
+  const paid = (q.data ?? []).filter((w) => w.costs && w.on && !isUnset(w));
   return (
     <>
       {!all && <p className="set-note">{tr('watches.theMessageWatcherIsOffNo')}</p>}

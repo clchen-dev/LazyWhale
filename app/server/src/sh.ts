@@ -47,7 +47,7 @@ export const childEnv = (extra: Record<string, string> = {}) => ({
 /** Deletes a folder or file without holding up the server: a worktree with its builds is gigabytes. Not there: fine. */
 export const remove = (path: string) => rm(path, { recursive: true, force: true, maxRetries: 2 });
 
-export interface RunOpts { cwd?: string; timeoutMs?: number; input?: string; env?: Record<string, string>; signal?: AbortSignal; llm?: LlmPriority; /** A model call: who makes it, for the record of calls (core/llmLog.ts); the calling module when left out. */ who?: string; /** A model call: called when it gets its slot and starts. */ onStart?: () => void }
+export interface RunOpts { cwd?: string; timeoutMs?: number; input?: string; env?: Record<string, string>; signal?: AbortSignal; llm?: LlmPriority; /** A model call: who makes it, for the record of calls (core/llmLog.ts); the calling module when left out. */ who?: string; /** A model call: called when it gets its slot and starts. */ onStart?: () => void; /** Claude Code: the account it runs as; the primary when left out. */ account?: string }
 
 /** A one-shot model call (`claude -p …`): it goes through the model slots (core/llmSlots.ts). */
 const isModelCall = (cmd: string, args: string[]) => cmd === config.claude && args.includes('-p');
@@ -65,8 +65,8 @@ export function run(cmd: string, args: string[], opts: RunOpts = {}): Promise<Ru
   if (cmd === 'gh') return ghRun(args, () => spawnRun(cmd, args, opts));
   if (!isModelCall(cmd, args)) return spawnRun(cmd, args, opts);
   const who = opts.who ?? callerOf(new Error().stack);
-  // The login ran out or the usage limit is reached (core/llmLog.ts): a background call would only fail the same way.
-  const stop = (opts.llm ?? 'background') === 'background' ? llmHeld() : null;
+  // The login ran out or the usage limit is reached (core/llmLog.ts): a background call would only fail the same way. That is said of the primary account.
+  const stop = (opts.llm ?? 'background') === 'background' && (opts.account ?? primaryId()) === primaryId() ? llmHeld() : null;
   if (stop) return Promise.resolve({ code: 75, stdout: '', stderr: stop.text });
   return withLlmSlot(opts.llm ?? 'background', async () => {
     opts.onStart?.();
@@ -81,7 +81,7 @@ export function run(cmd: string, args: string[], opts: RunOpts = {}): Promise<Ru
 
 function spawnRun(cmd: string, args: string[], opts: RunOpts): Promise<RunResult & { claudeDir?: string }> {
   // Claude Code runs as the primary account (core/accounts.ts), read when it starts: the call may have waited in line.
-  const primary = cmd === config.claude ? profileVars(primaryId()) : null;
+  const primary = cmd === config.claude ? profileVars(opts.account ?? primaryId()) : null;
   const env: NodeJS.ProcessEnv = childEnv({ ...primary, ...opts.env });
   if (primary) for (const k of LOGIN_VARS) delete env[k];
   return new Promise((resolve) => {

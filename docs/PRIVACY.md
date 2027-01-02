@@ -14,6 +14,7 @@ What leaves the Mac goes to the services you connect, listed here.
 | Slack, GitHub, Jira, Confluence, Gmail and other apps you connect | Requests to read; what you approved to be sent, or a rule of yours sends | They are connected |
 | The maker of each agent you are signed in to | A request for the list of apps your account there is connected to. LazyWhale keeps their names and whether they work | You open Settings → Connectors |
 | claude.ai | What a connector of your Claude account is asked and answers passes through Anthropic | You use a connector of claude.ai |
+| The Claude account whose app you turned on in Settings → Message watcher | A request to read that app for new messages, and what it finds there. LazyWhale keeps the messages that are for you | You turned that app on. Every one is off at first |
 | The push service of your phone's browser (Apple, Google, Mozilla, Microsoft) | The notification, encrypted for that phone: the service cannot read it | Phone notifications are on |
 | Tailscale | The connection between your phone and the Mac, encrypted end to end | You turned phone access on |
 | GitHub | A request for the newest version. Nothing about you beyond what any download shows (your IP address) | Every hour, and when you check for updates |

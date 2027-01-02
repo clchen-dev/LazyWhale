@@ -8,7 +8,8 @@ import { config } from '../../config.ts';
 import { checkConnectorsNow, checkNow, conversationsFor, dismissSignal, handText, restoreSignal, listChannelSignals, listSignals, routeSignals, startSignals, watchHealth, watchingChanged } from './watchers.ts';
 import { checkUnwatched, listConnections, testConnection } from './connections.ts';
 import { listWatches } from './watches.ts';
-import { appOf, watchIds } from '../../core/connectorList.ts';
+import { appOf, apps, watchIds } from '../../core/connectorList.ts';
+import { readBorrowed } from '../../core/borrowed.ts';
 import { RECHECK_MS } from '../../signals/connectors.ts';
 import { forget } from '../../core/appConnectors.ts';
 import { connectBox, disconnectBox, isBox } from '../../core/mailbox.ts';
@@ -66,10 +67,10 @@ export const watchersPlugin: Plugin = {
       return listConnections(watchHealth());
     });
     // Settings → Message watcher: what is looked at, and how often. The switches and intervals are settings (POST /api/settings).
-    ctx.get('/api/signals/watches', async () => listWatches(watchHealth()));
+    ctx.get('/api/signals/watches', async () => { void readBorrowed().catch((e: Error) => log.warn('apps of the accounts:', e)); return listWatches(watchHealth()); });
     ctx.post('/api/signals/connections/:id/test', async (req, reply) => {
       const id = (req.params as { id: string }).id;
-      if (!appOf(id)) return reply.code(404).send({ error: `No connector ${id}` });
+      if (!apps().some((a) => a.id === id)) return reply.code(404).send({ error: `No connector ${id}` });
       return testConnection(id);
     });
     // A mailbox the user connects on the page: the address and the code are tried first and kept only when they work.

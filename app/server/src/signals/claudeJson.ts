@@ -18,7 +18,7 @@ export interface ClaudeJsonResult<T> { ok: boolean; data: T | null; error: strin
  * pre-approve shell commands and connector writes, and no LazyWhale hook watches these runs), the only built-in tool is
  * ToolSearch (to load the connector tools), and in dontAsk mode only the tools named here may run.
  */
-export async function claudeJson<T>(prompt: string, allowedTools: string[], opts: { model: string; retries?: number; timeoutMs?: number; signal?: AbortSignal; /** Who asks, for the record of model calls. */ who?: string; /** About to wait in line for a model slot. */ onWait?: () => void; /** Got the slot. */ onStart?: () => void; /** 'user' when someone waits on the answer (core/llmSlots.ts). */ llm?: LlmPriority; /** claude --effort; less thinking makes a long answer arrive sooner. */ effort?: 'low' | 'medium' | 'high' }): Promise<ClaudeJsonResult<T>> {
+export async function claudeJson<T>(prompt: string, allowedTools: string[], opts: { model: string; retries?: number; timeoutMs?: number; signal?: AbortSignal; /** Who asks, for the record of model calls. */ who?: string; /** About to wait in line for a model slot. */ onWait?: () => void; /** Got the slot. */ onStart?: () => void; /** 'user' when someone waits on the answer (core/llmSlots.ts). */ llm?: LlmPriority; /** claude --effort; less thinking makes a long answer arrive sooner. */ effort?: 'low' | 'medium' | 'high'; /** The Claude account it runs as, with the connectors of that one; the primary when left out. */ account?: string }): Promise<ClaudeJsonResult<T>> {
   let r = await once<T>(prompt, allowedTools, opts);
   // claude.ai connectors connect in the background; a run that started too early is retried.
   // A stopped look (the watch hub's deadline) is not retried.
@@ -49,7 +49,7 @@ export function lockdown(allowedTools: string[]): string[] {
  */
 export const READER_ENV = { MCP_CONNECTION_NONBLOCKING: 'false' };
 
-async function once<T>(prompt: string, allowedTools: string[], { model, timeoutMs = 300_000, signal, onWait, onStart, llm, effort, who }: Parameters<typeof claudeJson>[2]): Promise<ClaudeJsonResult<T>> {
+async function once<T>(prompt: string, allowedTools: string[], { model, timeoutMs = 300_000, signal, onWait, onStart, llm, effort, who, account }: Parameters<typeof claudeJson>[2]): Promise<ClaudeJsonResult<T>> {
   const cwd = join(config.dataDir, 'sync');
   mkdirSync(cwd, { recursive: true });
   let t0 = Date.now();
@@ -57,7 +57,7 @@ async function once<T>(prompt: string, allowedTools: string[], { model, timeoutM
   // stream-json shows each tool call and its result, so the reply can be checked against what was really read.
   const r = await run(config.claude, [
     '-p', prompt, '--model', model, ...(effort ? ['--effort', effort] : []), '--output-format', 'stream-json', '--verbose', '--permission-mode', 'dontAsk', ...lockdown(allowedTools), '--no-session-persistence',
-  ], { cwd, timeoutMs, input: '', signal, llm, who, env: READER_ENV, onStart: () => { t0 = Date.now(); onStart?.(); } });
+  ], { cwd, timeoutMs, input: '', signal, llm, who, account, env: READER_ENV, onStart: () => { t0 = Date.now(); onStart?.(); } });
   const ms = Date.now() - t0;
   if (r.code !== 0 && !r.stdout.trim()) return { ok: false, data: null, error: (r.stderr || 'claude exited ' + r.code).slice(0, 400), costUsd: null, ms };
   try {

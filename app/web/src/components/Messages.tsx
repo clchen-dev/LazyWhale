@@ -70,7 +70,7 @@ export function MessagesPane({ signals, conversations, watch }: { signals: Signa
   const isOn = (w: WatchItem) => w.on && !isUnset(w);
   const shownItems = items.filter((w) => isOn(w) || has.has(w.id));
   const apps = [...new Set(shownItems.map((w) => w.app))].map((a) => shownItems.filter((w) => w.app === a));
-  const rest = items.filter((w) => !shownItems.includes(w)).map((w) => w.title);
+  const rest = items.filter((w) => !shownItems.includes(w) && !w.id.startsWith('via:')).map((w) => w.title);
 
   const current = pick.startsWith('app:') ? shownItems.filter((w) => `app:${w.app}` === pick) : shownItems.filter((w) => w.id === pick);
   const only: Pick = current.length ? pick : 'all';

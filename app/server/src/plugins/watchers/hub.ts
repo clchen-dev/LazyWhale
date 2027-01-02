@@ -120,6 +120,17 @@ export class WatchHub<T> {
     return this;
   }
 
+  has(id: WatchId) { return this.states.has(id); }
+  /** There is nothing to look at any more: a look under way is stopped and its answer dropped. */
+  drop(id: WatchId) {
+    const s = this.states.get(id);
+    if (!s) return;
+    this.states.delete(id);
+    s.gen++;
+    if (s.run) { s.run.ctl.abort(new Error('gone')); s.run.finish(); s.run = null; }
+    this.changed();
+  }
+
   start() {
     if (this.timer) return;
     this.timer = setInterval(() => this.tick(), TICK_MS);

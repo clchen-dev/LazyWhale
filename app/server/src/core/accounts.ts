@@ -13,6 +13,7 @@ import { strategies, strategyOf } from './accountStrategy.ts';
 import { childEnv } from '../sh.ts';
 import { ACCOUNTS, LOGIN_VARS, MAC, accountsChanged, accountsDir, claudeHome, claudeJson, forgetUsage, fromStream, noteUsage, primaryId, profileDir, profileVars, readings, setPrimaryId, showUsage } from './accountUsage.ts';
 import { clearLlmHold } from './llmLog.ts';
+import { listTools, type ServerTool } from './claudeTools.ts';
 import { logger } from './log.ts';
 
 const log = logger('accounts');
@@ -143,6 +144,8 @@ export const outsideAccounts = {
     p.stdout.on('data', (d) => { out += d; });
     p.on('error', () => done(null)); p.on('close', (code) => done(code === 0 ? out : null));
   }),
+  /** The tools one connected app has on an account; null when it did not connect. No model call, some seconds. */
+  tools: (id: string, server: string, signal?: AbortSignal): Promise<ServerTool[] | null> => listTools(profileEnv(id), server, signal),
   /** Deletes the profile's own Keychain item (macOS); its value is never read. */
   forgetLogin: (id: string) => new Promise<void>((done) => {
     if (process.platform !== 'darwin' || !/^[0-9a-f]{8}$/.test(id)) return done();

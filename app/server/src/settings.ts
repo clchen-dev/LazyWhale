@@ -4,7 +4,7 @@ import { changed } from './bus.ts';
 import { config } from './config.ts';
 import { isLanguage } from './languages.ts';
 import { systemLanguage } from './core/systemLanguage.ts';
-import { watchable, watchIds } from './core/connectorList.ts';
+import { isLent, watchable, watchIds } from './core/connectorList.ts';
 
 /*
  * Switches the user flips on the page (kept in the database, so they survive restarts). A switch that changes what
@@ -13,8 +13,8 @@ import { watchable, watchIds } from './core/connectorList.ts';
  */
 
 const KEY = 'settings';
-/** Which are looked at before anyone touched their switch: what the config file says (one shown as another, like Slack's watched channels, goes with that one), and on for an app the config file does not know. The switch on the page wins over it. A config file that turned the whole watchers plugin off meant: none of them. */
-const fromConfig = (): Settings['channels'] => Object.fromEntries(watchable().map((p) => [p.id, config.plugins.watchers !== false && (config.signals as Record<string, unknown>)[p.source] !== false]));
+/** Which are looked at before anyone touched their switch: what the config file says (one shown as another, like Slack's watched channels, goes with that one), and on for an app the config file does not know. The switch on the page wins over it. A config file that turned the whole watchers plugin off meant: none of them. An app of an agent's account is looked at only once the user turned it on: each look runs the model. */
+const fromConfig = (): Settings['channels'] => Object.fromEntries(watchable().map((p) => [p.id, !isLent(p.id) && config.plugins.watchers !== false && (config.signals as Record<string, unknown>)[p.source] !== false]));
 const DEFAULTS: Settings = { lang: config.ui.lang, langChoice: config.ui.lang, projects: '', /* The config file's word, until the switch is used. */ get notify() { return config.signals.notify; }, keepUnfinished: true, autoReply: false, sessionMessages: true, ownRules: '', neverRun: [], permission: null, askFirst: true, memoryAuto: true, watching: true, get channels() { return fromConfig(); }, watchEvery: {}, reviewLimit: config.limits.tags.review ?? 4, heavyLimit: 1, termTheme: 'ui', dailyStatus: true, dailyStatusAt: 8, uiTheme: 'lazywhale', plugins: {}, pluginSettings: {}, filled: {}, pet: 'lazywhale', petWhere: 'page', petScale: 100, petSpeech: 'normal', petMotion: true, petHiddenUntil: null, voiceEngine: 'qwen', shortcuts: { ...SHORTCUTS }, accounts: { mode: 'auto', manual: '', strategy: 'save-primary', off: [], switchAt: 80, pauseAt: 95 } };
 export const REVIEW_LIMIT_MAX = 6;
 export const HEAVY_LIMIT_MAX = 4;
@@ -50,6 +50,8 @@ function migrate(stored: Partial<Settings>): Partial<Settings> {
   if (s.accounts) s = { ...s, accounts: { ...DEFAULTS.accounts, ...s.accounts } };
   return s;
 }
+/** Whether one thing is looked at. An agent's account may have got an app after the settings were read, so nothing stored means off for those. */
+export const watchOn = (s: Pick<Settings, 'channels'>, id: string) => (isLent(id) ? s.channels?.[id] === true : s.channels?.[id] !== false);
 /**
  * LazyWhale comes with one look ('lazywhale', which was 'mac'); the ones before it are gone. Settings are stored whole, so
  * an old id moves to it, once: a style of your own may use one of those names after that.

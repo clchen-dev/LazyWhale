@@ -1,6 +1,7 @@
 import type { SignalKind, SignalSource, WatchId } from '@ws/shared';
 import type { Handled, LookResult, OpenReview } from '@lazywhale/plugin-sdk';
-import { sourceOf } from './connectorList.ts';
+import { isLent, sourceOf } from './connectorList.ts';
+import { lookLent } from './lentReads.ts';
 import { kv } from '../db.ts';
 import { tr } from '../i18n.ts';
 import type { LookContext, NewSignal, PollResult } from '../signals/types.ts';
@@ -21,7 +22,8 @@ let source: Source = { plugin: () => null, call: () => { throw new Error('no plu
 /** core/extensions.ts gives this. */
 export const setAppConnectors = (s: Source) => { source = s; };
 
-export const connectorOn = (id: string) => !!source.plugin(id)?.on;
+/** An app of an agent's account needs no plugin: LazyWhale reads it itself (core/lentReads.ts). */
+export const connectorOn = (id: string) => isLent(id) || !!source.plugin(id)?.on;
 
 const KEY = (id: string) => `connector.${id}`;
 /** Every open PR that asks for the user's review right now, as of the last look. */
@@ -98,7 +100,7 @@ export function forget(id: SignalSource) {
 export async function lookAt(id: WatchId, ctx?: LookContext): Promise<PollResult> {
   if (ctx) looking.set(id, ctx);
   const from = fresh.get(id);
-  const r = await call<LookResult>(id, { method: 'look', state: stateOf(id), others: Object.fromEntries((source.plugin(id)?.connectors ?? []).filter((c) => c !== id).map((c) => [c, stateOf(c)])) }, ctx?.signal).finally(() => { if (looking.get(id) === ctx) looking.delete(id); });
+  const r = await (isLent(id) ? lookLent(id, stateOf(id), ctx) : call<LookResult>(id, { method: 'look', state: stateOf(id), others: Object.fromEntries((source.plugin(id)?.connectors ?? []).filter((c) => c !== id).map((c) => [c, stateOf(c)])) }, ctx?.signal)).finally(() => { if (looking.get(id) === ctx) looking.delete(id); });
   if (r?.skip === true || fresh.get(id) !== from) return { signals: [], baseline: false, skip: true };
   if (!Array.isArray(r?.messages) || r.state === undefined || r.state === null) throw new Error(`${id}: its plugin gave no messages or no state`);
   const handled = Array.isArray(r.handled) ? r.handled as Handled[] : [];

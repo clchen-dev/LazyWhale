@@ -12,10 +12,11 @@ import { publish as busPublish } from '../../core/bus.ts';
 import { looking, onLooking } from '../../core/viewers.ts';
 import { contextFor } from './context.ts';
 import { connectorOn, lookAt, noteOf, openReviews } from '../../core/appConnectors.ts';
-import { apps, cadenceOf, needed, type Part, partOf, sourceTitle, watchable, watchIds, watchTitle } from '../../core/connectorList.ts';
+import { apps, cadenceOf, isLent, needed, onLent, type Part, partOf, sourceTitle, watchable, watchIds, watchTitle } from '../../core/connectorList.ts';
 import { needsSetup } from '../../core/filledIn.ts';
 import { boxAddress, isBox } from '../../core/mailbox.ts';
-import { getSettings } from '../../settings.ts';
+import { getSettings, watchOn } from '../../settings.ts';
+import { startLending } from '../../core/borrowed.ts';
 import { keysOf, taskForKey } from '../../taskKeys.ts';
 import { relate } from '../../related.ts';
 import { AROUND, ownGoal, ticketsIn } from '../../core/board.ts';
@@ -738,7 +739,7 @@ export function markGone(p: import('../../signals/types.ts').Present) {
 /** A source to watch: its label, whether it is on, and its poll (which must pass `signal` to what it runs). */
 interface Source { id: WatchId; label: string; on: () => boolean; poll: (ctx: LookContext) => Promise<PollResult>; firstMs: number }
 /** The message watcher looks at it: turned on in Settings → Message watcher, or by the config file while nobody touched its switch (settings.ts). */
-export const watched = (id: WatchId) => getSettings().watching && getSettings().channels?.[id] !== false;
+export const watched = (id: WatchId) => getSettings().watching && watchOn(getSettings(), id);
 
 /** There is something to look at: what it needs to know was filled in, a mailbox has its address, a part that reads from a list (Slack's watched channels) has entries in it. */
 const ready = (p: Part) => needed(p) !== 0 && !needsSetup(p.app) && (!isBox(p.app) || !!boxAddress(p.app));
@@ -891,14 +892,23 @@ export function makeHub(sources: Source[] = allSources(), opts: Partial<HubOptio
     restore: Object.fromEntries((kv.get<WatchHealth[]>(WATCH) ?? []).map((x) => [x.source, x])),
     ...opts,
   });
-  for (const s of sources) {
-    const c = cadenceOf(s.id);
-    h.add({
-      id: s.id, label: s.label, enabled: s.on, deadlineMs: c.deadlineSec * 1000, firstMs: s.firstMs, look: s.poll,
-      everyMs: (at, quiet) => cadenceMs(s.id, at, quiet), rangeMs: (at) => cadenceRangeMs(s.id, at),
-    });
-  }
+  for (const s of sources) addSource(h, s);
   return h;
+}
+function addSource(h: WatchHub<PollResult>, s: Source) {
+  const c = cadenceOf(s.id);
+  h.add({
+    id: s.id, label: s.label, enabled: s.on, deadlineMs: c.deadlineSec * 1000, firstMs: s.firstMs, look: s.poll,
+    everyMs: (at, quiet) => cadenceMs(s.id, at, quiet), rangeMs: (at) => cadenceRangeMs(s.id, at),
+  });
+}
+/** An agent's account got an app, lost one, or is gone (core/borrowed.ts). */
+function matchLent() {
+  if (!hub) return;
+  const now = allSources().filter((s) => isLent(s.id));
+  for (const h of hub.health()) if (isLent(h.source) && !now.some((s) => s.id === h.source)) hub.drop(h.source);
+  for (const s of now) if (!hub.has(s.id)) addSource(hub, s);
+  changed('signal-watch');
 }
 
 /**
@@ -931,13 +941,15 @@ onLooking((seen) => {
 });
 
 export function startSignals() {
+  startLending();
   hub = makeHub();
+  onLent(matchLent);
   hub.start();
 }
 
 /** The user changed what is watched or how often (Settings → Message watcher). */
 export function watchingChanged(before: Settings, next: Settings) {
-  const on = (s: Settings, id: WatchId) => s.watching && s.channels[id] !== false;
+  const on = (s: Settings, id: WatchId) => s.watching && watchOn(s, id);
   const ids = watchIds().filter((id) => before.watchEvery[id] !== next.watchEvery[id]);
   for (const id of ids) hub?.retime(id);
   const flipped = watchIds().filter((id) => on(before, id) !== on(next, id));

@@ -1,5 +1,6 @@
 // "Connected in your agents' accounts" on the Connectors page (docs/CONNECTORS.md): the apps each account of Claude Code,
 // Codex and so on is connected to, by agent and by account. Read from the agents, which takes a while the first time.
+import { Link } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { BorrowedAccount, BorrowedApp } from '@ws/shared';
 import { api, errorText } from '../api';
@@ -41,6 +42,7 @@ export function BorrowedApps() {
           {!g.lists ? <p className="bor-note">{tr('borrowed.hasNoList', { title: g.title })}</p>
             : g.accounts.length ? g.accounts.map((a) => <Account key={a.id} a={a} title={g.title} looking={data.looking} />) : <p className="bor-note">{tr('borrowed.signInFirst')}</p>}
         </div>))}</div>}
+      <p className="small watch-foot"><Link to="/settings/$section" params={{ section: 'messages' }} className="linky">{tr('messages.watcherSettings')}</Link></p>
     </section>
   );
 }

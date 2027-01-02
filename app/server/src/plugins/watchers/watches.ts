@@ -1,7 +1,7 @@
 import { WATCH_EVERY, type AppConnection, type WatchHealth, type WatchId, type WatchItem } from '@ws/shared';
-import { atLeast, partOf, watchTitle } from '../../core/connectorList.ts';
+import { atLeast, lentApps, partOf, readsOf, watchTitle } from '../../core/connectorList.ts';
 import { pick } from '../../i18n.ts';
-import { getSettings } from '../../settings.ts';
+import { getSettings, watchOn } from '../../settings.ts';
 import { listConnections } from './connections.ts';
 import { cadenceRangeMs, watched } from './watchers.ts';
 
@@ -21,7 +21,7 @@ export function itemsOf(rows: AppConnection[], health: WatchHealth[], at = new D
     const title = watchTitle(part);
     return [{
       id: p.id, title: pick(title), reads: p.reads,
-      app: r.id, appName: r.name, appState: p.on ? r.state : 'off', signedOut: r.signedOut, part: p.named ? p.title : null, on: getSettings().channels[p.id] !== false,
+      app: r.id, appName: r.name, appState: p.on ? r.state : 'off', signedOut: r.signedOut, part: p.named ? p.title : null, on: watchOn(getSettings(), p.id),
       // Picked when it was read another way, and too fast for this one: what it comes to.
       every: !every || choices.includes(every) ? every : choices[0] ?? 0, choices, costs: r.via.kind === 'claude',
       auto: { min, max: Math.max(min, range.max / 60_000) },
@@ -31,4 +31,9 @@ export function itemsOf(rows: AppConnection[], health: WatchHealth[], at = new D
   }));
 }
 
-export const listWatches = async (health: WatchHealth[]) => itemsOf(await listConnections(health), health);
+/** The apps of the agents' accounts, in the shape of the rows above: each account is one, in order as far as its own sign-in goes. */
+const lentRows = (): AppConnection[] => lentApps().map((a) => ({
+  id: a.id, name: pick(a.title), category: a.category, state: 'ok', signedOut: false, account: a.lentBy ?? null, via: { kind: 'claude', text: '' }, text: null, detail: null, fixUrl: null, fixCommand: null, lastOkAt: null, connect: null, setup: [], manageUrl: null,
+  parts: a.parts.map((p) => ({ id: p.id, title: pick(p.title), named: true, reads: readsOf(p).map(pick), on: true, watched: watched(p.id) })),
+}));
+export const listWatches = async (health: WatchHealth[]) => itemsOf([...await listConnections(health), ...lentRows()], health);

@@ -34,6 +34,8 @@ export interface App {
   setup: SetupDef[];
   /** In the order they are shown. The account is remembered under the first. */
   parts: Part[];
+  /** An agent's account whose apps are read (setLent): who it is. */
+  lentBy?: string;
 }
 
 const text = (t: string | Text): Text => (typeof t === 'string' ? { en: t, zh: t } : t);
@@ -59,22 +61,45 @@ let list: App[] | null = null;
 /** core/extensions.ts gives what it found; before that, or without it (a test), the folders are read here. */
 export const setConnectorList = (found: Found[]) => { list = appsOf(found); };
 export const apps = (): App[] => (list ??= appsOf(discover(pluginRoots(), ownLanguages())));
-export const appOf = (id: string): App | undefined => apps().find((a) => a.id === id);
+
+/*
+ * Apps read through the connections of an agent's account (core/borrowed.ts makes the list): one `App` per account,
+ * with a part for each app that account is connected to. They are watched like any other, but have no row of their own
+ * on the Connectors page and nothing to sign in to here, so `apps` and `parts` leave them out.
+ */
+const LENT = 'via:';
+export const lentId = (agent: string, account: string, name: string) => `${LENT}${agent}:${account}:${name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-')}`;
+export const isLent = (id: string) => id.startsWith(LENT);
+let lent: App[] = [];
+const onLentChange = new Set<() => void>();
+/** Runs `f` whenever the list of lent apps changes. */
+export const onLent = (f: () => void) => { onLentChange.add(f); };
+export const lentApps = (): App[] => lent;
+export function setLent(next: App[]) {
+  if (JSON.stringify(next) === JSON.stringify(lent)) return;
+  lent = next;
+  for (const f of onLentChange) f();
+}
+
+export const appOf = (id: string): App | undefined => apps().find((a) => a.id === id) ?? lent.find((a) => a.id === id);
 export const parts = (): Part[] => apps().flatMap((a) => a.parts);
-export const partOf = (id: string): Part | undefined => parts().find((p) => p.id === id);
+const everyPart = (): Part[] => [...parts(), ...lent.flatMap((a) => a.parts)];
+export const partOf = (id: string): Part | undefined => everyPart().find((p) => p.id === id);
 /** What the message watcher can look at, in the page's order. */
-export const watchable = (): Part[] => parts().filter((p) => p.watch);
+export const watchable = (): Part[] => everyPart().filter((p) => p.watch);
 export const watchIds = (): string[] => watchable().map((p) => p.id);
 /** The part whose name and reader a message of this one goes by. */
 export const sourceOf = (id: string): string => partOf(id)?.source ?? id;
 /** What a message's source is called on its own: the app, or the part when the app brings several (Jira, not Atlassian). */
 export function sourceTitle(id: string): Text {
   const p = partOf(id), app = p && appOf(p.app);
+  if (p && app?.lentBy) return eachLanguage(p.title, p.title, (t) => `${t} · ${app.lentBy}`);
   return !p || !app ? { en: id } : app.parts.filter((x) => x.source === x.id).length > 1 ? p.title : app.title;
 }
 /** The same for something that is watched; with the app's name when a part has no name of its own to go by (Slack's channels). */
 export function watchTitle(p: Part): Text {
   const app = appOf(p.app)!;
+  if (app.lentBy) return sourceTitle(p.id);
   if (app.parts.length === 1) return app.title;
   if (!app.parts.some((x) => x.source !== x.id)) return p.title;
   return eachLanguage(app.title, p.title, (a, b) => `${a} · ${b}`);

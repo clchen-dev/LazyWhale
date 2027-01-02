@@ -72,8 +72,8 @@ export function recordCall(c: { who: string; args: string[]; ms: number; code: n
   const failed = c.code !== 0 || !!env?.is_error;
   const said = failed ? `${c.stderr.slice(-600)}\n${typeof env?.result === 'string' ? env.result.slice(0, 600) : c.stdout.slice(-600)}` : '';
   const problem = failed ? claudeProblem(said) : null;
-  // A call that began before another account became the primary says nothing about the one LazyWhale uses now.
-  if (idOfDir(c.dir) !== primaryId()) { /* neither holds nor lets go */ }
+  // Another account (an app of it is watched, or it was the primary when the call began): says nothing about the one LazyWhale uses, so it neither holds nor lets go.
+  if (idOfDir(c.dir) !== primaryId()) { if (problem) problem.text = tr(problem.kind === 'login' ? 'llmLog.thisAccountsLogin' : 'llmLog.thisAccountsLimit'); }
   else if (problem) held = { until: Date.now() + HOLD_MS[problem.kind], problem };
   else if (!failed) held = null;
   const u = env?.usage ?? {};
