@@ -131,7 +131,7 @@ before stays the newest. From then on `release-resume.yml` asks every half hour 
 answer; nothing is built or sent twice. That works on `main` only: a dry run is run again by hand (Re-run failed jobs). After a no from
 Apple nothing is tried again: its log is in the output of "Wait for Apple". Apple takes 75
 files a day; a release is four. The app
-then also takes only updates of the same Apple team. All of this has run only against a stand-in for Apple's service so far.
+then also takes only updates of the same Apple team. A dry run on 2027-01-02 went through it with the real certificate: Apple accepted both engines and both disk images.
 
 Every build runs under macOS' hardened runtime, with or without the account. What it lifts is in `app/mac/signing`: the
 microphone for the app, and for Node what its compiler and native modules need.
