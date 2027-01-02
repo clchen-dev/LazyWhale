@@ -1,4 +1,4 @@
-import { ModelPick } from './ModelPick';
+import { ModelPick, picksModel } from './ModelPick';
 // The main chat (主会话): everything said to LazyWhale. SessionTalk is the other conversation: with the task's own session, directly.
 import { TaskLink } from './TaskLink';
 import { useEffect, useRef, useState } from 'react';
@@ -292,9 +292,8 @@ export function SessionTalk({ executor, taskId, session, agent, closed, top, ask
         </div>
       </div>
       <div className="lazywhale-ask">
-        {!closed && <ModelPick agent={executor} task={taskId} />}
         {any && !inView && <button type="button" className="asks-jump" onClick={() => asksRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })}>{tr('chat.thingOneOtherWaiting', { n: asks.n })} <span aria-hidden>↓</span></button>}
-        <ReplyBox draft={`session:${taskId}`} chat autoFocus onStop={working && session ? () => api.interrupt(session.id) : undefined} minRows={1} placeholder={closed ? tr('chat.thisTaskIsCleaned') : tr('chat.messageThisTask')} short={closed ? tr('phoneView.writeToReopenIt') : undefined} onSend={send} />
+        <ReplyBox draft={`session:${taskId}`} chat autoFocus tools={!closed && picksModel(executor) && <ModelPick key={executor} agent={executor} task={taskId} />} onStop={working && session ? () => api.interrupt(session.id) : undefined} minRows={1} placeholder={closed ? tr('chat.thisTaskIsCleaned') : tr('chat.messageThisTask')} short={closed ? tr('phoneView.writeToReopenIt') : undefined} onSend={send} />
       </div>
     </section>
   );

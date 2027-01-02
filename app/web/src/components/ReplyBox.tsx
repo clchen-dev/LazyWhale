@@ -4,7 +4,7 @@
 // dropped into it go with the message (components/Attach.tsx). What is in the box is its draft (lib/drafts.ts, by the
 // `draft` key), with the files already uploaded: it stays when you switch tabs, open another task or reload, and goes
 // only when the message was sent (a send that fails keeps it).
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { errorText } from '../api';
 import { toast } from '../store';
 import { PHONE } from '../lib/view';
@@ -16,7 +16,7 @@ import { VoiceButton, VoicePanel } from './Voice';
 import { AttachButton, AttachRow, useAttachments } from './Attach';
 import { composing } from '../lib/composing';
 
-export function ReplyBox({ draft, placeholder: words, short, onSend, sendLabel = tr('replyBox.send'), allowEmpty = false, minRows = 2, autoFocus = false, id, className = '', always = false, chat = false, onStop }: {
+export function ReplyBox({ draft, placeholder: words, short, onSend, sendLabel = tr('replyBox.send'), allowEmpty = false, minRows = 2, autoFocus = false, id, className = '', always = false, chat = false, onStop, tools }: {
   /** The box's name: its draft and its voice input are kept under it (lib/drafts.ts lists the names). */
   draft: string;
   placeholder: string;
@@ -42,6 +42,8 @@ export function ReplyBox({ draft, placeholder: words, short, onSend, sendLabel =
   chat?: boolean;
   /** In a chat whose agent is at work: a Stop button where Send is (beside it once you type). It may reject. */
   onStop?: () => Promise<unknown>;
+  /** In a chat: what stands beside the files button (the model). The text then has the row above to itself. */
+  tools?: ReactNode;
   /** Offer 以后都这样: what is typed also becomes a memory candidate. */
   always?: boolean;
 }) {
@@ -98,16 +100,17 @@ export function ReplyBox({ draft, placeholder: words, short, onSend, sendLabel =
     </label>
   );
   const whole = (
-    <div className={`replybox ${bar ? 'chat-box' : ''} ${className} ${att.dragging ? 'dropping' : ''}`} ref={box} {...att.dropProps}>
+    <div className={`replybox ${bar ? 'chat-box' : ''} ${tools ? 'with-tools' : ''} ${className} ${att.dragging ? 'dropping' : ''}`} ref={box} {...att.dropProps}>
       <VoicePanel c={voice} />
       <AttachRow a={att} />
       {bar && text.trim() && alwaysBox}
-      {bar && <AttachButton a={att} />}
+      {bar && !tools && <AttachButton a={att} />}
       <textarea id={id} ref={ref} value={text} autoFocus={autoFocus && !(PHONE && chat)} aria-label={placeholder} title={PHONE ? undefined : tr('replyBox.enterToSendShift') + (talk && tr('replyBox.holdToTalk', { talk }))} placeholder={placeholder}
         rows={bar || PHONE ? 1 : minRows}
         onChange={(e) => setText(e.target.value)} onPaste={att.onPaste}
         onKeyDown={(e) => { if (e.key === 'Enter' && !PHONE && !e.shiftKey && !composing(e.nativeEvent)) { e.preventDefault(); void send(); } }} />
-      {!bar && <AttachButton a={att} />}
+      {(!bar || tools) && <AttachButton a={att} />}
+      {tools && <span className="box-tools">{tools}</span>}
       <VoiceButton c={voice} />
       {chat && onStop && (
         <button className="stop-pill" type="button" disabled={stopping} title={tr('replyBox.makeItStopWhat')} onClick={stop}>
