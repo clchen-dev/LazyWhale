@@ -1,8 +1,9 @@
-# The check of a pull request before it is merged: typecheck, page build and tests. It runs only when someone with write
-# access comments "/ci", when the pull request is ready; a push starts nothing. The result is the status "checks" on the
+# The check of a pull request before it is merged: typecheck, page build and tests (_test.yml). It runs only when someone
+# with write access comments "/ci", when the pull request is ready; a push starts nothing. The result is the status "checks" on the
 # commit that was tested, so a commit pushed later needs its own "/ci".
 # GitHub reads "/ci" only once this file is on main.
-name: Checks
+name: CI
+run-name: 'CI of #${{ github.event.issue.number }}'
 
 on:
   issue_comment:
@@ -15,13 +16,14 @@ concurrency:
   # A second "/ci" on a pull request ends the first. Any other comment, and anyone else's, has a group of its own, so it
   # ends nothing.
   group: >-
-    checks-${{ (github.event.comment.body == '/ci' || startsWith(github.event.comment.body, '/ci ')) &&
+    ci-${{ (github.event.comment.body == '/ci' || startsWith(github.event.comment.body, '/ci ')) &&
     contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
     github.event.issue.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
-  start:
+  request:
+    name: 1 Request
     if: >-
       github.event.issue.pull_request && (github.event.comment.body == '/ci' || startsWith(github.event.comment.body, '/ci ')) &&
       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
@@ -43,27 +45,18 @@ jobs:
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           gh api "repos/$GH_REPO/statuses/$SHA" -f state=pending -f context=checks -f description="Running" -f target_url="$RUN" > /dev/null
 
-  # Runs the pull request's own code: it may only read, and it shares no cache with the release.
-  checks:
-    needs: start
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.start.outputs.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq tmux
-      - run: npm ci --no-audit --no-fund
-        working-directory: app
-      - run: scripts/ci.sh
+  # Runs the pull request's own code: it gets no secret and may only read.
+  test:
+    name: 2 Test
+    needs: request
+    uses: ./.github/workflows/_test.yml
+    with:
+      ref: ${{ needs.request.outputs.sha }}
 
-  result:
-    needs: [start, checks]
-    if: ${{ always() && needs.start.result == 'success' }}
+  report:
+    name: 3 Report
+    needs: [request, test]
+    if: ${{ always() && needs.request.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       statuses: write
@@ -71,8 +64,8 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          SHA: ${{ needs.start.outputs.sha }}
-          STATE: ${{ needs.checks.result == 'success' && 'success' || 'failure' }}
-          SAID: ${{ needs.checks.result }}
+          SHA: ${{ needs.request.outputs.sha }}
+          STATE: ${{ needs.test.result == 'success' && 'success' || 'failure' }}
+          SAID: ${{ needs.test.result }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: gh api "repos/$GH_REPO/statuses/$SHA" -f state="$STATE" -f context=checks -f description="$SAID" -f target_url="$RUN" > /dev/null

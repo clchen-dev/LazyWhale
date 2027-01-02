@@ -50,7 +50,7 @@ struct Guest(AtomicBool);
 struct Asking(AtomicBool);
 
 /// The newest stable release, as GitHub describes it: its tag, its files and their checksums. Every merge is a test version
-/// (a pre-release on GitHub, which "latest" leaves out) until somebody makes it the stable one (.github/workflows/stable.yml).
+/// (a pre-release on GitHub, which "latest" leaves out) until somebody makes it the stable one (.github/workflows/release-promote.yml).
 const FEED: &str = "https://api.github.com/repos/clchen-dev/LazyWhale/releases/latest";
 /// The newest releases of both kinds.
 const ALL: &str = "https://api.github.com/repos/clchen-dev/LazyWhale/releases?per_page=30";

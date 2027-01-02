@@ -1,0 +1,39 @@
+# Goes on with a release that waits for Apple. Apple checks most builds in minutes, but some take hours or days; release.yml
+# does not stay there for that long. This asks Apple every half hour about the newest such run, and runs its failed job
+# again once there is an answer: a yes is then published, a no shows Apple's log and ends there.
+# It does nothing when something else failed or a newer build is out. After a week without an answer it fails, so that
+# somebody looks. Off without an Apple account (the variable APPLE_SIGN_ID).
+name: 'Release: go on after Apple'
+
+on:
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-resume
+
+jobs:
+  resume:
+    name: Ask Apple
+    if: vars.APPLE_SIGN_ID != '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: scripts/release/resume.sh

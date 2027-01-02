@@ -56,8 +56,8 @@ the README, `AGENTS.md` and the licence, which GitHub recognises only there.
 | `app/themes/` | The built-in UI style (`lazywhale`): `theme.json` plus `theme.css`. Format: `docs/THEMES.md`. |
 | `app/pets/` | The built-in look of LazyWhale's pet (the logo's whale, `lazywhale`): `pet.json` plus frames, drawn by `scripts/pets.py`. Format: `docs/PETS.md`. |
 | `app/desktop/` | The pet's desktop window: a small Electron app (`main.cjs`, `preload.cjs`, `watchdog.cjs` which reloads a page that goes quiet) that loads `/pet`; installed on its own (`npm install --prefix desktop`) and run by `plugins/pets/src/desktopPet.ts`. |
-| `app/mac/` | The Mac app (Tauri, Rust): a window around the LazyWhale server, which it starts, watches, updates and stops, or only shows when one already runs. Built by `scripts/mac-app.sh` and `.github/workflows/mac-app.yml`, which makes every merge a test version (`mac-app-again.yml` asks Apple again when its check takes long; test: `macrelease`); `.github/workflows/stable.yml` makes one of those the stable version. See `docs/MAC-APP.md`. |
-| `scripts/` | `doctor.sh` (setup check), `service.sh` (launchd), `update.sh` (restart after an update, with rollback), `commit-msg.mjs` and `hooks/` (the release-note commit check), `statusline.sh`, `ci.sh` (typecheck, page build and tests on GitHub, `.github/workflows/checks.yml`: on `/ci` in a pull request, before it is merged), `audit.mjs` (reported security problems in every lock file; weekly in `.github/workflows/security.yml`, with CodeQL; test: `audit`). |
+| `app/mac/` | The Mac app (Tauri, Rust): a window around the LazyWhale server, which it starts, watches, updates and stops, or only shows when one already runs. Built by `scripts/mac-app.sh`; `.github/workflows/release.yml` makes every merge a test version, `release-resume.yml` goes on with one whose check at Apple takes long, and `release-promote.yml` makes one the stable version (test: `macrelease`). See `docs/MAC-APP.md`. |
+| `scripts/` | `doctor.sh` (setup check), `service.sh` (launchd), `update.sh` (restart after an update, with rollback), `commit-msg.mjs` and `hooks/` (the release-note commit check), `statusline.sh`, `ci.sh` (typecheck, page build and tests on GitHub, `.github/workflows/_test.yml`: on `/ci` in a pull request and for every release), `release/` (the steps of a release, used by the `release*.yml` and `_mac-*.yml` workflows: number, certificate, Apple's check, publish, make stable), `audit.mjs` (reported security problems in every lock file; weekly in `.github/workflows/security.yml`, with CodeQL; test: `audit`). |
 | `docs/` | `INSTALL.md` and `INSTALL.zh.md` (setup, per agent), `INSTALL-FOR-AGENTS.md` (the page a person hands to their agent), `AFTER-INSTALL.md` (apps, voice, settings), `MAC-APP.md` (the Mac app and how it is built), `ARCHITECTURE.md` (this map), `THEMES.md` (UI styles), `PETS.md` (pets). |
 | `app/lazywhale.config.example.json` | Every config key with an example. The real `lazywhale.config.json` is git-ignored. |
 
@@ -75,7 +75,7 @@ The Mac app, the page and the server stay where they are. A phone app, when ther
   `scripts/mac-app.sh` leaves `app/mobile/` out of the Mac app.
 - Plugins stay in `plugins/`. They run beside the server, on the Mac; a client shows what they offer and never loads them.
 - Signing keys belong to a client's own GitHub environment. `release` is the Mac app's.
-- `mac-app.yml` runs on every merge, with no path filter: the Mac app holds the server, the page, the plugins and the
+- `release.yml` runs on every merge, with no path filter: the Mac app holds the server, the page, the plugins and the
   languages, so nearly every change is in it. Once `app/mobile/` exists, a merge that touches only that folder or `docs/`
   can skip it (`paths-ignore`).
 

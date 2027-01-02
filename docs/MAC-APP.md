@@ -53,15 +53,27 @@ LazyWhale itself needs no permission. Each of these is asked for only when you u
 
 ## How it is built
 
-`.github/workflows/mac-app.yml` builds it on GitHub's own Macs:
+GitHub builds it, on its own Macs. In `.github/workflows/`, a file that starts something is named after what it does, and a file
+that starts with `_` is a part others are put together from:
+
+| Workflow | Starts | Put together from |
+|---|---|---|
+| **CI** (`ci.yml`) | `/ci` on a pull request | 1 Request → 2 Test (`_test.yml`) → 3 Report |
+| **Release** (`release.yml`) | A merge to `main`, or by hand | 1 Version → 2 Test (`_test.yml`) and 3 Build (`_mac-build.yml`) → 4 Notarize (`_mac-notarize.yml`) → 5 Publish, or 5 Dry run on another branch |
+| **Release: go on after Apple** (`release-resume.yml`) | Every half hour | Asks Apple about a release that waits for it, and goes on with that release after the answer |
+| **Release: make stable** (`release-promote.yml`) | By hand | Makes a test version the stable one |
+| **Security** (`security.yml`) | Every Monday | Packages, Code (docs/SECURITY.md) |
+
+What a stage does is in `scripts/ci.sh`, `scripts/mac-app.sh` and `scripts/release/`; the workflows only say when, where and with
+which keys.
 
 | When | What happens |
 |---|---|
 | A push to a pull request | Nothing |
-| A comment `/ci` on a pull request, by someone with write access | Typecheck, page build and tests (`checks.yml`, `scripts/ci.sh`); the result shows as `checks` on the commit that was tested. Ask for it when the pull request is ready: a later push needs a new `/ci` |
+| A comment `/ci` on a pull request, by someone with write access | Typecheck, page build and tests (`scripts/ci.sh`); the result shows as `checks` on the commit that was tested. Ask for it when the pull request is ready: a later push needs a new `/ci` |
 | A merge to `main` | The same checks, then a test version for both chips, by itself: a release marked Pre-release. Only apps with Get Test Versions on update to it. If a check, a build or the signing fails, there is no release |
-| Actions → **Mac app** → Run workflow, on another branch | A trial: the same checks, builds, signatures and Apple's check. Nothing is published; the files are in the run's artifact `notarized`. The environment `release` has to allow the branch meanwhile; take it off again afterwards |
-| Actions → **Stable version** → Run workflow, with a test version's number | That test version becomes the stable one (`stable.yml`): GitHub's latest release, which every app updates to and the website offers. The files stay the same ones, nothing is built again. It refuses a version that is older than the stable one or whose files are not the signed ones |
+| Actions → **Release** → Run workflow, on another branch | A dry run: the same checks, builds, signatures and Apple's check. Nothing is published; the files are in the run's artifact `notarized`. The environment `release` has to allow the branch meanwhile; take it off again afterwards |
+| Actions → **Release: make stable** → Run workflow, with a test version's number | That test version becomes the stable one: GitHub's latest release, which every app updates to and the website offers. The files stay the same ones, nothing is built again. It refuses a version that is older than the stable one or whose files are not the signed ones |
 
 A version is the day (UTC) and which build of that day it is: `20270101.1`, then `20270101.2`. A file is
 named `LazyWhale-<version>-<system>-<chip>`, such as `LazyWhale-20270101.1-macos-arm64.dmg`; only macOS is built so far. The app
@@ -108,12 +120,16 @@ is off until it is set up; releases are then signed "ad hoc" and say how to open
 | Secret | `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD` | The certificate with its key, exported as .p12, in base64, and its password |
 | Secret | `APPLE_API_KEY`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | A key of App Store Connect (.p8, as text) that may notarize |
 
-Then every program inside is signed with the Developer ID, and `scripts/mac-notarize.sh` has Apple check both images and the
-programs inside the engine. Only files Apple accepted are released, and their sums are signed after Apple's ticket is stapled
+Then every program inside is signed with the Developer ID, and Apple checks both images and the
+programs inside the engine, in three steps (`_mac-notarize.yml`): a Mac sends them, a Linux machine waits for the answer, and a
+Mac puts Apple's ticket on. Only files Apple accepted are released, and their sums are signed after Apple's ticket is stapled
 on, after a last look at each image (`scripts/mac-verify.sh`: every program in it, also in the packed engine, signed by this
-team, with Apple's time and ticket). Apple answers 98 of 100 files within 15 minutes, but can take days. The run then ends
-without a release, the version before stays the newest, and `mac-app-again.yml` asks again every three hours about the same
-files; nothing is sent twice. After a no from Apple nothing is tried again: its log is in the run's output. Apple takes 75
+team, with Apple's time and ticket). Apple answers 98 of 100 files within 15 minutes, but can take days, above all for
+an account's first ones. It can report only to a public address, which GitHub's machines do not have, so LazyWhale asks. After
+half an hour the run lets go: it ends as failed, with the warning "Apple has not answered yet", no machine waits, and the version
+before stays the newest. From then on `release-resume.yml` asks every half hour and goes on with the same run once there is an
+answer; nothing is built or sent twice. That works on `main` only: a dry run is run again by hand (Re-run failed jobs). After a no from
+Apple nothing is tried again: its log is in the output of "Wait for Apple". Apple takes 75
 files a day; a release is four. The app
 then also takes only updates of the same Apple team. All of this has run only against a stand-in for Apple's service so far.
 

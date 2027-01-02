@@ -6,7 +6,7 @@
 # A version is the day and which release of that day: 20270101.1, 20270101.2, …
 # The engine is LazyWhale with its own Node, tmux and ripgrep, so the Mac needs none of them. Everything it takes from outside has a
 # fixed version and checksum below.
-# LAZYWHALE_SIGN_ID="Developer ID Application: … (TEAM)" signs everything for Apple's check (scripts/mac-notarize.sh).
+# LAZYWHALE_SIGN_ID="Developer ID Application: … (TEAM)" signs everything for Apple's check (scripts/release/notarize.sh).
 # Without it the app is signed "ad hoc" (no Apple account), and macOS asks at the first opening. Both run under macOS'
 # hardened runtime, so what it forbids shows in every build.
 set -euo pipefail

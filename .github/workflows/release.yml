@@ -1,0 +1,120 @@
+# Makes a version of the Mac app, in five stages. Each is a part of its own (_*.yml) or one script (scripts/release/):
+#
+#   1 Version ─┬─ 2 Test ──────────────────────┐
+#              └─ 3 Build ── 4 Notarize ───────┴── 5 Publish   (on another branch: 5 Dry run)
+#
+# Every merge to main runs it and ends in a test version (a pre-release). Installed apps update to that only with "Get Test
+# Versions" on; everyone else gets it once it is made the stable one, with the same files (release-promote.yml).
+# "Run workflow" on main makes the release again, when one failed for a passing reason. On any other branch it is a dry
+# run: every stage is the real one, but nothing is published. The environment "release" has to allow that branch for as
+# long, or it gets none of the keys.
+# Without an Apple Developer account (the repository variable APPLE_SIGN_ID) stage 4 is left out (docs/MAC-APP.md, "Signing").
+name: Release
+run-name: ${{ github.ref == 'refs/heads/main' && 'Release' || format('Dry run of {0}', github.ref_name) }}
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One after the other, so each gets a number of its own. A dry run holds no release up.
+  group: release${{ github.ref != 'refs/heads/main' && '-dry-run' || '' }}
+
+jobs:
+  version:
+    name: 1 Version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.run_number }}
+        run: scripts/release/version.sh >> "$GITHUB_OUTPUT"
+
+  test:
+    name: 2 Test
+    needs: version
+    uses: ./.github/workflows/_test.yml
+
+  build:
+    name: 3 Build
+    needs: version
+    uses: ./.github/workflows/_mac-build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+    # The keys are the environment's: its jobs name it, and get them only this way.
+    secrets: inherit
+
+  notarize:
+    name: 4 Notarize
+    if: vars.APPLE_SIGN_ID != ''
+    needs: build
+    uses: ./.github/workflows/_mac-notarize.yml
+    secrets: inherit
+
+  publish:
+    name: 5 Publish
+    needs: [version, test, build, notarize]
+    # Without an Apple account there is nothing to notarize; with one, a build Apple did not accept is never published.
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && needs.test.result == 'success' && needs.build.result == 'success' &&
+      (vars.APPLE_SIGN_ID == '' && needs.notarize.result == 'skipped' || needs.notarize.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ vars.APPLE_SIGN_ID && 'notarized' || 'mac-*' }}
+          path: out
+          merge-multiple: true
+      - name: Sign for the updater and publish the test version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          APPLE: ${{ vars.APPLE_SIGN_ID }}
+        run: scripts/release/publish.sh out
+
+  # The line for the updater is made and checked as for a release, and it ends there. The disk images are in this run's
+  # artifact "notarized".
+  dry-run:
+    name: 5 Dry run
+    needs: [version, test, notarize]
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notarized
+          path: out
+      - name: Sign for the updater, publish nothing
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          node scripts/sign-release.mjs sign "$VERSION" out > notes.md; unset UPDATE_SIGNING_KEY
+          node scripts/sign-release.mjs check "$VERSION" out notes.md
+          { echo "**Dry run $VERSION:** built, signed and accepted by Apple. Nothing was published."; echo '```'; (cd out && sha256sum ./*.dmg); echo '```'; } >> "$GITHUB_STEP_SUMMARY"

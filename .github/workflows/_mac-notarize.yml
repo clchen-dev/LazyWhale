@@ -1,0 +1,119 @@
+# A part, used by release.yml: has Apple check what _mac-build.yml made. Gives the artifact "notarized": both disk images.
+#
+#   Send to Apple  →  Wait for Apple  →  Put Apple's ticket on
+#     (a Mac)          (no Mac)             (a Mac)
+#
+# Apple tells nobody on GitHub when it is done, so somebody has to ask. "Wait for Apple" asks for half an hour, which is
+# nearly always enough. Then it lets go: the job fails with the artifact "waiting-<attempt>", and nothing runs any more.
+# release-resume.yml asks from then on, and runs the failed job again once Apple has answered. Nothing is built or sent twice.
+# When Apple refuses a file, its log is in the output of "Wait for Apple", and nobody tries again.
+name: 'Part: Notarize the Mac app'
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  send:
+    name: Send to Apple
+    # Nothing in the images is started here, so either chip will do. GitHub runs out of arm64 Macs: a job that gets none in
+    # 15 minutes is cancelled.
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mac-*
+          path: out
+          merge-multiple: true
+      # What an attempt that broke off had sent already.
+      - if: github.run_attempt > 1
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: submissions
+          path: out
+      - name: Send
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: scripts/release/notarize.sh send out
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: submissions
+          path: out/*.submission
+          overwrite: true
+          retention-days: 30
+
+  wait:
+    name: Wait for Apple
+    needs: send
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: submissions
+          path: out
+      - id: ask
+        name: Ask until Apple has answered
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          rc=0; node scripts/release/ask-apple.mjs out --minutes 30 || rc=$?
+          if [[ $rc == 75 ]]; then
+            echo waiting=1 >> "$GITHUB_OUTPUT"
+            echo "::warning title=Apple has not answered yet::Nothing is wrong. release-resume.yml goes on with this run by itself once Apple has answered."
+          fi
+          exit $rc
+      # What release-resume.yml looks for: this attempt ended only because Apple has not answered.
+      - if: failure() && steps.ask.outputs.waiting
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: waiting-${{ github.run_attempt }}
+          path: out/*.submission
+          retention-days: 30
+
+  staple:
+    name: Put Apple's ticket on
+    needs: wait
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mac-*
+          path: out
+          merge-multiple: true
+      - name: Put the tickets on
+        run: scripts/release/notarize.sh staple out
+      - name: Look at every program once more
+        env:
+          SIGN_ID: ${{ vars.APPLE_SIGN_ID }}
+        run: |
+          TEAM=$(sed 's/.*(\(.*\))$/\1/' <<< "$SIGN_ID"); [[ $TEAM =~ ^[A-Z0-9]{10}$ ]] || { echo "::error::APPLE_SIGN_ID does not end with the team in brackets"; exit 1; }
+          for f in out/*.dmg; do NOTARIZED=1 TEAM=$TEAM scripts/mac-verify.sh "$f"; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notarized
+          path: out/*.dmg
+          overwrite: true
+          retention-days: 30
+          compression-level: 0

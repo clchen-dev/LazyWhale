@@ -34,6 +34,6 @@ for (const p of readdirSync(join(root, 'plugins'))) {
 }
 assert.ok(agents >= 3);
 // Nothing that runs here is "whatever is newest": a version and its sum are in the script.
-for (const f of readdirSync(join(root, 'scripts'))) if (/\.(sh|mjs)$/.test(f)) assert.ok(!/releases\/latest\/download/.test(readFileSync(join(root, 'scripts', f), 'utf8')), `scripts/${f} downloads an unpinned version`);
+for (const f of readdirSync(join(root, 'scripts'), { recursive: true, encoding: 'utf8' })) if (/\.(sh|mjs)$/.test(f)) assert.ok(!/releases\/latest\/download/.test(readFileSync(join(root, 'scripts', f), 'utf8')), `scripts/${f} downloads an unpinned version`);
 console.log('ok privacy');
 process.exit(0);
