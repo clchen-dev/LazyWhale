@@ -6,6 +6,7 @@
  *    the LazyWhale chat, a kept-awake task, and everything when there is one account, run on the Mac's login as before.
  * 2. On an added account the gate refuses connectors and reports; `connector` is held or let through exactly as the
  *    connector call it stands for, and only a call the gate let through is made, once, with the input as given.
+ *    One that names another account runs under that account's login, and its write is always a card that names it.
  * 3. A report goes the same way, made in a short interactive session on the primary in the calling session's folder:
  *    the approved input, once; what it answered comes back; nothing of that session is left; the task stays where it is.
  * 4. A used-up account: a working session moves to the next one; a quiet one sleeps and wakes there.
@@ -157,6 +158,49 @@ try {
   await hook('PostToolUse', sA, { tool_name: con.CONNECTOR, tool_input: { tool: SEND, input: send }, tool_response: [{ type: 'text', text: 'the answer' }] });
   assert.equal((db.prepare('SELECT state FROM actions WHERE id = ?').get(card!) as { state: string }).state, 'executed');
   assert.equal(runs.length, 2);
+  // Another account, named in the call: from any session, always a card that names it, and made under its login.
+  {
+    const asTwo = { tool: SEND, input: send, account: 'Two@x.com' }, as = async (s: string, i: Record<string, unknown>) => tool(s, con.CONNECTOR, i);
+    kv.set('borrowed.apps', { 'claude/mac': { who: 'main@x.com', apps: [], problem: null, at: now(), read: true }, [`claude/${TWO}`]: { who: 'two@x.com', apps: [{ id: 'claude.ai Slack', name: 'Slack', state: 'ok' }], problem: null, at: now(), read: true } });
+    const unknown = (await as(only, { ...asTwo, account: 'who@x.com' }))!;
+    assert.match(unknown, /no Claude account "who@x\.com"/); assert.match(unknown, /main@x\.com \(primary\): none known; two@x\.com: Slack/, 'it says which there are');
+    assert.match((await as(only, { ...asTwo, tool: 'mcp__claude_ai_Gmail__create_draft' }))!, /two@x\.com has no working app .* there: Slack/);
+    assert.match((await as(only, { ...asTwo, tool: 'mcp__claude-artifacts__publish_files' }))!, /Leave account out/);
+    assert.match((await as(only, { ...asTwo, account: 'main@x.com' }))!, /runs on the primary Claude account/, 'the primary named is the primary');
+    assert.equal(await as(only, { tool: READ, input: read, account: 'two@x.com' }), null, 'a read goes through');
+    // An approval and a rule for the primary are for the primary.
+    const mine = await tool(only, SEND, send), mineId = /\bas (A-\d+)/.exec(mine ?? '')?.[1];
+    assert.ok(mineId, `held as the primary: ${mine}`);
+    db.prepare("UPDATE actions SET state = 'approved', decided_at = ? WHERE id = ?").run(now(), mineId!);
+    const heldTwo = await as(only, asTwo), two = /\bas (A-\d+)/.exec(heldTwo ?? '')?.[1];
+    assert.ok(two && two !== mineId, `an approval for the primary does not send as another account: ${heldTwo}`);
+    const row = db.prepare('SELECT account, summary, tool, state, auto_rule FROM actions WHERE id = ?').get(two!) as Record<string, string | null>;
+    assert.equal(row.account, 'two@x.com'); assert.match(row.summary!, /two@x\.com/); assert.equal(row.tool, SEND); assert.equal(row.state, 'pending'); assert.equal(row.auto_rule, null);
+    assert.equal(await tool(only, SEND, send), null, 'the primary\'s own approval is still there');
+    db.prepare("UPDATE actions SET state = 'approved', decided_at = ? WHERE id = ?").run(now(), two!);
+    assert.match((await tool(only, SEND, send))!, /\bas A-\d+/, 'and an approval for the other account does not send as the primary');
+    await assert.rejects(con.callOnPrimary(only, asTwo, cwd), /did not pass the action gate/, 'not before the gate let it through');
+    assert.equal(await as(only, asTwo), null, 'approved: the same call goes through');
+    await assert.rejects(con.callOnPrimary(only, { tool: SEND, input: send }, cwd), /did not pass the action gate/, 'and only as that account');
+    const plain = con.outsideConnector.run, login = a.outsideAccounts.status;
+    let ranAs: string | undefined;
+    con.outsideConnector.run = (t, p, s, id) => { ranAs = id; return plain(t, p, s); };
+    a.outsideAccounts.status = async () => ({ signedIn: true, email: 'two@x.com', org: null, plan: null, expiresAt: null });
+    assert.equal(await con.callOnPrimary(only, asTwo, cwd), 'the answer');
+    assert.equal(ranAs, TWO); assert.deepEqual(given, send);
+    const { setRule } = await import('../../src/autoRules.ts');
+    for (const r of ['autopilot', 'redo.step']) setRule(r, true);
+    const other = { ...send, message: 'again' };
+    assert.match((await as(only, { ...asTwo, input: other }))!, /\bas A-\d+/, 'no rule lets another account\'s write through');
+    for (const r of ['autopilot', 'redo.step']) setRule(r, false);
+    // Signed in as someone else meanwhile: nothing is sent as an account the card did not name.
+    const askTwo = { tool: READ, input: { ...read, limit: 5 }, account: 'two@x.com' };
+    a.outsideAccounts.status = async () => ({ signedIn: true, email: 'other@x.com', org: null, plan: null, expiresAt: null });
+    assert.equal(await as(only, askTwo), null);
+    ranAs = undefined;
+    await assert.rejects(con.callOnPrimary(only, askTwo, cwd), /two@x\.com is not signed in any more/); assert.equal(ranAs, undefined);
+    a.outsideAccounts.status = login; con.outsideConnector.run = plain;
+  }
   // The same read twice at a time is two calls; a long input is not given to the model to write out.
   const long = { channel_id: 'C1', query: 'y'.repeat(50_000) }, normal = con.outsideConnector.run;
   let prompt = '';

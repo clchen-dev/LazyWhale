@@ -169,6 +169,8 @@ addColumn('actions', 'call_payload', 'TEXT');
 // connector call's other fields (canonical JSON, the parts the card shows replaced): an approval matches only the same.
 addColumn('actions', 'declared', 'TEXT');
 addColumn('actions', 'call_input', 'TEXT');
+// The added Claude account (its email) a connector write goes out from; null: the primary.
+addColumn('actions', 'account', 'TEXT');
 // Resident tasks (kept awake from the page) never end on their own and don't use a session slot.
 addColumn('tasks', 'resident', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('proposals', 'choice', 'TEXT');

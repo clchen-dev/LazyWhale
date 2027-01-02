@@ -361,6 +361,7 @@ export function ActionCard({ a, showTask = true, inChain = false }: { a: ActionI
         {a.what
           ? <What w={a.what} title={`${a.kind && !a.kind.custom ? `${a.kind.title} (${a.kind.id})\n` : ''}${a.actionClass}${a.adapter ? ` · ${a.adapter}` : ''}\n${a.summary}`} big />
           : <><span className="chip">{a.actionClass}{a.adapter ? ` · ${a.adapter}` : ''}</span><span className="title">{taskWords(a.summary ?? '')}</span></>}
+        {a.account && <span className="chip you" title={tr('cards.fromAccountHint')}>{tr('cards.fromAccount', { account: a.account })}</span>}
         {a.kind?.custom && <span className="chip off" title={tr('cards.thisWriteIsIn')}>{tr('cards.notInCatalog')}</span>}
         {a.declared && <span className="chip bad" title={tr('cards.whatTheSessionProposed')}>{tr('cards.differsFromItsProposal')}</span>}
         {a.lineMismatch && <span className="chip bad" title={tr('cards.thisPushRunsIn', { folderLine: a.lineMismatch.folderLine, branch: a.lineMismatch.branch })}>{tr('cards.folderAndBranchAre')}</span>}

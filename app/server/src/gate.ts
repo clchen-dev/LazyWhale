@@ -62,8 +62,9 @@ registerBuiltInActionAdapters();
 
 export type { Classified } from './core/classify.ts';
 
-export const fingerprint = (task: string | null, actionClass: string, target: string | null) =>
-  createHash('sha1').update(`${task}|${actionClass}|${target ?? ''}`).digest('hex').slice(0, 16);
+/** `account`: the added account a connector write names; the same write by another account is another action. */
+export const fingerprint = (task: string | null, actionClass: string, target: string | null, account: string | null = null) =>
+  createHash('sha1').update(`${task}|${actionClass}|${target ?? ''}${account ? `|as ${account.toLowerCase()}` : ''}`).digest('hex').slice(0, 16);
 
 // ---------- rows ----------
 
@@ -74,7 +75,7 @@ interface Row {
   ceiling: Level; reason: string; auto_rule: string | null; auto_would: number | null; auto_why: string | null; state: ActionState; edited_payload: string | null;
   reject_reason: string | null; result: string | null; created_at: string; decided_at: string | null; executed_at: string | null;
   pr: string | null; head: string | null; patch: string | null; follows: string | null; prior: string | null; news: string | null;
-  system: string | null;
+  system: string | null; account: string | null;
   needs: string | null; asks?: string | null; replaced_by: string | null;
 }
 /**
@@ -147,7 +148,7 @@ const toItem = (r: Row): ActionItem => ({
   digest: r.task && PR_CLASSES.includes(classOf(r.class)) && !isPrClose(r) ? (() => { const d = digestOf(r.task); return d?.actionIds.includes(r.id) ? d : null; })() : null,
   prior: r.prior ? JSON.parse(r.prior) : null, samePatchAs: samePatchOf(r), follows: r.follows,
   news: r.news ? JSON.parse(r.news) : null, restorable: restorable(r), stuck: r.state === 'expired' && isStuck(`action:${r.id}`),
-  ...orderOf(r), ...answersOf(r),
+  ...orderOf(r), ...answersOf(r), ...(r.account ? { account: r.account } : {}),
 });
 /**
  * The questions a waiting card rests on. Named by the session
@@ -522,7 +523,8 @@ export async function inspectCall(sessionId: string | null, task: string | null,
   return { ok: true, c: { ...c, callInput: callInput(tool, input, c.payload) } };
 }
 
-export async function onPreToolUse(sessionId: string, task: string | null, tool: string, input: Record<string, unknown>, cwd?: string): Promise<HookResult> {
+/** `account`: the email of the added account a `connector` call names (core/accountConnector.ts); null: the primary. */
+export async function onPreToolUse(sessionId: string, task: string | null, tool: string, input: Record<string, unknown>, cwd?: string, account: string | null = null): Promise<HookResult> {
   // A tool the user added (core/addedTools.ts): judged here whatever the classifier, by what they released and never by
   // its name. What is let through gets a pass for that one call, for the definition judged here.
   const added = addedCall(tool, task);
@@ -539,7 +541,7 @@ export async function onPreToolUse(sessionId: string, task: string | null, tool:
       return { decision: 'deny', reason };
     }
   }
-  const r = await judgeCall(sessionId, task, tool, input, cwd, added);
+  const r = await judgeCall(sessionId, task, tool, input, cwd, added, account);
   if (added && r.decision === 'allow') passAdded(sessionId, tool, input, added);
   return r;
 }
@@ -550,7 +552,7 @@ const addedClass = (a: AddedCall, input: Record<string, unknown>): Classified =>
   decision: a.released ? 'allow' : 'gate', actionClass: 'tool.call', adapter: null, target: `${a.serverName} · ${a.tool}`,
   summary: tr('gate.useOf', { tool: a.tool, serverName: a.serverName }), payload: JSON.stringify(sorted(input), null, 2), ceiling: 'L0',
 });
-async function judgeCall(sessionId: string, task: string | null, tool: string, input: Record<string, unknown>, cwd: string | undefined, added: AddedCall | null): Promise<HookResult> {
+async function judgeCall(sessionId: string, task: string | null, tool: string, input: Record<string, unknown>, cwd: string | undefined, added: AddedCall | null, account: string | null): Promise<HookResult> {
   // A session never decides its own cards: a write to LazyWhale's own API (127.0.0.1:<port>) from a session is refused.
   const shell = tool === 'Bash' || tool === 'Monitor' ? str(input.command) : '';
   for (const [name, rule] of rules) {
@@ -631,6 +633,8 @@ async function judgeCall(sessionId: string, task: string | null, tool: string, i
     }
   }
   if (c.decision === 'allow') return { decision: 'allow' };
+  // Every place that shows the action says whose account it goes out from.
+  if (account && c.decision === 'gate') c = { ...c, account, summary: tr('gate.asAccount', { account, summary: c.summary }) };
   if (c.decision === 'refuse') {
     record(sessionId, task, tool, c, 'refused', c.reason ?? 'Refused by a hard rule.');
     return { decision: 'deny', reason: c.reason };
@@ -638,7 +642,7 @@ async function judgeCall(sessionId: string, task: string | null, tool: string, i
   // A held write that leaves its target to the folder it runs in (a bare `git push`, a gh write without -R or the PR
   // number) makes no card: the session is told what is missing and the command to run instead (core/explicit.ts).
   // A card approved before this rule (or with it off) still lets its call through: the rule is about new cards.
-  const approvedAsIs = !!db.prepare("SELECT 1 FROM actions WHERE fingerprint = ? AND state = 'approved' LIMIT 1").get(fingerprint(task, c.actionClass, c.target));
+  const approvedAsIs = !!db.prepare("SELECT 1 FROM actions WHERE fingerprint = ? AND state = 'approved' LIMIT 1").get(fingerprint(task, c.actionClass, c.target, account));
   if (shell && !approvedAsIs) {
     let implicit: string | null = null;
     try { implicit = await implicitWrite(shell, cwd); } catch (e) { gateLog.warn('explicit rule failed', e); }
@@ -658,7 +662,7 @@ async function judgeCall(sessionId: string, task: string | null, tool: string, i
       c = { ...c, target: `${facts.slug}:${facts.dst}`, summary: `${c.actionClass === 'code.push.force' ? 'force push' : 'push'} ${repo} → ${facts.dst}${n}`, payload: facts.text, command: c.payload };
     }
   }
-  const fp = fingerprint(task, c.actionClass, c.target);
+  const fp = fingerprint(task, c.actionClass, c.target, account);
   // Your own branches (config gate.ownBranches): a plain push there runs without a card. It is logged as its own class, so
   // a card still waiting for the same push is closed by it.
   const own = c.actionClass === 'code.push' && tool === 'Bash' && !unread.length ? ownBranchPush(str(input.command)) : null;
@@ -758,7 +762,7 @@ async function judgeCall(sessionId: string, task: string | null, tool: string, i
     if ((sameTool(waiting) || waiting.tool === UNSEEN_TOOL) && same(waiting.call_payload ?? waiting.payload) && sameInput(waiting.call_input, waiting.payload, waiting.call_payload)) {
       // The same call again, and a grant's checks pass by now (the session concluded, or recorded its evidence, after
       // the card was made): the card itself goes out.
-      const g = !unread.length && !notOut(before(waiting.needs, waiting.id)).length ? askGrants(task, tool, input, c) : null;
+      const g = !account && !unread.length && !notOut(before(waiting.needs, waiting.id)).length ? askGrants(task, tool, input, c) : null;
       if (g?.run && !g.off) {
         db.prepare("UPDATE actions SET state = 'executed', executed_at = ?, reason = ?, granted = ? WHERE id = ? AND state = 'pending'").run(now(), g.run, g.name, waiting.id);
         if (task) void import('./tasks.ts').then((t) => t.taskEvent(task, 'action', tr('gate.ranByItself', { id: waiting.id, summary: clip(waiting.summary, 90) }), g.run ?? null));
@@ -766,7 +770,7 @@ async function judgeCall(sessionId: string, task: string | null, tool: string, i
         return { decision: 'allow', actionId: waiting.id };
       }
       // The same for a rule judged from the call: turned on after the card was made, it lets the call through now.
-      const r = !unread.length && !g && !notOut(before(waiting.needs, waiting.id)).length
+      const r = !account && !unread.length && !g && !notOut(before(waiting.needs, waiting.id)).length
         ? await evaluate({ task, tool, cls: c.actionClass, target: c.target ?? null, payload: c.payload, command: c.command ?? null, callInput: c.callInput ?? null, input, cwd: cwd ?? null, fingerprint: fp, asks: !!waiting.choice }, true).catch(() => null) : null;
       if (r?.would && r.rule && ruleOn(r.rule)) {
         const why = tr('gate.letThroughByThe', { rule: ruleTitle(r.rule), why: r.why });
@@ -794,7 +798,10 @@ async function judgeCall(sessionId: string, task: string | null, tool: string, i
   let auto: AutoAnswer | null = null;
   // An item of a plan you approved (plans.ts): the same call in every field.
   let inPlan: ReturnType<typeof planMatch> = null;
-  if (!held.length && !unread.length && !voided) {
+  if (account) {
+    // Rules, grants and plans were made for what goes out as the primary account: another account's write is always a card.
+    auto = { rule: null, would: false, why: tr('gate.stillYoursAnotherAccount', { account }) };
+  } else if (!held.length && !unread.length && !voided) {
     inPlan = planMatch(task, tool, input, c);
     // An item that must not go out yet (its plan is paused, or it goes after an item that has not gone): no card.
     if (inPlan?.wait) return { decision: 'deny', reason: inPlan.wait };
@@ -1092,7 +1099,8 @@ function record(sessionId: string | null, task: string | null, tool: string, c: 
   db.prepare(`INSERT INTO actions (id, n, task, session, tool, class, adapter, target, summary, payload, call_payload, declared, call_input, command, fingerprint, confidence, claims, why,
     ceiling, earned, would_auto, reason, state, created_at, executed_at, choice) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(id, n, task, sessionId, tool, c.actionClass, c.adapter, c.target, clip(c.summary), payload, c.payload, declared, c.callInput ?? null, c.command ?? null,
-      fingerprint(task, c.actionClass, c.target), p?.confidence ?? null, p?.claims ?? null, p?.why ?? null, c.ceiling, '', 0, reason, state, now(), state === 'executed' ? now() : null, p?.choice ?? null);
+      fingerprint(task, c.actionClass, c.target, c.account ?? null), p?.confidence ?? null, p?.claims ?? null, p?.why ?? null, c.ceiling, '', 0, reason, state, now(), state === 'executed' ? now() : null, p?.choice ?? null);
+  if (c.account) db.prepare('UPDATE actions SET account = ? WHERE id = ?').run(c.account, id);
   if (p?.background || p?.does) db.prepare('UPDATE actions SET background = ?, does = ? WHERE id = ?').run(p.background ?? null, p.does ?? null, id);
   if (task) db.prepare('UPDATE actions SET harness = (SELECT harness FROM tasks WHERE id = ?) WHERE id = ?').run(task, id);
   // Which catalog action it is (catalogLive.ts): a label only, nothing is decided by it yet.

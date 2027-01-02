@@ -32,6 +32,8 @@ export interface Classified {
   command?: string;
   /** A connector call's fields the card does not show, as canonical JSON (gate.ts callInput): an approval matches only the same. */
   callInput?: string | null;
+  /** The added account a connector write goes out from (its email), when it is not the primary. */
+  account?: string | null;
 }
 
 export interface ToolCall {

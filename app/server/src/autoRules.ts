@@ -432,7 +432,7 @@ export async function backfill(): Promise<number> {
   let done = 0;
   try {
     const since = new Date(Date.now() - BACK_DAYS * 864e5).toISOString();
-    const rows = db.prepare("SELECT id, n, task, tool, class, target, payload, call_payload, call_input, command, fingerprint FROM actions WHERE created_at > ? AND auto_why IS NULL AND state != 'refused' AND tool NOT IN ('lazywhale', 'unseen') AND granted IS NULL AND follows IS NULL AND class NOT IN ('page.publish', 'code.push.own') ORDER BY n")
+    const rows = db.prepare("SELECT id, n, task, tool, class, target, payload, call_payload, call_input, command, fingerprint FROM actions WHERE created_at > ? AND auto_why IS NULL AND account IS NULL AND state != 'refused' AND tool NOT IN ('lazywhale', 'unseen') AND granted IS NULL AND follows IS NULL AND class NOT IN ('page.publish', 'code.push.own') ORDER BY n")
       .all(since) as { id: string; n: number; task: string | null; tool: string; class: string; target: string | null; payload: string | null; call_payload: string | null; call_input: string | null; command: string | null; fingerprint: string }[];
     for (const r of rows) {
       const a = await evaluate({ task: r.task, tool: r.tool, cls: r.class, target: r.target, payload: r.call_payload ?? r.payload, command: r.command, callInput: r.call_input, fingerprint: r.fingerprint, before: r.n }, false).catch(() => null);

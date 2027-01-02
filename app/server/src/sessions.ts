@@ -31,7 +31,7 @@ import { assertNotObserve } from './core/observe.ts';
 import { transcriptOk } from './ledger.ts';
 import { FULL, LOGIN_VARS, accountsState, MAC, load, prepareProfile, primaryId } from './core/accounts.ts';
 import { CUT_OFF, MOVED, NEW_PRIMARY, accountOf, endGoOn, isResident, mustLeave, pausedWhy, routeFor, setAccountOf } from './core/accountRoute.ts';
-import { CONNECTOR, notHere, pass, unwrap, useOwn } from './core/accountConnector.ts';
+import { CONNECTOR, namedAccount, notHere, pass, unwrap, useOwn } from './core/accountConnector.ts';
 import { accountsDir, readings } from './core/accountUsage.ts';
 import { ask as busAsk } from './core/bus.ts';
 import { keepSession, readableTranscript, restoreTranscript } from './core/conversations.ts';
@@ -1432,8 +1432,8 @@ export function adoptNewConversation(newId: string, cwd: string, transcript: str
   // What the gate recorded for the new id before it was known had no task: it belongs to this session's task.
   const of = db.prepare('SELECT task FROM sessions WHERE id = ?').get(row.id) as { task: string | null };
   if (of.task) {
-    for (const a of db.prepare('SELECT id, class, target FROM actions WHERE session = ? AND task IS NULL').all(newId) as { id: string; class: string; target: string | null }[])
-      db.prepare('UPDATE actions SET task = ?, session = ?, fingerprint = ? WHERE id = ?').run(of.task, row.id, fingerprint(of.task, a.class, a.target), a.id);
+    for (const a of db.prepare('SELECT id, class, target, account FROM actions WHERE session = ? AND task IS NULL').all(newId) as { id: string; class: string; target: string | null; account: string | null }[])
+      db.prepare('UPDATE actions SET task = ?, session = ?, fingerprint = ? WHERE id = ?').run(of.task, row.id, fingerprint(of.task, a.class, a.target, a.account), a.id);
     changed('actions');
   }
   log.info(`session ${row.id.slice(0, 8)} (${of.task ?? task}) continues as conversation ${newId.slice(0, 8)}`);
@@ -1488,9 +1488,12 @@ export async function onHook(event: string, body: Record<string, unknown>): Prom
     const call = unwrap(asked, (body.tool_input ?? {}) as Record<string, unknown>);
     if ('error' in call) return deny(call.error);
     const here = !!row && accountOf(id) === primaryId();
-    const no = !row ? null : asked === CONNECTOR ? (here ? useOwn(call.tool) : null) : here ? null : notHere(asked);
+    // `connector` may name another account than the primary: its calls are its own, from any session.
+    const as = call.account ? namedAccount(call) : null;
+    if (as && 'error' in as) return deny(as.error);
+    const no = !row || as?.email ? null : asked === CONNECTOR ? (here ? useOwn(call.tool) : null) : here ? null : notHere(asked);
     if (no) return deny(no);
-    const r = await onPreToolUse(id, row?.task ?? null, call.tool, call.input, String(body.cwd ?? row?.cwd ?? '') || undefined);
+    const r = await onPreToolUse(id, row?.task ?? null, call.tool, call.input, String(body.cwd ?? row?.cwd ?? '') || undefined, as?.email ?? null);
     if (r.decision !== 'allow') return deny(r.reason);
     if (asked === CONNECTOR) pass(id, call);
     // You have just approved exactly this: where Claude Code asks before each step, it does not ask for it a second time.

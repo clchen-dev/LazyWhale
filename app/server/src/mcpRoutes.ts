@@ -46,12 +46,12 @@ export async function mcpRoutes(f: FastifyInstance) {
     const b = body(req);
     try { return { text: String(await runTool((req.params as { name: string }).name, b.args ?? {}, { task: taskOf(b) })) }; } catch (e) { return pluginFail(reply, e); }
   });
-  // One connector call on the primary account, only one the gate has just let through for this session.
+  // One connector call on the primary account, or the one it names, only one the gate has just let through for this session.
   f.post('/api/mcp/connector', async (req, reply) => {
     const b = body(req), sid = str(b.session);
     const s = sid ? sessions.getSession(sid) : null;
     if (!sid || !s) return reply.code(400).send({ error: 'no session' });
-    try { return { text: await callOnPrimary(sid, { tool: str(b.tool) ?? '', input: (b.input ?? {}) as Record<string, unknown> }, s.cwd) }; } catch (e) { return reply.code(400).send({ error: (e as Error).message }); }
+    try { return { text: await callOnPrimary(sid, { tool: str(b.tool) ?? '', input: (b.input ?? {}) as Record<string, unknown>, ...(str(b.account) ? { account: str(b.account)! } : {}) }, s.cwd) }; } catch (e) { return reply.code(400).send({ error: (e as Error).message }); }
   });
   // The tools the user added on the Connectors page (core/addedTools.ts): what this task is offered, and one call the
   // gate has just let through.

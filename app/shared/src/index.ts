@@ -413,6 +413,8 @@ export interface ActionItem {
   actionClass: string;
   /** The system it goes to (slack, jira, github, git…); null when none is known. */
   adapter?: string | null;
+  /** The account it goes out from (its email), when it is not the primary one. */
+  account?: string;
   /** Who or what it touches: a Jira key, PR, channel, branch. */
   target: string | null;
   /** One line a person reads in the queue. */

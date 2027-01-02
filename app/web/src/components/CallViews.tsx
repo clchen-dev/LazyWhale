@@ -106,6 +106,7 @@ function ActionLine({ a, showTask, children }: { a: ActionItem; showTask: boolea
         ? <span className="callrow-t"><What w={a.what} title={`${a.actionClass}\n${a.summary}`} /></span>
         : <><span className="chip off">{a.actionClass}</span>
           <span className="callrow-t" title={a.summary}>{a.targetUrl ? <a href={safeHref(a.targetUrl)} target="_blank" rel="noopener noreferrer" className="linky">{short(a.summary, 140)}</a> : short(a.summary, 140)}</span></>}
+      {a.account && <span className="chip off" title={tr('cards.fromAccountHint')}>{tr('cards.fromAccount', { account: a.account })}</span>}
       <span className="grow" />
       {children}
     </div>
