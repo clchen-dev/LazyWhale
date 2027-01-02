@@ -72,7 +72,7 @@ which keys.
 | A push to a pull request | Nothing |
 | A comment `/ci` on a pull request, by someone with write access | Typecheck, page build and tests (`scripts/ci.sh`); the result shows as `checks` on the commit that was tested. Ask for it when the pull request is ready: a later push needs a new `/ci` |
 | A merge to `main` | The same checks, then a test version for both chips, by itself: a release marked Pre-release. Only apps with Get Test Versions on update to it. If a check, a build or the signing fails, there is no release |
-| Actions → **Release** → Run workflow, on another branch | A dry run: the same checks, builds, signatures and Apple's check. Nothing is published; the files are in the run's artifact `notarized`. The environment `release` has to allow the branch meanwhile; take it off again afterwards |
+| Actions → **Release** → Run workflow, on another branch | A dry run: the same checks, builds, signatures and Apple's check. Nothing is published; the files are in the run's artifact `notarized`. The environment `release` has to allow the branch meanwhile; take it off again afterwards. Several may run side by side |
 | Actions → **Release: make stable** → Run workflow, with a test version's number | That test version becomes the stable one: GitHub's latest release, which every app updates to and the website offers. The files stay the same ones, nothing is built again. It refuses a version that is older than the stable one or whose files are not the signed ones |
 
 A version is the day (UTC) and which build of that day it is: `20270101.1`, then `20270101.2`. A file is

@@ -20,7 +20,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Apple chip, chip: arm64, runner: macos-15 }
+          # The app runs on macOS 13 and newer whatever it is built on (MACOSX_DEPLOYMENT_TARGET in mac-app.sh).
+          - { name: Apple chip, chip: arm64, runner: macos-26 }
           - { name: Intel, chip: x64, runner: macos-15-intel }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45

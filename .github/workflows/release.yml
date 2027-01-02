@@ -22,8 +22,8 @@ permissions:
   contents: read
 
 concurrency:
-  # One after the other, so each gets a number of its own. A dry run holds no release up.
-  group: release${{ github.ref != 'refs/heads/main' && '-dry-run' || '' }}
+  # Releases go one after the other, so each gets a number of its own. Dry runs go side by side.
+  group: release${{ github.ref != 'refs/heads/main' && format('-dry-run-{0}', github.run_id) || '' }}
 
 jobs:
   version:
