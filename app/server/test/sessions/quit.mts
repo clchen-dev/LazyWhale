@@ -37,7 +37,7 @@ chmodSync(process.env.LAZYWHALE_CLAUDE, 0o755);
 const { db, now } = await import('../../src/db.ts');
 const { config } = await import('../../src/config.ts');
 assert.equal(config.tmuxSocket, SOCK);
-const { onAppQuit } = await import('../../src/core/leaving.ts');
+const { onAppQuit, tellAppLanguage } = await import('../../src/core/leaving.ts');
 const { queuedFor } = await import('../../src/core/slots.ts');
 const sessions = await import('../../src/sessions.ts');
 const step = (s: string) => console.log(`ok  ${s}`);
@@ -92,6 +92,7 @@ try {
   input.write('something else\n'); await new Promise((r) => { setTimeout(r, 50); });
   assert.equal(quits, 0); assert.ok(!existsSync(ack));
   input.write('quit\n'); await until(() => quits === 1, 'the line'); assert.ok(existsSync(ack));
+  tellAppLanguage('zh'); assert.equal(readFileSync(join(D, 'language'), 'utf8'), 'zh', "the app's menu follows LazyWhale's language");
   const other = new PassThrough(); onAppQuit(other, () => { quits++; }, {});
   other.write('quit\n'); await new Promise((r) => { setTimeout(r, 50); });
   assert.equal(quits, 1, 'a server the app did not start has no such line');

@@ -3,13 +3,32 @@
 #   scripts/test-copy.sh start | stop | status | reset
 # It has its own home folder, data, memory, tmux server, Keychain and port (8870), so it finds no Claude Code and no sign-in of yours,
 # and nothing done in it reaches your tasks. It reads no mail, Slack or GitHub and never touches Tailscale.
-# start: two finished example tasks are in it, to see that setting up keeps them. reset: stop, and delete all of it.
+# start: two finished example tasks are in it, to see that setting up keeps them. reset: stop, delete all of it, and say in numbers what was there and what is left.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=$HOME/.local/share/lazywhale-test-copy
-PORT=8870 SOCK=lazywhale-test-copy
+PORT=8870 SOCK=lazywhale-test-copy K=$T/home/keys.keychain-db
 pid() { [ -f "$T/pid" ] && ps -o command= -p "$(cat "$T/pid")" 2>/dev/null | grep -q 'server/src/index.ts' && cat "$T/pid"; }
 up() { (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; }
+# What is kept, in numbers only: nothing of it is read out.
+kept() {
+  local d; d=$(ls "$T"/data/*.db 2>/dev/null | head -1) || true
+  q() { { [ -n "$d" ] && sqlite3 -readonly "$d" "$1" 2>/dev/null; } || echo 0; }
+  files() { { find "$@" -type f 2>/dev/null || true; } | wc -l | tr -d ' '; }
+  q 'SELECT count(*) FROM tasks'
+  q 'SELECT count(*) FROM session_messages'
+  q "SELECT count(*) FROM kv WHERE key = 'settings'"
+  files "$T" \( -name auth.json -o -name .credentials.json -o -name 'opencode*.db' \)
+  { security dump-keychain "$K" 2>/dev/null || true; } | grep -c '^keychain:' || true
+  files "$T/memory"
+  files "$T"
+  { pgrep -f "$T/" || true; pid || true; } | sort -u | wc -l | tr -d ' '
+}
+receipt() { # the numbers from before, then those from now
+  local i=0 a=($1) b=($2) n
+  printf '%s\n' "Deleted (before → now):"
+  for n in "tasks" "messages" "settings" "sign-ins" "Keychain entries" "memory notes" "files" "programs running"; do printf '  %s: %s → %s\n' "$n" "${a[$i]}" "${b[$i]}"; i=$((i + 1)); done
+}
 stop() {
   local p; if p=$(pid); then kill "$p"; for _ in $(seq 50); do pid >/dev/null || break; sleep .2; done; fi
   tmux -L "$SOCK" kill-server 2>/dev/null || true; rm -f "$T/pid"
@@ -24,7 +43,7 @@ start() {
   local new=1; [ ! -d "$T/data" ] || new=
   mkdir -p "$T"/{data,memory,tasks,home/.claude}; chmod 700 "$T"
   # Another home folder has no login Keychain: the API keys typed in here go to one of its own, deleted with the rest.
-  local k=$T/home/keys.keychain-db
+  local k=$K
   [ -f "$k" ] || HOME="$T/home" security create-keychain -p test-copy "$k"
   HOME="$T/home" security unlock-keychain -p test-copy "$k"; HOME="$T/home" security set-keychain-settings "$k"
   [ -f "$T/config.json" ] || cat > "$T/config.json" <<J
@@ -56,6 +75,7 @@ case ${1:-status} in
   start) start ;;
   stop) stop; echo stopped ;;
   status) if pid >/dev/null; then echo "running: http://localhost:$PORT"; else echo "not running"; fi ;;
-  reset) stop; rm -rf "$T"; echo "stopped and deleted" ;;
+  reset) was=$(kept); stop; rm -rf "$T"; now=$(kept); receipt "$was" "$now"
+    [ ! -e "$T" ] && [ -z "$(pgrep -f "$T/")" ] || { echo "something is left: $T"; exit 1; } ;;
   *) echo "usage: $0 start|stop|status|reset"; exit 64 ;;
 esac

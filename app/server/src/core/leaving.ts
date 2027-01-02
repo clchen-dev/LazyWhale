@@ -1,5 +1,5 @@
 import { existsSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Leaving } from '@ws/shared';
 import { broadcast } from '../bus.ts';
@@ -32,6 +32,14 @@ export async function stopWithin(ms: number, steps: (() => unknown)[], end: () =
   end();
 }
 
+/** The Mac app's own folder, when it started this server. */
+let beside: string | null = null;
+/** The app's menu and messages are in LazyWhale's language: it reads this file (app/mac/src/words.rs). */
+export function tellAppLanguage(lang: string) {
+  if (!beside) return;
+  try { writeFileSync(join(beside, 'language'), lang); } catch (e) { log.warn(`the app is not told the language: ${(e as Error).message}`); }
+}
+
 /**
  * "Quit" in the Mac app (app/mac/src/main.rs quit_tasks): the app that started this server writes `quit` to its input. A
  * plain stop (an update, a restart) leaves the tasks running in tmux; this one ends them first. The file the app named in
@@ -41,6 +49,7 @@ export function onAppQuit(input: NodeJS.ReadableStream, quit: () => void, env = 
   const heard = env.LAZYWHALE_APP;
   if (!heard) return;
   delete env.LAZYWHALE_APP; // not for what LazyWhale starts
+  beside = dirname(heard);
   createInterface({ input }).on('line', (l) => {
     if (l.trim() !== 'quit') return;
     try { writeFileSync(heard, ''); } catch (e) { log.warn(`the app is not told: ${(e as Error).message}`); }

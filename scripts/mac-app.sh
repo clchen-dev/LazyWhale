@@ -131,6 +131,8 @@ D=$W/dmg; A=$D/LazyWhale.app; mkdir -p "$D"
 ditto "$TARGET/release/bundle/macos/LazyWhale.app" "$A"
 cp "$W/engine.txz" "$A/Contents/Resources/engine.txz"
 # Tauri wants three numbers; what macOS shows is the version itself.
+# macOS' own question for the microphone, in Chinese on a Chinese Mac.
+mkdir -p "$A/Contents/Resources/zh-Hans.lproj"; cp "$ROOT/app/mac/zh-Hans.strings" "$A/Contents/Resources/zh-Hans.lproj/InfoPlist.strings"
 plutil -replace CFBundleShortVersionString -string "$VERSION" "$A/Contents/Info.plist"
 sign --entitlements "$ROOT/app/mac/signing/app.plist" "$A"; codesign --verify --deep --strict "$A"
 

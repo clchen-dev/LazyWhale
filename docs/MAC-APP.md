@@ -77,7 +77,9 @@ scripts/mac-app.sh 20270101.1 out
 The script checks its own work: the packed tmux has to hold sessions (`scripts/try-tmux.sh`), the engine has to start with
 nothing but its own folder, the app has to open the page, and every program in the image has to be whole, under the hardened
 runtime and for the right chip (`scripts/mac-verify.sh`).
-`app/mac/src/main.rs` is the app. What it takes from outside (Node, tmux and its libraries, ripgrep) has a fixed version and checksum
+`app/mac/src/main.rs` is the app. Every text it shows is in `app/mac/src/words.rs`, in English and Chinese, and a test fails when one
+is missing. It follows LazyWhale's language: the server writes it to `~/.local/share/lazywhale-mac/language`
+(`tellAppLanguage` in `app/server/src/core/leaving.ts`), and the menu changes within two seconds. What it takes from outside (Node, tmux and its libraries, ripgrep) has a fixed version and checksum
 at the top of the script.
 
 ## Signing

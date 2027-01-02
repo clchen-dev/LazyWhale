@@ -1,4 +1,4 @@
-import { onAppQuit, sayLeaving, stopWithin } from './core/leaving.ts';
+import { onAppQuit, sayLeaving, stopWithin, tellAppLanguage } from './core/leaving.ts';
 import './core/zoneFirst.ts';
 import { tr, LANG, lang } from './i18n.ts';
 import { languageFile, languages, rereadLanguages } from './languages.ts';
@@ -512,7 +512,7 @@ app.post('/api/projects', async (req, reply) => {
   catch (e) { return reply.code(400).send({ error: (e as Error).message }); }
 });
 // Every session's role says which language to talk to the user in (read at its next start or resume).
-function languageChanged() { tasks.refreshRoles(); for (const k of ['tasks', 'queue', 'actions', 'signals', 'status'] as const) changed(k); }
+function languageChanged() { tellAppLanguage(getSettings().lang); tasks.refreshRoles(); for (const k of ['tasks', 'queue', 'actions', 'signals', 'status'] as const) changed(k); }
 /** This computer's language may have been changed: a page set to "System" follows. */
 async function followSystemLanguage() {
   const before = getSettings().lang;
@@ -836,5 +836,6 @@ onAppQuit(process.stdin, () => {
   // Watch only (core/observe.ts): the sessions are another LazyWhale's.
   void (config.observe ? Promise.resolve(0) : sessions.endAll()).then((n) => log.info(`quit: ended ${n} session${n === 1 ? '' : 's'}`), (e) => log.error(e)).finally(stop);
 });
+tellAppLanguage(getSettings().lang);
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);

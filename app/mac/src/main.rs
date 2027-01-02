@@ -2,6 +2,9 @@
 // tmux). Where a LazyWhale already runs on this Mac (installed with scripts/setup.sh), the app only shows that one.
 // Everything it keeps is in ~/.local/share/lazywhale-mac: app.json (settings), app.log, server.log, engines/.
 // LAZYWHALE_MAC_CHECK=1 (the build's own check): no window, no messages; loads the page, prints its title, ends.
+mod words;
+use words::say;
+
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::os::unix::process::CommandExt;
@@ -64,7 +67,7 @@ const PLATFORM: &str = if cfg!(target_arch = "aarch64") { "macos-arm64" } else {
 fn checking() -> bool { std::env::var_os("LAZYWHALE_MAC_CHECK").is_some() }
 
 /// "Get Test Versions" in the menu.
-struct TestItem(CheckMenuItem<tauri::Wry>);
+struct TestItem(Mutex<Option<CheckMenuItem<tauri::Wry>>>);
 
 /// Only one start, switch or update at a time.
 #[derive(Default)]
@@ -172,7 +175,7 @@ fn team_in(said: &str) -> Option<String> {
 }
 /// The app in one piece, as it was signed and under this app's name; with a team, by that team's Developer ID.
 fn sealed(bundle: &Path, id: &str, by: Option<&str>) -> Result<(), String> {
-    let path = bundle.to_str().ok_or("a path that is not text")?;
+    let path = bundle.to_str().ok_or_else(|| say("a path that is not text", &[]))?;
     let mut must = format!("-R=identifier \"{id}\"");
     // The two fields are Apple's marks for a Developer ID and its issuer.
     if let Some(t) = by { must += &format!(" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"{t}\"") }
@@ -180,12 +183,12 @@ fn sealed(bundle: &Path, id: &str, by: Option<&str>) -> Result<(), String> {
     // Not for the app itself: --strict also refuses what Finder adds to an app, such as a colour tag.
     if by.is_some() { args.push("--strict") }
     args.push(path);
-    run("/usr/bin/codesign", &args).map(|_| ()).map_err(|_| "it is not signed by the maker of this app, or was changed after it was signed".to_string())
+    run("/usr/bin/codesign", &args).map(|_| ()).map_err(|_| say("it is not signed by the maker of this app, or was changed after it was signed", &[]))
 }
 /// This app's own folder: …/LazyWhale.app.
 fn own_bundle() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().and_then(|p| p.canonicalize()).map_err(|e| e.to_string())?;
-    exe.ancestors().nth(3).map(Path::to_path_buf).ok_or_else(|| "the app is not in one piece".to_string())
+    exe.ancestors().nth(3).map(Path::to_path_buf).ok_or_else(|| say("the app is not in one piece", &[]))
 }
 
 /// The engine that came with the app is packed inside it: unpacked at the first start of this app version.
@@ -226,7 +229,7 @@ fn start(app: &AppHandle, s: &Settings) -> Result<(), String> {
             return Ok(());
         }
         Port::Free => {}
-        _ => return Err(format!("another program uses port {}", s.port)),
+        _ => return Err(say("another program uses port {}", &[&s.port.to_string()])),
     }
     let engines = support(app).join("engines");
     // A newer app brings a newer engine than the one fetched before.
@@ -236,7 +239,7 @@ fn start(app: &AppHandle, s: &Settings) -> Result<(), String> {
     // Your own folder runs with the app's Node and tmux, so nothing else has to be installed.
     let code = match (s.source.as_str(), &s.folder) { ("folder", Some(f)) => PathBuf::from(f), _ => release.join("lazywhale") };
     if !code.join("app/node_modules/tsx").exists() || !code.join("app/web/dist").exists() {
-        return Err(format!("{} is not a LazyWhale folder that is ready to run: in its app folder, run npm install and npm run build first", code.display()));
+        return Err(say("{} is not a LazyWhale folder that is ready to run: in its app folder, run npm install and npm run build first", &[&code.display().to_string()]));
     }
     let home = app.path().home_dir().unwrap();
     let out = std::fs::OpenOptions::new().create(true).append(true).open(support(app).join("server.log")).map_err(|e| e.to_string())?;
@@ -257,11 +260,11 @@ fn start(app: &AppHandle, s: &Settings) -> Result<(), String> {
             return Ok(());
         }
         if let Some(c) = app.state::<Engine>().0.lock().unwrap().as_mut() {
-            if let Ok(Some(x)) = c.try_wait() { return Err(format!("it ended at once ({x})")) }
+            if let Ok(Some(x)) = c.try_wait() { return Err(say("it ended at once ({})", &[&x.to_string()])) }
         }
         std::thread::sleep(Duration::from_millis(60));
     }
-    Err("it did not answer within a minute".into())
+    Err(say("it did not answer within a minute", &[]))
 }
 
 fn show(app: &AppHandle, port: u16) {
@@ -273,13 +276,13 @@ fn show(app: &AppHandle, port: u16) {
 fn tell(app: &AppHandle, text: &str) {
     log(app, format!("told: {text}"));
     if checking() { return }
-    app.dialog().message(text).title("LazyWhale").show(|_| {});
+    app.dialog().message(text).title("LazyWhale").buttons(MessageDialogButtons::OkCustom(say("OK", &[]))).show(|_| {});
 }
 
 /// The start failed: the window says so instead of "Starting…".
 fn failed(app: &AppHandle, e: &str) {
     stop(app);
-    let text = format!("LazyWhale did not start: {e}. Its log is {}.", support(app).join("server.log").display());
+    let text = say("LazyWhale did not start: {}. Its log is {}.", &[e, &support(app).join("server.log").display().to_string()]);
     log(app, &text);
     if checking() { println!("{text}"); std::process::exit(1) }
     if let Some(w) = app.get_webview_window("main") {
@@ -303,7 +306,7 @@ fn watch(app: &AppHandle) {
         ends.retain(|t| t.elapsed() < Duration::from_secs(120));
         ends.push(Instant::now());
         let s = load(app);
-        let r = if ends.len() > 3 { Err("it keeps ending by itself".to_string()) } else { start(app, &s) };
+        let r = if ends.len() > 3 { Err(say("it keeps ending by itself", &[])) } else { start(app, &s) };
         if let Err(e) = r { failed(app, &e) }
     }
 }
@@ -321,11 +324,11 @@ fn switch(app: &AppHandle, next: Settings) -> bool {
             log(app, format!("went back: {back:?}"));
             if let Err(b) = back {
                 stop(app);
-                tell(app, &format!("That version did not start ({e}), and the one before did not either ({b}). LazyWhale is not running now. What went wrong is in {}.", support(app).join("server.log").display()));
+                tell(app, &say("That version did not start ({}), and the one before did not either ({}). LazyWhale is not running now. What went wrong is in {}.", &[&e, &b, &support(app).join("server.log").display().to_string()]));
                 return false;
             }
             show(app, old.port);
-            tell(app, &format!("That version did not start ({e}). The one before is running again."));
+            tell(app, &say("That version did not start ({}). The one before is running again.", &[&e]));
             false
         }
     }
@@ -345,7 +348,7 @@ struct Signed { version: String, shell: u32, files: std::collections::HashMap<St
 fn signed(notes: &str, key: &str) -> Result<Signed, String> {
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine as _};
     use ed25519_dalek::{Signature, VerifyingKey};
-    let no = || "the release is not signed by the maker of LazyWhale".to_string();
+    let no = || say("the release is not signed by the maker of LazyWhale", &[]);
     let key: [u8; 32] = B64.decode(key.trim()).ok().and_then(|k| k.try_into().ok()).ok_or_else(no)?;
     let key = VerifyingKey::from_bytes(&key).map_err(|_| no())?;
     let (text, signature) = notes.split_once("<!-- lazywhale-update:v1 ").and_then(|(_, r)| r.split_once(" -->")).and_then(|(l, _)| l.split_once('.')).ok_or_else(no)?;
@@ -356,15 +359,15 @@ fn signed(notes: &str, key: &str) -> Result<Signed, String> {
 
 /// The newest of the releases GitHub lists, test versions too. It lists them by when they were made, which is not always the order of their versions.
 fn newest(list: &str) -> Result<String, String> {
-    let all: Vec<serde_json::Value> = serde_json::from_str(list).map_err(|_| "the list of releases is written in a way this app does not know".to_string())?;
+    let all: Vec<serde_json::Value> = serde_json::from_str(list).map_err(|_| say("the list of releases is written in a way this app does not know", &[]))?;
     let version = |r: &serde_json::Value| r["tag_name"].as_str().and_then(|t| t.strip_prefix('v')).filter(|v| v.split('.').all(|p| p.parse::<u64>().is_ok())).map(nums);
-    all.into_iter().filter(|r| r["draft"] != true && version(r).is_some()).max_by_key(version).map(|r| r.to_string()).ok_or_else(|| "there is no version to download yet".into())
+    all.into_iter().filter(|r| r["draft"] != true && version(r).is_some()).max_by_key(version).map(|r| r.to_string()).ok_or_else(|| say("there is no version to download yet", &[]))
 }
 
 /// What to say when there is nothing to fetch. Somebody who leaves the test versions stays on the one they have until a stable one is newer.
 fn nothing_newer(now: &str, newest: &str, test: bool) -> String {
-    if !test && nums(now) > nums(newest) { return format!("{now} is a test version, newer than the stable version {newest}. The next stable version that is newer will be offered here.") }
-    format!("{now} is the newest version.")
+    if !test && nums(now) > nums(newest) { return say("{} is a test version, newer than the stable version {}. The next stable version that is newer will be offered here.", &[now, newest]) }
+    say("{} is the newest version.", &[now])
 }
 
 /// The file of a release for this kind of computer: GitHub says where it is, the signed text says what it must be.
@@ -373,16 +376,16 @@ fn release_for(feed: &str, platform: &str, key: &str) -> Result<Release, String>
     struct Asset { name: String, browser_download_url: String }
     #[derive(Deserialize)]
     struct Feed { tag_name: String, #[serde(default)] body: Option<String>, assets: Vec<Asset> }
-    let unknown = || "the release is described in a way this app does not know".to_string();
+    let unknown = || say("the release is described in a way this app does not know", &[]);
     let feed: Feed = serde_json::from_str(feed).map_err(|_| unknown())?;
     let version = feed.tag_name.strip_prefix('v').unwrap_or_default().to_string();
     if !version.starts_with(|c: char| c.is_ascii_digit()) || !version.chars().all(|c| c.is_ascii_digit() || c == '.') { return Err(unknown()) }
     let signed = signed(feed.body.as_deref().unwrap_or_default(), key)?;
     // An older release, signed in its time, under a newer name.
-    if signed.version != version { return Err("the release is not the one its signature is for".into()) }
+    if signed.version != version { return Err(say("the release is not the one its signature is for", &[])) }
     let name = format!("LazyWhale-{version}-{platform}.dmg");
-    let f = feed.assets.into_iter().find(|a| a.name == name).ok_or("the newest release has no build for this Mac")?;
-    let sha256 = signed.files.get(platform).filter(|d| d.len() == 64 && d.chars().all(|c| c.is_ascii_hexdigit())).ok_or("the newest release has no signed build for this Mac")?.to_lowercase();
+    let f = feed.assets.into_iter().find(|a| a.name == name).ok_or_else(|| say("the newest release has no build for this Mac", &[]))?;
+    let sha256 = signed.files.get(platform).filter(|d| d.len() == 64 && d.chars().all(|c| c.is_ascii_hexdigit())).ok_or_else(|| say("the newest release has no signed build for this Mac", &[]))?.to_lowercase();
     if !f.browser_download_url.starts_with(FILES) { return Err(unknown()) }
     Ok(Release { version, url: f.browser_download_url, sha256, shell: signed.shell })
 }
@@ -404,7 +407,7 @@ fn unpack_dmg(dmg: &Path, to: &Path, id: &str, by: Option<&str>) -> Result<(), S
 fn update(app: &AppHandle) -> Result<String, String> {
     let mut s = load(app);
     let feed = run("/usr/bin/curl", &["-fsSL", "--proto", "=https", if s.test { ALL } else { FEED }])
-        .map_err(|e| if !s.test && e.contains("404") { "there is no stable version yet".to_string() } else { "the list of releases could not be read".to_string() })?;
+        .map_err(|e| if !s.test && e.contains("404") { say("there is no stable version yet", &[]) } else { say("the list of releases could not be read", &[]) })?;
     let feed = if s.test { newest(&feed)? } else { feed };
     let new = release_for(&feed, PLATFORM, UPDATE_KEY)?;
     let own = own_version(app);
@@ -417,8 +420,8 @@ fn update(app: &AppHandle) -> Result<String, String> {
     s.source = "release".into();
     if !switch(app, s) { return Ok(String::new()) } // switch has told already
     let version = new.version;
-    if new.shell > SHELL.trim().parse().unwrap_or(0) { return Ok(format!("Updated to {version}. This release also has a newer app around it: download it from github.com/clchen-dev/LazyWhale/releases and drag it onto Applications.")) }
-    Ok(format!("Updated to {version}."))
+    if new.shell > SHELL.trim().parse().unwrap_or(0) { return Ok(say("Updated to {}. This release also has a newer app around it: download it from github.com/clchen-dev/LazyWhale/releases and drag it onto Applications.", &[&version])) }
+    Ok(say("Updated to {}.", &[&version]))
 }
 
 /// Puts a release's engine beside the others, as `dir/<version>`. Until every check has passed nothing has that name, and
@@ -431,12 +434,12 @@ fn bring(new: &Release, dir: &Path, id: &str, by: Option<&str>, get: impl Fn(&st
     std::fs::remove_dir_all(&done).ok();
     get(url, &pack)?;
     let sum = run("/usr/bin/shasum", &["-a", "256", pack.to_str().unwrap()])?;
-    if sum.split_whitespace().next() != Some(sha256.as_str()) { std::fs::remove_file(&pack).ok(); return Err("the download is damaged or was changed".into()) }
+    if sum.split_whitespace().next() != Some(sha256.as_str()) { std::fs::remove_file(&pack).ok(); return Err(say("the download is damaged or was changed", &[])) }
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let unpacked = unpack_dmg(&pack, &tmp, id, by);
     std::fs::remove_file(&pack).ok();
     unpacked?;
-    if std::fs::read_to_string(tmp.join("lazywhale/app/VERSION")).ok().as_deref().map(str::trim) != Some(version.as_str()) { return Err("the download holds another version".into()) }
+    if std::fs::read_to_string(tmp.join("lazywhale/app/VERSION")).ok().as_deref().map(str::trim) != Some(version.as_str()) { return Err(say("the download holds another version", &[])) }
     std::fs::rename(&tmp, &done).map_err(|e| e.to_string())
 }
 
@@ -453,7 +456,7 @@ mod note {
 
     fn words(e: *mut NSError) -> Option<String> { unsafe { e.as_ref() }.map(|e| e.localizedDescription().to_string()) }
     fn center() -> Retained<UNUserNotificationCenter> { UNUserNotificationCenter::currentNotificationCenter() }
-    fn wait<T>(r: Receiver<T>, secs: u64) -> Result<T, String> { r.recv_timeout(Duration::from_secs(secs)).map_err(|_| "macOS did not answer".to_string()) }
+    fn wait<T>(r: Receiver<T>, secs: u64) -> Result<T, String> { r.recv_timeout(Duration::from_secs(secs)).map_err(|_| say("macOS did not answer", &[])) }
 
     define_class!(
         // SAFETY: NSObject has no subclassing rules, and the class has no Drop.
@@ -560,7 +563,7 @@ fn mic_ask() -> Result<&'static str, String> {
         unsafe {
             let _: () = msg_send![class!(AVCaptureDevice), requestAccessForMediaType: AVMediaTypeAudio, completionHandler: &*answer];
         }
-        rx.recv_timeout(Duration::from_secs(300)).map_err(|_| "macOS did not answer".to_string())?;
+        rx.recv_timeout(Duration::from_secs(300)).map_err(|_| say("macOS did not answer", &[]))?;
     }
     mic_result(microphone_status())
 }
@@ -606,7 +609,7 @@ mod system {
                 let mut id = 0;
                 // SAFETY: NSString is toll-free bridged to the CFString asked for; 255 is kIOPMAssertionLevelOn.
                 let r = unsafe { IOPMAssertionCreateWithName(ns_string!("PreventUserIdleSystemSleep"), 255, ns_string!("LazyWhale: Keep this Mac awake"), &mut id) };
-                if r != 0 { return Err(format!("macOS refused ({r:#x})")) }
+                if r != 0 { return Err(say("macOS refused ({})", &[&format!("{r:#x}")])) }
                 *now = Some(id);
             } else if !on {
                 if let Some(id) = now.take() { unsafe { IOPMAssertionRelease(id) }; }
@@ -626,7 +629,7 @@ mod system {
         let mut e: *mut NSError = std::ptr::null_mut();
         let ok: Bool = unsafe { if on { msg_send![service(), registerAndReturnError: &mut e] } else { msg_send![service(), unregisterAndReturnError: &mut e] } };
         if ok.as_bool() || login() == "blocked" { return Ok(()) }
-        Err(unsafe { e.as_ref() }.map(|e| e.localizedDescription().to_string()).unwrap_or("macOS refused".into()))
+        Err(unsafe { e.as_ref() }.map(|e| e.localizedDescription().to_string()).unwrap_or_else(|| say("macOS refused", &[])))
     }
 }
 #[derive(Serialize)]
@@ -696,7 +699,23 @@ fn ours(u: &tauri::Url, port: u16) -> bool {
     match u.scheme() { "http" => u.host_str() == Some("localhost") && u.port_or_known_default() == Some(port), "tauri" | "about" | "blob" => true, _ => false }
 }
 
-fn mark(app: &AppHandle) { app.state::<TestItem>().0.set_checked(load(app).test).ok(); }
+fn mark(app: &AppHandle) { if let Some(i) = app.state::<TestItem>().0.lock().unwrap().as_ref() { i.set_checked(load(app).test).ok(); } }
+
+/// The menu in the language in use. Made again when that changes.
+fn menu(app: &AppHandle) -> tauri::Result<()> {
+    let item = |id: &str, t: String| MenuItemBuilder::with_id(id, t).build(app);
+    let test = CheckMenuItemBuilder::with_id("test", say("Get Test Versions", &[])).checked(load(app).test).build(app)?;
+    let quit = MenuItemBuilder::with_id("askquit", say("Quit LazyWhale", &[])).accelerator("Cmd+Q").build(app)?;
+    let mine = SubmenuBuilder::new(app, "LazyWhale").item(&item("update", say("Check for Updates…", &[]))?).item(&test).separator()
+        .hide_with_text(say("Hide LazyWhale", &[])).hide_others_with_text(say("Hide Others", &[])).separator().item(&quit).build()?;
+    let edit = SubmenuBuilder::new(app, say("Edit", &[])).undo_with_text(say("Undo", &[])).redo_with_text(say("Redo", &[])).separator()
+        .cut_with_text(say("Cut", &[])).copy_with_text(say("Copy", &[])).paste_with_text(say("Paste", &[])).select_all_with_text(say("Select All", &[])).build()?;
+    let runs = SubmenuBuilder::new(app, say("Version", &[])).item(&item("release", say("Released Version", &[]))?).item(&item("folder", say("My Own Folder…", &[]))?).separator()
+        .item(&item("restart", say("Restart", &[]))?).build()?;
+    app.set_menu(MenuBuilder::new(app).items(&[&mine, &edit, &runs]).build()?)?;
+    *app.state::<TestItem>().0.lock().unwrap() = Some(test);
+    Ok(())
+}
 
 fn work(app: &AppHandle, what: String) {
     let app = app.clone();
@@ -712,7 +731,7 @@ fn work(app: &AppHandle, what: String) {
             return mark(&app);
         }
         if app.state::<Guest>().0.load(Ordering::Relaxed) {
-            return tell(&app, "This LazyWhale was installed without the app, and the app only shows it. Update it in Settings → Updates.");
+            return tell(&app, &say("This LazyWhale was installed without the app, and the app only shows it. Update it in Settings → Updates.", &[]));
         }
         let mut s = load(&app);
         match what.as_str() {
@@ -723,7 +742,7 @@ fn work(app: &AppHandle, what: String) {
                 switch(&app, s);
             },
             "restart" => { switch(&app, s); }
-            "update" => { let r = update(&app).unwrap_or_else(|e| format!("Could not update: {e}.")); if !r.is_empty() { tell(&app, &r); } }
+            "update" => { let r = update(&app).unwrap_or_else(|e| say("Could not update: {}.", &[&e])); if !r.is_empty() { tell(&app, &r); } }
             _ => {}
         }
     });
@@ -756,26 +775,24 @@ fn main() {
         .manage(Guest::default())
         .manage(Asking::default())
         .manage(Busy::default())
+        .manage(TestItem(Mutex::new(None)))
         .manage(system::Awake::default())
         .invoke_handler(tauri::generate_handler![note_show, note_state, note_ask, note_settings, mic_ask, mic_settings, mac_state, mac_awake, mac_login, login_settings])
         .setup(|app| {
             let h = app.handle().clone();
             log(&h, "app start");
+            words::read(&support(&h));
+            // The page that waits for the engine (ui/index.html).
+            let wait = format!("if (location.protocol === 'tauri:') addEventListener('DOMContentLoaded', () => {{ document.getElementById('s').textContent = {}; }});", serde_json::to_string(&say("Starting LazyWhale…", &[])).unwrap());
             if !checking() { note::listen(&h) }
             if load(&h).awake && !checking() { if let Err(e) = h.state::<system::Awake>().set(true) { log(&h, format!("keep this Mac awake: {e}")) } }
             let at = load(&h).port;
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into())).title("LazyWhale").inner_size(1280.0, 820.0).visible(!checking()).initialization_script(PAGE)
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into())).title("LazyWhale").inner_size(1280.0, 820.0).visible(!checking()).initialization_script(PAGE).initialization_script(wait)
                 .on_navigation(move |u| { let ok = ours(u, at); if !ok { outside(u) } ok })
                 .on_new_window(|u, _| { outside(&u); NewWindowResponse::Deny })
                 .on_download(move |_, e| { if let DownloadEvent::Requested { url, .. } = e { return ours(&url, at) } true })
                 .build()?;
-            let item = |id: &str, t: &str| MenuItemBuilder::with_id(id, t).build(app);
-            let test = CheckMenuItemBuilder::with_id("test", "Get Test Versions").checked(load(&h).test).build(app)?;
-            let mine = SubmenuBuilder::new(app, "LazyWhale").item(&item("update", "Check for Updates…")?).item(&test).separator().hide().hide_others().separator().item(&MenuItemBuilder::with_id("askquit", "Quit LazyWhale").accelerator("Cmd+Q").build(app)?).build()?;
-            let edit = SubmenuBuilder::new(app, "Edit").undo().redo().separator().cut().copy().paste().select_all().build()?;
-            let runs = SubmenuBuilder::new(app, "Version").item(&item("release", "Released Version")?).item(&item("folder", "My Own Folder…")?).separator().item(&item("restart", "Restart")?).build()?;
-            app.manage(TestItem(test));
-            app.set_menu(MenuBuilder::new(app).items(&[&mine, &edit, &runs]).build()?)?;
+            menu(&h)?;
             app.on_menu_event(|app, e| {
                 let id = e.id().0.clone();
                 if id == "askquit" {
@@ -785,8 +802,8 @@ fn main() {
                     let w = app.get_webview_window("main");
                     if let Some(w) = &w { w.show().ok(); w.unminimize().ok(); w.set_focus().ok(); }
                     if app.state::<Asking>().0.swap(true, Ordering::Relaxed) { return }
-                    let mut ask = app.dialog().message("Tasks and automations stop too. Tasks go on from where they were when you open LazyWhale again.\n\nTo leave them running, close the window instead.").title("Quit LazyWhale?")
-                        .buttons(MessageDialogButtons::OkCancelCustom("Quit".into(), "Cancel".into()));
+                    let mut ask = app.dialog().message(say("Tasks and automations stop too. Tasks go on from where they were when you open LazyWhale again.\n\nTo leave them running, close the window instead.", &[])).title(say("Quit LazyWhale?", &[]))
+                        .buttons(MessageDialogButtons::OkCancelCustom(say("Quit", &[]), say("Cancel", &[])));
                     if let Some(w) = &w { ask = ask.parent(w); }
                     ask.show(move |yes| {
                         if !yes { a.state::<Asking>().0.store(false, Ordering::Relaxed); return }
@@ -794,6 +811,15 @@ fn main() {
                         std::thread::spawn(move || { quit_tasks(&a); a.exit(0) });
                     });
                 } else { work(app, id) }
+            });
+            // The language was changed in LazyWhale's settings: the menu follows within two seconds.
+            let a = h.clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(2));
+                if words::read(&support(&a)) {
+                    let b = a.clone();
+                    a.run_on_main_thread(move || { if let Err(e) = menu(&b) { log(&b, format!("menu: {e}")) } }).ok();
+                }
             });
             let a = h.clone();
             std::thread::spawn(move || {
