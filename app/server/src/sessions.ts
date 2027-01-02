@@ -993,6 +993,8 @@ async function launchForeignNow(r: Row, again = false): Promise<string> {
   const api = runsApis(r.executor) ? taskApi()?.id ?? null : null;
   // What a slow or failed start is looked up by: how long each step took, never what was said or which keys it has.
   const t0 = Date.now(), ms: Record<string, number> = {}, stage = (name: string) => { ms[name] = Date.now() - t0; };
+  // The step it was in when it failed: the one after the last that was done.
+  const where = () => tr(!('script' in ms) ? 'sessions.stepWindow' : !('listening' in ms) ? 'sessions.stepProgram' : 'sessions.stepConnection');
   const choice = sessionModel(r.executor, r.task);
   const script = await writeScript(r);
   stage('checked');
@@ -1006,13 +1008,13 @@ async function launchForeignNow(r: Row, again = false): Promise<string> {
     stage('connected');
     log.info('an agent started', { executor: r.executor, session: r.id, ms, again });
   } catch (e) {
-    const code = startState(r.id).code;
+    const code = startState(r.id).code, step = where();
     stage('failed');
     log.warn('an agent did not start', { executor: r.executor, session: r.id, ms, code, windowGone: e instanceof WindowGone, again });
     await endProcess({ ...r, target });
     if (e instanceof WindowGone && !again) return launchForeignNow(r, true);
     const err = lastErrors(r.id);
-    throw new Error(tr('sessions.didNotStartOther', { executor: titleOf(r.executor), message: (e as Error).message, err, hasErr: !!err }));
+    throw new Error(tr('sessions.didNotStartOther', { executor: titleOf(r.executor), step, message: (e as Error).message, err, hasErr: !!err }));
   }
   if (api && r.api && r.api !== api) {
     if (!kv.get(BEGAN(r.id))) kv.set(BEGAN(r.id), nameOf(r));

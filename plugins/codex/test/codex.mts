@@ -75,7 +75,7 @@ const OUT = { sandbox_permissions: 'require_escalated', justification: 'needs it
 const patch = (text: string): Item => ({ type: 'custom_tool_call', name: 'apply_patch', input: `*** Begin Patch\n${text}\n*** End Patch` });
 /** What the model does next, one per request; with nothing left it says `done <n>`. A function is asked at that moment. */
 let script: (Item | (() => Item | Promise<Item>))[] = [];
-let broken = false, n = 0;
+let broken = false, ended = false, n = 0;
 const asked: Record<string, unknown>[] = [];
 const model = http.createServer((q, r) => {
   let b = '';
@@ -83,6 +83,7 @@ const model = http.createServer((q, r) => {
   q.on('end', async () => {
     if (q.method !== 'POST' || !q.url!.endsWith('/responses')) { r.writeHead(404).end('{}'); return; }
     asked.push(JSON.parse(b));
+    if (ended) { r.writeHead(401, { 'content-type': 'application/json' }).end('{"error":{"message":"token expired"}}'); return; }
     if (broken) { r.writeHead(400, { 'content-type': 'application/json' }).end('{"error":{"message":"the model is broken"}}'); return; }
     const next = script.shift(), i = ++n;
     const it = typeof next === 'function' ? await next() : next ?? { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: `done ${i}` }] };
@@ -354,6 +355,11 @@ try {
   await until('the failure on the page', () => talk().some((m) => m.role === 'note' && /broken/.test(m.text)), 40_000);
   await idle();
   broken = false;
+  ended = true;
+  await say('go on');
+  await until('the ended sign-in on the page', () => talk().some((m) => m.role === 'note' && /its sign-in has ended|登录已失效/.test(m.text)), 60_000);
+  await idle();
+  ended = false;
 
   script = [];
   await say('remember the word heron');

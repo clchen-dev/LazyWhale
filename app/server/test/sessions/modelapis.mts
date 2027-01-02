@@ -143,6 +143,26 @@ assert.equal((await add({ provider: 'deepseek', key: KEY, model: 'm' })).tools, 
 talksOnly = false;
 step('what is wrong is named, without the key, and nothing is kept');
 
+// 3b. The same three troubles in the words services use for them: the model, its tools, a key that has ended.
+const means = (status: number, error: unknown) => { const j = { error }, p = M.problem({ status, json: j, text: JSON.stringify(j) }, { provider: 'openai', format: 'chat', base: HOST } as Parameters<typeof M.problem>[1], KEY, 'some-model'); return `${p.field}:${/tools|工具/.test(p.message) ? 'tools' : /expired|过期/.test(p.message) ? 'ended' : p.field}`; };
+for (const [want, status, error] of [
+  ['model:model', 400, { message: "The 'some-model' model is not supported when using this account.", type: 'invalid_request_error' }],
+  ['model:model', 400, { message: 'Unsupported value.', code: 'unsupported_model' }],
+  ['model:model', 404, { message: 'Not here', code: 'model_not_found' }],
+  ['model:model', 400, { message: 'some-model has been deprecated, use another model' }],
+  ['model:model', 400, { message: '模型不存在' }],
+  ['model:tools', 404, { message: 'No endpoints found that support tool use' }],
+  ['model:tools', 400, { message: 'This model does not support function calling' }],
+  ['model:tools', 422, { message: 'Tools are not supported for this model' }],
+  ['key:ended', 401, { message: 'API key expired' }],
+  ['key:ended', 403, { message: 'Your API key has been disabled' }],
+  ['key:ended', 400, { message: 'Denied', code: 'expired_api_key' }],
+  ['key:ended', 400, { message: 'This free token is expired' }],
+  ['key:key', 401, { message: 'Invalid API key' }],
+] as const) assert.equal(means(status, error), want, JSON.stringify(error));
+assert.equal(means(400, { message: 'temperature must be at most 2' }), 'null:null', 'anything else keeps the service\'s own words');
+step('a model, its tools and an ended key are told apart');
+
 // 4
 const base = (u: string, f: ApiFormat = 'chat') => M.cleanBase(u, f);
 assert.equal(base('api.example.com/v1/chat/completions/'), 'https://api.example.com/v1');

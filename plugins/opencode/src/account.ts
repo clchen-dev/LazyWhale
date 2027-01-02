@@ -28,6 +28,8 @@ export const loginsOf = (out: string): Login[] => {
 };
 /** The subscription's models in `opencode models`, without the provider's name. */
 export const modelsOf = (out: string) => plain(out).split('\n').map((l) => l.trim()).filter((l) => l.startsWith(`${GO}/`)).map((l) => l.slice(GO.length + 1));
+/** Does this error of a turn say that the sign-in is no longer good? */
+export const signInEnded = (said: string) => /\b401\b|unauthori[sz]ed|(token|session|sign-?in|login|credentials?)[^"]{0,30}(expired|revoked|invalid)|(expired|invalid|revoked)[^"]{0,20}(token|session|credentials?)|not (logged|signed) in/i.test(said);
 /** The page to sign in on, once it was told whole. */
 export const pageOf = (out: string) => /(https:\/\/opencode\.ai\/[^\s"'<>]+)\s/.exec(plain(out))?.[1] ?? null;
 

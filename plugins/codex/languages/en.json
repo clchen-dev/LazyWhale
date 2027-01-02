@@ -21,5 +21,6 @@
   "notConnectedToThis": "Not connected to this Codex.",
   "notSignedInInTime": "You did not sign in within 10 minutes. Try again.",
   "signInDidNotWork": "ChatGPT did not finish the sign-in. Try again.",
+  "signInIsOver": "Codex is no longer signed in: its sign-in has ended. Sign in again in Settings → Models, then send your message again.",
   "theCodexProcessStopped": "The Codex process stopped. A message starts it again."
 }

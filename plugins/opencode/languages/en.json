@@ -25,7 +25,7 @@
   "opencodeHasNotBeenTested": "OpenCode {version} has not been tested with LazyWhale.",
   "opencodeIsNotInstalled": "OpenCode is not installed on this Mac.",
   "signInDidNotWork": "OpenCode did not finish the sign-in. Try again.",
-  "signInIsOver": "The sign-in to your OpenCode account has ended. Sign in again.",
+  "signInIsOver": "The sign-in to your OpenCode account has ended. Sign in again in Settings → Models.",
   "signOutDidNotWork": "OpenCode is still signed in. Try again.",
   "theOpencodeProcessStopped": "The OpenCode process stopped. A message starts it again.",
   "thereIsNoModel": "There is no model API to run on."

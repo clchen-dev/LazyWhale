@@ -25,7 +25,7 @@
   "opencodeHasNotBeenTested": "懒鲸尚未测试过 OpenCode {version}。",
   "opencodeIsNotInstalled": "这台 Mac 上没有安装 OpenCode。",
   "signInDidNotWork": "OpenCode 那边没有完成登录，请再试一次。",
-  "signInIsOver": "OpenCode 账号的登录已失效，请重新登录。",
+  "signInIsOver": "OpenCode 账号的登录已失效。请到“设置 → 模型”重新登录。",
   "signOutDidNotWork": "OpenCode 仍处于登录状态，请再试一次。",
   "theOpencodeProcessStopped": "OpenCode 已停止运行。发送一条消息即可重新启动。",
   "thereIsNoModel": "没有可用的模型 API。"

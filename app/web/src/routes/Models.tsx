@@ -24,24 +24,29 @@ export const modelsWords = () => 'Claude Code Codex OpenCode Go AI agent API key
 export function InUseNow() {
   const qc = useQueryClient(), key = ['in-use'];
   const { data: d, isError } = useQuery({ queryKey: key, queryFn: api.inUse, staleTime: 10_000 });
-  const [busy, setBusy] = useState(false);
+  // Chosen in the list and not saved: work is still under way on the other one, so a slip of the hand must cost nothing.
+  const [busy, setBusy] = useState(false), [next, setNext] = useState<string | null>(null);
   const save = async (x: { id?: string; auto?: boolean }) => {
     setBusy(true);
     try {
       const now = await api.setInUse(x);
       qc.setQueryData(key, now);
+      if (x.id) setNext(null);
       if (x.id) toast(tr('models.nowInUse', { title: now.choices.find((c) => c.id === now.id)?.title ?? '' }));
     } catch (e) { toast(errorText(e), true); void qc.invalidateQueries({ queryKey: key }); } finally { setBusy(false); }
   };
   const at = d?.choices.find((c) => c.id === d.id), nothing = !!d && d.choices.every((c) => c.problem && !c.answers);
+  const picked = next !== null && next !== d?.id ? d?.choices.find((c) => c.id === next) : undefined;
   return (
     <section className="plug-group">
       <div className="set-card">
-        <Row label={tr('models.inUse')} hint={<>{tr('models.everyTaskFollows')}{at?.answers ? <><br />{tr('guide.withoutOpencode')}</> : at?.problem && <><br /><span className="bad">{nothing ? tr('guide.nothingToAnswer') : at.problem}</span></>}{isError && <><br /><span className="bad">{tr('models.cannotBeRead')}</span></>}</>}>
-          <select value={at && !nothing ? d!.id : ''} disabled={!d || busy} aria-label={tr('models.inUse')} onChange={(e) => void save({ id: e.target.value })}>
+        <Row label={tr('models.inUse')} hint={<>{picked ? <b>{tr('models.notSavedYet', { now: at?.title ?? '', next: picked.title })}</b> : tr('models.everyTaskFollows')}{at?.answers ? <><br />{tr('guide.withoutOpencode')}</> : at?.problem && <><br /><span className="bad">{nothing ? tr('guide.nothingToAnswer') : at.problem}</span></>}{isError && <><br /><span className="bad">{tr('models.cannotBeRead')}</span></>}</>}>
+          <select value={picked ? picked.id : at && !nothing ? d!.id : ''} disabled={!d || busy} aria-label={tr('models.inUse')} onChange={(e) => setNext(e.target.value)}>
             {(!at || nothing) && <option value="">{!d ? tr('common.checking') : nothing ? tr('guide.nothingConnected') : tr('models.cannotBeUsedNow')}</option>}
             {d?.choices.map((c) => <option key={c.id} value={c.id} disabled={!!c.problem && !c.answers && (nothing || c.id !== d.id)}>{c.title}{c.model ? ` · ${c.model}` : ''}{c.problem ? ` (${tr(c.answers ? 'models.onlyAnswers' : 'models.notReady')})` : ''}</option>)}
           </select>
+          {picked && <button type="button" className="btn on sm" disabled={busy} onClick={() => void save({ id: picked.id })}>{tr('common.save')}</button>}
+          {picked && <button type="button" className="btn sm" disabled={busy} onClick={() => setNext(null)}>{tr('common.cancel')}</button>}
         </Row>
         <Row label={tr('models.changeByItself')} hint={tr('models.changeByItselfHint')}>
           <Switch on={!!d?.auto} disabled={!d || busy} label={tr('models.changeByItself')} onFlip={(auto) => void save({ auto })} />

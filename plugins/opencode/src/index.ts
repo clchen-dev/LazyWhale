@@ -4,7 +4,7 @@ import { accessSync, constants, mkdirSync, realpathSync, writeFileSync } from 'n
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { definePlugin, type ExecutorCheck, type GateAnswer, type GateCall, type SessionEvent, type SessionRef, type SessionSpec } from '@lazywhale/plugin-sdk';
-import { account } from './account.ts';
+import { account, signInEnded } from './account.ts';
 import { connect, list, obj, type Acp, type Obj } from './acp.ts';
 import { ENV, GO, goLaunch, goSettings, HOW, HOW_GO, settings, TESTED } from './settings.ts';
 import { accountStepOf, lineOf, stepOf, textOf } from './steps.ts';
@@ -129,7 +129,10 @@ export default definePlugin({
       if (error) {
         const e = obj(error), more = obj(e.data);
         // What the model API said is already in the conversation (app/server/src/core/modelPort.ts).
-        if (!JSON.stringify(error).includes('LazyWhale model API:')) emit(id, { kind: 'message', role: 'note', text: [e.message, more.message ?? more.details].filter((x) => typeof x === 'string').join('\n') || 'OpenCode stopped with an error.' });
+        const said = JSON.stringify(error);
+        // Its account's sign-in ended in the middle: OpenCode's own words name neither the account nor what to do.
+        if (!said.includes('LazyWhale model API:') && signInEnded(said)) { onAccount.forget(); emit(id, { kind: 'message', role: 'note', text: ctx.tr('signInIsOver') }); }
+        else if (!said.includes('LazyWhale model API:')) emit(id, { kind: 'message', role: 'note', text: [e.message, more.message ?? more.details].filter((x) => typeof x === 'string').join('\n') || 'OpenCode stopped with an error.' });
       }
       emit(id, { kind: 'idle', text: t.last });
     }

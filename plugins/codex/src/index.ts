@@ -76,6 +76,8 @@ export default definePlugin({
         throw new Error([(e as Error).message, (await p.ended).said.slice(-600).trim()].filter(Boolean).join(': '));
       } finally { void p.stop(0); }
     }
+    /** A turn was refused for its sign-in: the next look asks ChatGPT itself, where the login on this Mac still looks good. */
+    let refused = false;
     let checked: { home: string; bin: string | null; lang: string; at: number; result: ExecutorCheck } | null = null;
     async function look(home: string): Promise<ExecutorCheck> {
       const bin = findCodex(join(ctx.dataDir, 'bin'));
@@ -83,13 +85,13 @@ export default definePlugin({
       const version = /(\d+\.\d+\.\S+)/.exec(await run(bin, ['--version']))?.[1] ?? '';
       if (!TESTED.includes(version)) return { ok: false, version, problem: ctx.tr('codexHasNotBeen', { version, TESTED: TESTED.join(ctx.tr('and')) }), need: 'version' };
       const { a, modelOptions } = await ask(bin, home, async (rpc) => {
-        const a = await rpc.request('account/read', { refreshToken: false }, 10_000);
+        const a = await rpc.request('account/read', { refreshToken: refused }, 10_000).catch((e) => { if (refused) return null; throw e; });
         const list = await rpc.request('model/list', { limit: 100 }, 4000).catch(() => null);
         return { a, modelOptions: offered(list?.data) };
       });
-      if (a.requiresOpenaiAuth && !a.account) {
-        return { ok: false, version, problem: ctx.tr('codexIsNotSigned'), need: 'signIn' };
-      }
+      if (!a) return { ok: false, version, problem: ctx.tr('signInIsOver'), need: 'signIn' };
+      if (a.requiresOpenaiAuth && !a.account) return { ok: false, version, problem: ctx.tr(refused ? 'signInIsOver' : 'codexIsNotSigned'), need: 'signIn' };
+      refused = false;
       const a1 = obj(a.account);
       return { ok: true, version, ...(modelOptions.length ? { modelOptions } : {}), ...(a.account ? { who: typeof a1.email === 'string' ? a1.email : a1.type === 'apiKey' ? 'API key' : 'ChatGPT' } : {}) };
     }
@@ -125,7 +127,7 @@ export default definePlugin({
       }, (method, p) => { if (method === 'account/login/completed' || method === 'closed') told(p); }).then(() => { if (signing === mine) signing = null; }, (e: Error) => {
         if (signing !== mine) return;
         mine.state = { state: 'failed', url: null, error: e.message };
-      }).finally(() => { clearTimeout(late); checked = null; });
+      }).finally(() => { clearTimeout(late); checked = null; refused = false; });
       return mine.state;
     }
     async function signIn(home: string, act: 'start' | 'state' | 'cancel'): Promise<ExecutorSignIn> {
@@ -215,12 +217,16 @@ export default definePlugin({
       t.last = text; t.memo.said++; t.save();
       emit(id, { kind: 'message', role: 'assistant', text });
     }
+    /** Codex names it itself, or passes on the 401 of what it asked ({ httpConnectionFailed: { httpStatusCode: 401 } }). */
+    const loginRefused = (info: unknown) => info === 'unauthorized' || Object.values(obj(info)).some((x) => obj(x).httpStatusCode === 401);
     function turnEnded(id: string, t: Talk, turn: Obj) {
       t.turn = null; t.memo.busy = false; t.save(); t.allowed.clear(); t.changes.clear();
       const e = obj(turn.error);
       if (turn.status === 'failed') {
         const text = [e.message, e.additionalDetails].filter(Boolean).join('\n') || 'Codex stopped with an error.';
-        if (e.codexErrorInfo === 'usageLimitExceeded') emit(id, { kind: 'limit', text }); else emit(id, { kind: 'message', role: 'note', text });
+        if (e.codexErrorInfo === 'usageLimitExceeded') emit(id, { kind: 'limit', text });
+        else if (loginRefused(e.codexErrorInfo)) { refused = true; checked = null; emit(id, { kind: 'message', role: 'note', text: ctx.tr('signInIsOver') }); }
+        else emit(id, { kind: 'message', role: 'note', text });
       }
       emit(id, { kind: 'idle', text: t.last });
     }

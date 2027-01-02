@@ -69,16 +69,23 @@ async function send(d: Def, key: string | null, path: string, body?: unknown, wa
 /** What a refusal means, in words; the service's own words go under it. */
 export function problem(a: Answer, d: Def, key: string | null, model?: string): ApiProblem {
   const said = redactor(key ? [key] : []);
-  const e = a.json?.error as { message?: unknown } | string | undefined;
+  const e = a.json?.error as { message?: unknown; code?: unknown; type?: unknown } | string | undefined;
   const own = typeof e === 'string' ? e : typeof e?.message === 'string' ? e.message : typeof a.json?.message === 'string' ? a.json.message : /<html|<!doctype/i.test(a.text) ? '' : a.text;
-  const detail = said(own.replace(/\s+/g, ' ').trim()).slice(0, 600) || null, low = own.toLowerCase();
+  const detail = said(own.replace(/\s+/g, ' ').trim()).slice(0, 600) || null;
+  // Some say it only in the code (model_not_found, expired_api_key), so that is read too.
+  const low = [own, ...(typeof e === 'object' ? [e?.code, e?.type] : [a.json?.code])].filter((x) => typeof x === 'string').join(' ').toLowerCase().replaceAll('_', ' ');
   const p = (m: string, f: ApiProblem['field'] = null) => new ApiProblem(m, f, detail);
   if (a.status === 402 || /insufficient.{0,20}(balance|quota|credit)|exceeded your current quota|credit balance is too low|余额不足|欠费/.test(low)) return Object.assign(p(tr('modelApis.thisAccountHasNo')), { empty: true });
+  // A key that was right once: making a new one helps, typing it again does not.
+  if (key && /\b(key|token|credentials?)\b.{0,40}(expired|revoked|disabled|deactivated)|(expired|revoked|disabled|deactivated).{0,20}\b(key|token|credentials?)\b|(密钥|令牌).{0,12}(过期|失效|禁用|停用)/.test(low)) return p(tr('modelApis.theKeyHasEnded'), 'key');
   if (a.status === 401 || /(invalid|incorrect|wrong|not valid).{0,20}(api[ _-]?key|x-api-key)|api[ _-]?key.{0,20}(invalid|incorrect|not valid)/.test(low)) {
     return p(key ? providerOf(d.provider)?.sites.length === 2 ? tr('modelApis.theKeyIsNot') : tr('modelApis.theKeyIsNotRight') : tr('modelApis.itWantsAKey'), 'key');
   }
-  if (model && /model/.test(low) && /not.?found|not exist|unknown|invalid|not supported|no access|unavailable/.test(low)) return p(tr('modelApis.cannotBeUsedThere', { model }), 'model');
-  if (model && /tool|function/.test(low) && a.status === 400) return p(tr('modelApis.cannotCallToolsSo', { model }), 'model');
+  // Tools before the model: "this model does not support tools" names both.
+  const no = /unsupported|(not|n't)( be| currently)? (support|available|allow|accept|enabled)|no endpoints? found|cannot|不支持/;
+  if (model && a.status >= 400 && a.status < 500 && a.status !== 429 && /\btools?\b|function.?call|工具|函数调用/.test(low) && no.test(low)) return p(tr('modelApis.cannotCallToolsSo', { model }), 'model');
+  if (model && /model|模型/.test(low) && (no.test(low) || /not.?found|not exist|unknown|invalid|no access|unavailable|deprecated|retired|decommissioned|不存在|无权/.test(low))) return p(tr('modelApis.cannotBeUsedThere', { model }), 'model');
+  if (model && /\btools?\b|function/.test(low) && a.status === 400) return p(tr('modelApis.cannotCallToolsSo', { model }), 'model');
   if (a.status === 403) return p(tr('modelApis.itRefusedThisKey'), 'key');
   if (a.status === 404 || a.status === 405) return p(tr('modelApis.thisAddressDoesNotSpeak'), 'url');
   if (a.status === 429) return p(tr('modelApis.itSaysThereAre'));

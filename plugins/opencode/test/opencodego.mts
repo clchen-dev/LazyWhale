@@ -31,7 +31,7 @@ if (!SOCK || /^(lazywhale|lazywhale(-dev)?)$/.test(SOCK)) throw new Error('run w
 
 const { TESTED } = await import('../src/settings.ts');
 const { accountStepOf } = await import('../src/steps.ts');
-const { loginsOf, modelsOf, pageOf } = await import('../src/account.ts');
+const { loginsOf, modelsOf, pageOf, signInEnded } = await import('../src/account.ts');
 const real = [...(process.env.PATH ?? '').split(':'), '/opt/homebrew/bin', '/usr/local/bin'].map((d) => join(d, 'opencode')).find(existsSync);
 const someHome = mkdtempSync(join(tmpdir(), 'lw-oa-'));
 const version = real ? /(\d+\.\d+\.\S+)/.exec(execFileSync(real, ['--version'], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: someHome } }))?.[1] ?? '' : '';
@@ -52,6 +52,9 @@ const PAGE = 'https://opencode.ai/console/device?user_code=AAAA-BBBB&client_id=o
   assert.deepEqual(loginsOf(`a word first\n${JSON.stringify([{ id: 'openai', connections: [login('cred_0', 'connected')] }, { id: 'opencode', connections: [login('cred_1', 'connected'), login('cred_2', 'needs_auth'), { type: 'env', id: 'x' }] }])}`), [{ id: 'cred_1', label: 'Work', over: false }, { id: 'cred_2', label: 'Work', over: true }]);
   assert.deepEqual(modelsOf('opencode/free\nopencode-go/glm\n\x1b[2mopencode-go/kimi\x1b[0m\nopencode-gone/x\n'), ['glm', 'kimi']);
   assert.equal(pageOf(`\x1b[1m●\x1b[0m  ${PAGE}\n`), PAGE); assert.equal(pageOf('https://opencode.ai/console/dev'), null, 'not before it is whole'); assert.equal(pageOf('https://evil.example/x \n'), null);
+
+  for (const e of ['Unauthorized', 'Request failed: 401', 'Your session has expired', 'token is expired', 'Invalid token', 'You are not logged in']) assert.ok(signInEnded(JSON.stringify({ message: e })), e);
+  for (const e of ['Insufficient Balance', 'the model is broken', 'maximum tokens exceeded', 'Rate limit reached', 'port 14012 is busy']) assert.ok(!signInEnded(JSON.stringify({ message: e })), e);
 
   const d = realpathSync(mkdtempSync(join(tmpdir(), 'lw-oa-'))), W = join(d, 'w'), H = join(d, 'data/executors/opencode-go');
   mkdirSync(W); mkdirSync(H, { recursive: true }); writeFileSync(join(H, 'login'), 'x');
