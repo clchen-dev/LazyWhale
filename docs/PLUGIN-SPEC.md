@@ -103,6 +103,7 @@ id 形如 `<发布者>.<名字>`。工具名、卡片类型重复时，后加载
 - 可选 `signOut(home)`（SDK 0.1.13）：只退出懒鲸自己的登录，不动用户在终端里的登录。有它，「设置 → 模型」才有「退出登录」。
 - 可选 `ask(home, question, signal)`（SDK 0.1.14）：回答一个问题，不给模型任何工具。有它，主会话和懒鲸的后台工作才能用这个 agent；没有时，这些问题交给另一个已连接的。返回 `{ ok: true, text, model, tokens }`，或 `{ ok: false, why, problem }`，`why` 是 `setup`（要用户先设置）、`limit`（额度用完）、`other`。问题里可能有陌生人写的文字，所以必须关掉所有工具，模型想执行步骤就立即结束。
 - 可选 `apps(home)`（SDK 0.1.15）：登录的账号连了哪些应用，返回 `[{ id, name, state }]`，`state` 是 `ok` 或 `off`（连了但关着）。只查名单，不用模型，不返回地址或密钥。有它，「设置 → 连接器」才列出这个 agent 的应用。
+- 可选 `terminal(s)`（SDK 0.1.16，清单里要写 `contributes.executors[].terminal: true`）：任务页的「终端」要运行的程序，返回 `{ command, args, env, cwd }`，连到正在跑的这个会话；现在连不上就返回 `null`。`command` 和 `cwd` 必须是绝对路径。懒鲸只给它 `env` 里写的变量和最基本的几个，不给用户的其他环境变量。这个程序不能绕过审批：它不能回答权限问题、改权限设置，也不能自己执行命令。用户在里面输入的话，用 `message` 事件、`role: 'user'` 告诉懒鲸。没有它，「终端」显示懒鲸自己画的对话，一样能输入。
 - `pages: ["guide"]`：这个插件打开时，才有设置向导这一页。
 
 **插件的文字**（SDK 0.1.7）：放在插件自己的 `languages/<代码>.json` 里，必须有 `en.json`。清单里写 `"%键名%"`，代码里写 `ctx.tr('键名', { 参数 })`。格式见 [LANGUAGES.md](LANGUAGES.md)。

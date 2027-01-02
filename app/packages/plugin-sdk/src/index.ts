@@ -5,7 +5,7 @@
  */
 
 /** The API's version. A plugin's `engines.lazywhale` names the range it was written for. */
-export const API_VERSION = '0.1.15';
+export const API_VERSION = '0.1.16';
 
 /** What looks like a ticket and is not: standards, ciphers, model and hardware names. */
 const NO_TICKET = /^(?:UTF|ISO|SHA|SHA2|SHA3|AES|RSA|ECDSA|RFC|HTTP|HTTPS|TLS|SSL|TCP|UDP|CVE|CWE|PEP|JEP|JSR|IEEE|ECMA|ANSI|ASCII|WINDOWS|LATIN|GPT|CLAUDE|GLM|LLAMA|QWEN|COVID|USB|HDMI)-/;
@@ -59,7 +59,7 @@ export interface ScheduleDef { id: string; everyMs: number; firstMs?: number }
 /** A coding agent that can run a task's session, besides the built-in Claude. `title` is its product name. */
 /** `box`: it has no sandbox of its own and speaks ACP over stdin and stdout. LazyWhale runs it in its sandbox, puts it on the session's socket, and gives it a model API of the user's (SessionSpec.box).
  * `{ hosts }` instead of true: it has a sign-in of its own, kept in its home, and reaches these hosts (and what is under them), on port 443, and nothing else. It has no shell: commands run through LazyWhale's tool `run`, in a sandbox without network. */
-export interface ExecutorDef { id: string; title: string; box?: boolean | { hosts: string[] }; /** The https address of its maker's service; Settings → Connectors shows whether it answers. Left out when it only runs the user's model APIs. */ service?: string; /** How LazyWhale gets it in one click, for a user who does not have it. */ install?: AgentInstall }
+export interface ExecutorDef { id: string; title: string; box?: boolean | { hosts: string[] }; /** The https address of its maker's service; Settings → Connectors shows whether it answers. Left out when it only runs the user's model APIs. */ service?: string; /** How LazyWhale gets it in one click, for a user who does not have it. */ install?: AgentInstall; /** Its own program can be shown on a session that runs (Executor.terminal). */ terminal?: boolean }
 /** The version this plugin was tried with, as its maker gives it out. `command`: one line that installs it by hand in a terminal. */
 export interface AgentInstall { version: string; command: string; arm64: AgentPackage; x64: AgentPackage }
 /** A .tgz or .zip. `integrity`: "sha512-" or "sha256-" and the sum in base64. `file`: the program in it; one that ends in .br is unpacked too. */
@@ -281,6 +281,9 @@ export type AgentAnswer =
 /** An app the agent's account is connected to, at the agent's own maker. off: connected, but the account does not let the agent use it. */
 export interface AgentApp { id: string; name: string; state: 'ok' | 'off' }
 
+/** `command` and `cwd` are absolute paths. It gets `env` and the plain things a program needs, nothing else of the user's environment. */
+export interface TerminalProgram { command: string; args: string[]; env?: Record<string, string>; cwd?: string }
+
 export interface Executor {
   /** `home`: this executor's own folder (SessionRef.home). */
   check(home: string): Promise<ExecutorCheck>;
@@ -298,6 +301,13 @@ export interface Executor {
   ask?(home: string, q: AgentQuestion, signal: AbortSignal): Promise<AgentAnswer>;
   /** Which apps (Gmail, Slack…) the account in `home` is connected to; only for an agent whose maker keeps such a list. Throws, in words for the user, when it cannot be read now. */
   apps?(home: string): Promise<AgentApp[]>;
+  /**
+   * The agent's own program, shown in the page's terminal on the session that runs; null when it cannot be just now. What
+   * is typed there is a message like any other (`message` with role user), and a step is still asked about with askGate
+   * and nowhere else: a program that could answer for the user, or change what the agent may do, must not be given.
+   * Needs `terminal: true` in the manifest. Without it LazyWhale shows the conversation there.
+   */
+  terminal?(s: SessionRef): Promise<TerminalProgram | null>;
   launchSpec(s: SessionSpec): Promise<LaunchSpec>;
   /** The process was started: connect to it, and start the session's conversation or go on with the one it had. Throws when the agent is not confined as it should be. */
   open(s: SessionSpec): Promise<void>;
@@ -326,7 +336,8 @@ export interface GateAnswer { allow: boolean; reason?: string }
 export type SessionEvent =
   /** It works on something; `text` is one line on what. */
   | { kind: 'working'; text?: string }
-  | { kind: 'message'; role: 'assistant' | 'tool' | 'note'; text: string }
+  /** user: what the user typed in the agent's own program (Executor.terminal). */
+  | { kind: 'message'; role: 'assistant' | 'tool' | 'note' | 'user'; text: string }
   /** How a step the gate allowed ended. */
   | { kind: 'result'; call: GateCall; ok: boolean; output: string }
   /** The turn ended. `text`: the agent's last words in it. */

@@ -152,7 +152,7 @@ Object.assign(API, {
   'executors.askGate': (p, id, c) => { const { outside: _, ...call } = c as GateCall & { outside?: boolean }; return askGate(execSession(p, id), call as GateCall); },
 } satisfies typeof API);
 setExecutors({
-  list: () => found.filter((f) => host?.offered(f.id)).flatMap((f) => (f.manifest.contributes?.executors ?? []).map((e): Provided => ({ id: e.id, title: e.title, plugin: f.id, box: !!e.box, hosts: e.box && e.box !== true ? e.box.hosts : undefined }))),
+  list: () => found.filter((f) => host?.offered(f.id)).flatMap((f) => (f.manifest.contributes?.executors ?? []).map((e): Provided => ({ id: e.id, title: e.title, plugin: f.id, terminal: e.terminal === true, box: !!e.box, hosts: e.box && e.box !== true ? e.box.hosts : undefined }))),
   call: ((e: Provided, method: string, args: unknown[], signal?: AbortSignal, ms?: number) => callPlugin(e.plugin, 'executor', e.id, { method, args }, undefined, signal, ms)) as Parameters<typeof setExecutors>[0]['call'],
 });
 

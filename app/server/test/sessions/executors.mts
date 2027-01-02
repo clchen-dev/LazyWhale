@@ -12,7 +12,9 @@
  *    session of another plugin. The plugin finds its sessions again after a restart.
  * 4. Sleep ends the process and all it started, a message wakes it with its conversation; an agent that dies is
  *    noticed; a start that fails leaves nothing behind and says why; the plugin off says so.
- * 5. A cleaned-up task opens again with its conversation; its files and messages go in time.
+ * 5. The page's terminal: the agent's own program where it has one, checked before it is run and without the user's
+ *    environment, else the conversation; what is typed in either is the user's message.
+ * 6. A cleaned-up task opens again with its conversation; its files and messages go in time.
  *
  *   npm test -- executors
  */
@@ -78,7 +80,7 @@ flags({});
 const plugin = (name: string, id: string, title: string, code: string) => {
   const d = join(root, 'p', name);
   mkdirSync(d, { recursive: true });
-  writeFileSync(join(d, 'package.json'), JSON.stringify({ name, version: '1.0.0', type: 'module', main: 'index.ts', engines: { lazywhale: '^0.1.0' }, lazywhale: { id: `test.${name}`, displayName: { en: name, zh: name }, description: { en: 'x', zh: 'x' }, activationEvents: ['onStartup'], permissions: ['executors.provide'], contributes: { executors: [{ id, title, ...(name === 'other' ? { box: true } : {}) }], commands: ['event', 'gate'] } } }));
+  writeFileSync(join(d, 'package.json'), JSON.stringify({ name, version: '1.0.0', type: 'module', main: 'index.ts', engines: { lazywhale: '^0.1.0' }, lazywhale: { id: `test.${name}`, displayName: { en: name, zh: name }, description: { en: 'x', zh: 'x' }, activationEvents: ['onStartup'], permissions: ['executors.provide'], contributes: { executors: [{ id, title, ...(name === 'other' ? { box: true } : { terminal: true }) }], commands: ['event', 'gate'] } } }));
   writeFileSync(join(d, 'index.ts'), `import { definePlugin } from '@lazywhale/plugin-sdk';\nimport fs from 'node:fs';\nimport net from 'node:net';\nexport default definePlugin({ async activate(ctx) {\n${code}\n} });\n`);
 };
 const COMMON = `
@@ -113,6 +115,7 @@ plugin('agent', 'standin', 'Stand-in', `${COMMON}
     open: async (s) => { if (flags().slowOpen) await nap(1500); for (let i = 0; ; i++) { try { return await connect(s); } catch (e) { if (i > 60) throw new Error('it does not listen'); await nap(50); } } },
     send: async (r, text) => tell(r, { say: text }),
     interrupt: async (r) => tell(r, { stop: true }),
+    terminal: async () => flags().terminal ?? null,
     close: async (r) => { const c = conns.get(r.id); conns.delete(r.id); c?.end(); },
   });
   while (flags().hold) await nap(50);
@@ -348,7 +351,49 @@ exit $code
   await assert.rejects(start('gone'), /not on; turn it on|没有打开/);
   step('4. sleep, wake, death, failed starts');
 
-  // ---------- 5. cleaned up and opened again ----------
+  // ---------- 5. the page's terminal ----------
+  const { agentSession, agentTerminal } = await import('../../src/agentTerminal.ts');
+  assert.equal(agentSession(`agent:${s.id}`), s.id);
+  for (const bad of ['main:1', 'agent:', `agent:${s.id};ls`, `x agent:${s.id}`]) assert.equal(agentSession(bad), null);
+  let seen = '', ended = 0;
+  const show = (session: string) => { seen = ''; ended = 0; return agentTerminal({ session, size: () => ({ cols: 80, rows: 20 }), out: (d) => { seen += d; }, ended: () => { ended++; }, over: () => false }); };
+  assert.equal(await show('no-such'), null);
+  assert.equal(await show(S3), null, 'a session that ended has none');
+  process.env.SOME_KEY = 'of-the-user';
+  flags({ terminal: { command: '/bin/sh', args: ['-c', 'echo "own:$MARK:$SOME_KEY:"; read x; echo "typed $x"'], env: { MARK: 'here' }, cwd: wt } });
+  const own = (await show(s.id))!;
+  await until('its own program', () => seen.includes('own:here::'));
+  own.write('abc\r');
+  await until('its end', () => seen.includes('typed abc') && ended === 1);
+  own.kill();
+  for (const bad of [{ command: 'sh', args: [] }, { command: '/bin/sh', args: [], env: { 'A;B': 'x' } }, { command: '/bin/sh', args: [], cwd: 'here' }, null]) {
+    flags({ terminal: bad });
+    const talked = (await show(s.id))!;
+    assert.ok(seen.includes('hello there') && seen.includes('\x1b[?2004h'), 'the conversation instead');
+    talked.kill();
+  }
+  flags({});
+  const typed = (await show(s.id))!;
+  typed.write('from the terminal\r');
+  await until('its answer, on the terminal too', () => seen.includes('got: ') && /got: .*from the terminal/.test(last()) && seen.slice(seen.lastIndexOf('got: ')).includes('from the terminal'));
+  await idle();
+  typed.write('slow\r');
+  await until('it to work', () => worker().state === 'working');
+  typed.write('\x1b');
+  await idle();
+  typed.kill();
+  const was = seen;
+  await turn('nobody looks');
+  assert.equal(seen, was, 'a closed one is told nothing');
+  // Words typed in the agent's own program come as an event: a message of the user's, and the session works.
+  await plug('test.agent', 'event', { session: s.id, event: { kind: 'message', role: 'user', text: 'typed over there' } });
+  assert.equal(talk().at(-1)!.role, 'user');
+  assert.equal(worker().state, 'working');
+  await plug('test.agent', 'event', { session: s.id, event: { kind: 'idle' } });
+  await idle();
+  step("5. the page's terminal: its own program, or the conversation");
+
+  // ---------- 6. cleaned up and opened again ----------
   await tasks.teardown(t.id, { force: true });
   assert.equal(tasks.getTask(t.id)!.state, 'archived');
   assert.ok(!agentPid(), 'cleaning up ends the agent');
@@ -366,7 +411,7 @@ exit $code
   await runRetention(Date.now() + 4000 * 86400_000);
   assert.equal(talk()[0]!.text, 'hello there', 'its conversation stays, however long ago it was');
   assert.equal(keptFor(t.id)?.count, 1, 'and is written out as a file');
-  step('5. cleaned up, opened again, kept for good');
+  step('6. cleaned up, opened again, kept for good');
   console.log('executors: all passed');
 } finally {
   await ext.stopExtensions();

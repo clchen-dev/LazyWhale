@@ -17,6 +17,8 @@ import { config } from './config.ts';
 import { setHandsOn as markInUse } from './core/slots.ts';
 import { db, kv } from './db.ts';
 import { broadcast, onChanged, subscribe, changed } from './bus.ts';
+import { agentSession, agentTerminal } from './agentTerminal.ts';
+import type { Screen } from './core/talkTerminal.ts';
 import { clearAskHolds } from './core/askAi.ts';
 import { claudeOptions, modelInfo, saveModel, supported } from './core/sessionModel.ts';
 import { agentCheck, executorUsage, listExecutors } from './core/executors.ts';
@@ -306,10 +308,10 @@ app.register(async (f) => {
     let target = String(q.target ?? '');
     const size = termSize(q.cols, q.rows);
     const early: string[] = [];
-    let term: pty.IPty | null = null;
+    let term: Screen | null = null;
     // In use (core/slots.ts): the page says every few seconds that it shows this terminal and how long ago you last
     // touched the page. A terminal on show that nobody touched for `handsOnSlotMin` no longer counts.
-    let used: string | null = null;
+    let used: string | null = agentSession(target);
     const seen = (quietMs: number) => {
       const id = used ?? (used = sessions.sessionIdForTarget(target));
       if (id) markInUse(id, quietMs < config.limits.handsOnSlotMin * 60_000);
@@ -326,6 +328,15 @@ app.register(async (f) => {
         else if (m.type === 'resize' && m.cols && m.rows) { Object.assign(size, termSize(m.cols, m.rows, size)); term?.resize(size.cols, size.rows); }
       } catch { /* ignore malformed frames */ }
     });
+    if (used) {
+      const s = await agentTerminal({ session: used, size: () => size, out: (d) => { if (socket.readyState === 1) socket.send(d); }, ended: () => { if (socket.readyState === 1) socket.close(); }, over: () => closed });
+      if (closed) { s?.kill(); return; }
+      if (!s) { socket.send(tr('index.noSuchTerminal', { target })); socket.close(); return; }
+      term = s;
+      s.resize(size.cols, size.rows);
+      for (const d of early.splice(0)) s.write(d);
+      return;
+    }
     // A sleeping session's window is gone until it wakes: wake it here and attach once it is back.
     if (/^[\w-]+:[\w-]+$/.test(target) && !(await hasTarget(target))) {
       const id = sessions.sessionIdForTarget(target);
@@ -339,11 +350,11 @@ app.register(async (f) => {
     if (closed) return;
     const [sess, win] = target.split(':');
     const view = `view-${randomBytes(4).toString('hex')}`;
-    term = pty.spawn('tmux', viewArgs(sess!, win!, view), {
+    const t = pty.spawn('tmux', viewArgs(sess!, win!, view), {
       name: 'xterm-256color', cols: size.cols, rows: size.rows, cwd: config.home,
       env: childEnv({ TERM: 'xterm-256color', LANG: process.env.LANG ?? 'en_US.UTF-8' }) as Record<string, string>,
     });
-    const t = term;
+    term = t;
     for (const d of early.splice(0)) t.write(d);
     t.onData((d) => { if (socket.readyState === 1) socket.send(d); });
     t.onExit(() => { if (socket.readyState === 1) socket.close(); });

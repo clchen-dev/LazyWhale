@@ -4,7 +4,7 @@ import { mkdirSync, realpathSync, rmSync, existsSync, readdirSync, readFileSync,
 import { userInfo } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import type { ExecutorInfo, ExecutorUsage, SessionActivity, SessionMessage } from '@ws/shared';
-import type { AgentAnswer, AgentApp, AgentQuestion, Executor, ExecutorCheck, ExecutorSignIn, GateAnswer, GateCall, LaunchSpec, SessionRef, SessionSpec } from '@lazywhale/plugin-sdk';
+import type { AgentAnswer, AgentApp, AgentQuestion, Executor, ExecutorCheck, ExecutorSignIn, GateAnswer, GateCall, LaunchSpec, SessionRef, SessionSpec, TerminalProgram } from '@lazywhale/plugin-sdk';
 import { broadcast } from '../bus.ts';
 import { config, ME } from '../config.ts';
 import { db, now } from '../db.ts';
@@ -31,7 +31,7 @@ export const CLAUDE = 'claude';
 // ----- which there are -----
 
 /** What core/extensions.ts gives: the executors of the plugins that are on, and a way to call one. */
-export interface Provided { id: string; title: string; plugin: string; /** LazyWhale runs it in its own sandbox (core/box.ts) and gives it a model API, unless it has `hosts`. */ box?: boolean; /** It has a sign-in of its own and reaches these. */ hosts?: string[] }
+export interface Provided { id: string; title: string; plugin: string; /** Its own program can be shown in the page's terminal. */ terminal?: boolean; /** LazyWhale runs it in its own sandbox (core/box.ts) and gives it a model API, unless it has `hosts`. */ box?: boolean; /** It has a sign-in of its own and reaches these. */ hosts?: string[] }
 type Agent = Required<Executor>;
 type Args<M extends keyof Agent> = M extends 'ask' ? [string, AgentQuestion] : Parameters<Agent[M]>;
 type Call = <M extends keyof Agent>(e: Provided, method: M, args: Args<M>, signal?: AbortSignal, ms?: number) => ReturnType<Agent[M]>;
@@ -80,6 +80,19 @@ export const agentSignOut = async (id: string): Promise<void> => { await call(id
 export const agentAsk = async (id: string, q: AgentQuestion, signal?: AbortSignal): Promise<AgentAnswer | null> => await call(id, 'ask', [madeHome(id), q], signal, q.timeoutMs + 15_000) ?? null;
 /** The apps the agent's account is connected to (borrowed.ts); null for an agent without such a list. Throws as above. */
 export const agentApps = async (id: string): Promise<AgentApp[] | null> => await call(id, 'apps', [madeHome(id)], undefined, 60_000) ?? null;
+/**
+ * The agent's own program, on the session that runs (agentTerminal.ts); null for an agent that has none. `wake` is called
+ * first, and only for one that has.
+ */
+export async function terminalOf(r: ExecRow, wake: () => Promise<void>): Promise<TerminalProgram | null> {
+  if (!provided(r.executor)?.terminal) return null;
+  await wake();
+  const t = await call(r.executor, 'terminal', [refOf(r)]) ?? null;
+  if (!t) return null;
+  if (typeof t.command !== 'string' || !isAbsolute(t.command) || !Array.isArray(t.args) || (t.cwd !== undefined && !isAbsolute(t.cwd))) throw new Error(`${r.executor}: terminal gave no command`);
+  for (const k of Object.keys(t.env ?? {})) if (!/^[A-Za-z_]\w*$/.test(k)) throw new Error(`${r.executor}: ${k} is not a variable name`);
+  return { command: t.command, args: t.args.map(String), env: t.env, cwd: t.cwd };
+}
 /** The agents of the plugins that are on, without asking them anything. */
 export const otherAgents = (): { id: string; title: string }[] => source.list().map(({ id, title }) => ({ id, title }));
 /** A name a task can be made with: Claude, or an executor of a plugin that is on. */

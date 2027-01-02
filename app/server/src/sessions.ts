@@ -1199,6 +1199,15 @@ async function deliver(row: Row, text: string, extra?: string) {
   }
 }
 
+/** Words typed in the agent's own program (agentTerminal.ts). They are with the agent already: what a message from the page does before it is sent is done now. */
+async function typedThere(row: Row, text: string) {
+  addMessage(row.id, 'user', withoutBrief(text));
+  const h = await onHook('UserPromptSubmit', { session_id: row.id, prompt: text }) as { decision?: string; reason?: string };
+  if (h.decision !== 'block') return;
+  addMessage(row.id, 'note', String(h.reason));
+  await interruptIt(row);
+}
+
 /** What a plugin says happened in one of its sessions, in the terms of Claude Code's hooks, so cards and replies work the same. */
 export async function onExecutorEvent(id: string, e: SessionEvent): Promise<void> {
   const row = getRow(id);
@@ -1209,6 +1218,7 @@ export async function onExecutorEvent(id: string, e: SessionEvent): Promise<void
       if (row.state !== 'working' && row.state !== 'stopped') update(id, { state: 'working' });
       return;
     case 'message':
+      if (e.role === 'user') return typedThere(row, String(e.text));
       if (!['assistant', 'tool', 'note'].includes(e.role)) throw new Error(`unknown role ${String(e.role)}`);
       addMessage(id, e.role, e.role === 'assistant' ? String(e.text) : String(e.text).slice(0, 400));
       return;

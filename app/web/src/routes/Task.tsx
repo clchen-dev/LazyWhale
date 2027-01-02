@@ -35,7 +35,7 @@ type Tab = (typeof TABS)[number][0];
 /** The terminal is the one large part: it loads with the first one shown, never on a phone's page. */
 const XTerm = lazy(() => import('../components/XTerm').then((m) => ({ default: m.XTerm })));
 
-/** The agent a task runs on, when it is not Claude: such a task has a conversation instead of a terminal. */
+/** The agent a task runs on, when it is not Claude. */
 export function useAgent(executor: string | undefined): string | null {
   const other = !!executor && executor !== 'claude';
   const { data } = useExecutors(other);
@@ -494,6 +494,7 @@ function Resources({ d }: { d: TaskDetail }) {
 /** `tools`: the slot at the right end of the header, where the terminal's mic goes. */
 function Term({ d, tools }: { d: TaskDetail; tools: HTMLElement | null }) {
   const s = d.sessions.filter((x) => x.role === 'worker').at(-1);
+  const agent = useAgent(d.task.executor);
   const term = useRef<TermApi | null>(null);
   const pane = useRef<HTMLDivElement>(null);
   // Speech goes in as a paste at the session's prompt; the user reads it there and presses Enter to send. While the
@@ -514,7 +515,7 @@ function Term({ d, tools }: { d: TaskDetail; tools: HTMLElement | null }) {
   return (
     <div className="pane term-pane" ref={pane} style={{ background: theme.background, ['--term-line' as string]: theme.selectionBackground }}>
       {d.task.blank && <BlankHint here />}
-      <Suspense fallback={null}><XTerm target={s.target} label={d.task.id} onApi={(a) => { term.current = a; }}>
+      <Suspense fallback={null}><XTerm target={agent ? `agent:${s.id}` : s.target} label={d.task.id} onApi={(a) => { term.current = a; }}>
         <VoicePanel c={voice} overlay hint={tr('task.clickTheTextTo')} />
       </XTerm></Suspense>
       {tools && createPortal(<VoiceButton c={voice} />, tools)}
@@ -547,14 +548,14 @@ export function TaskPage() {
   const [talkAs, setTalkAs] = useState<'chat' | 'term'>(() => { try { return localStorage.getItem('lazywhale.talkAs') === 'term' ? 'term' : 'chat'; } catch { return 'chat'; } });
   const showAs = (v: 'chat' | 'term') => { setTalkAs(v); setTab('term'); try { localStorage.setItem('lazywhale.talkAs', v); } catch { /* private window */ } };
   if (!d) return <main className="main"><p className="empty-note">{error ? errorText(error) : tr('common.loading')}</p></main>;
-  const chat = !!agent || talkAs === 'chat';
+  const chat = talkAs === 'chat';
   const pendingActions = d.actions.filter((a) => a.state === 'pending').length;
   return (
     <>
       <main className="main task wide" aria-label={tr('task.task', { id })}>
         <Header d={d} right={<>
           <span className="tab-slot" ref={setTools} />
-          {tab === 'term' && !agent && (
+          {tab === 'term' && (
             <span className="seg" role="group" aria-label={tr('task.showAs')}>
               <button type="button" aria-pressed={talkAs === 'chat'} onClick={() => showAs('chat')}>{tr('task.chat')}</button>
               <button type="button" aria-pressed={talkAs === 'term'} onClick={() => showAs('term')}>{tr('common.terminal')}</button>

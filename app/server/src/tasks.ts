@@ -177,7 +177,7 @@ function toSummary(r: Row, queue: QueueItem[], sessions: ReturnType<typeof listS
     ...((rel) => (rel.length ? { related: rel } : {}))(relatedOf(r.id)),
     ...(queuedSessions().length ? ((n) => (n ? { queuedMessages: n } : {}))(sessions.filter((s) => s.task === r.id).reduce((n, s) => n + queuedFor(s.id).length, 0)) : {}),
     blank: isBlank(r) && LIVE_STATES.includes(r.state), executor: runs,
-    // Another executor's window shows only its log: there is nothing to attach to.
+    // Another executor's window shows only its log: there is nothing to attach to (the page's terminal: agentTerminal.ts).
     attach: runs === CLAUDE && (LIVE_STATES.includes(r.state) || (r.state === 'blocked' && !neverStarted(r))) ? attachCommand(r.id) : null,
   };
 }
