@@ -33,6 +33,10 @@ by importing each other. A plugin can be turned off, and the rest keeps working.
 
 Settings → Plugins shows each one, whether it runs, what it offers, and how to turn it off.
 
+Settings → All plugins → **Find plugins on GitHub** searches the plugins on the main branch of LazyWhale's repository by
+name, description, tag (`keywords` in the plugin's `package.json`) and kind, and shows what each may do and its source at
+that commit. It only finds: plugins come with LazyWhale's updates, and a separate install does not exist yet.
+
 ## The bus
 
 `app/server/src/core/bus.ts` has two kinds of message:

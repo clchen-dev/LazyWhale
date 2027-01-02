@@ -1202,6 +1202,19 @@ export interface PluginInfo {
   hosted?: { version: string; builtIn: boolean; /** The group it runs in. */ process: string; pid: number | null; /** The last exception it did not catch; it goes on. */ lastError: string | null; permissions: string[] };
 }
 
+/** A plugin on the main branch of LazyWhale's repository, as its manifest describes it (app/server/src/core/pluginCatalog.ts). */
+export interface CatalogPlugin {
+  id: string; name: Text; description: Text; version: string; tags: string[];
+  kinds: ('agent' | 'connector' | 'tools')[];
+  permissions: string[];
+  /** This LazyWhale could run it. */
+  fits: boolean;
+  /** Its folder on GitHub, at the commit the list is from. */
+  url: string;
+}
+/** `at`: when GitHub last said that `commit` is the newest. `problem`: why it could not be asked now; the list is the last one. */
+export interface PluginCatalog { repo: string; commit: string | null; committedAt: string | null; at: string | null; plugins: CatalogPlugin[]; problem: 'offline' | 'limit' | 'answer' | null }
+
 /** What a plugin in the extension host did in the last `days`, and what runs for it now (app/server/src/core/pluginUsage.ts). */
 export interface PluginUsage {
   days: number; calls: number; failed: number; avgMs: number;

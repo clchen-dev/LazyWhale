@@ -168,6 +168,23 @@ function withTexts(m: Manifest, languages: Record<string, LanguageFile>): { mani
   return { manifest: go(m) as Manifest, missing };
 }
 
+/** The words a plugin is found by: npm's `keywords` in its package.json. */
+const tagsOf = (k: unknown) => (Array.isArray(k) ? [...new Set(k.filter((x): x is string => typeof x === 'string' && /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,29}$/u.test(x)))].slice(0, 12) : []);
+/** A plugin whose files are somewhere else (the search on GitHub): its package.json and languages, checked as `discover` does, apart from its code. Null when it is not a plugin. */
+export function checkPackage(pkg: unknown, languages: Record<string, LanguageFile>): { manifest: Manifest; version: string; tags: string[]; problem: string | null } | null {
+  const p = pkg as { version?: unknown; keywords?: unknown; engines?: { lazywhale?: string }; lazywhale?: Manifest } | null, raw = p?.lazywhale;
+  if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !/^[a-z0-9-]+\.[a-z0-9-]+$/.test(raw.id)) return null;
+  const { manifest, missing } = withTexts(raw, languages);
+  let problem = missing ? `the text %${missing}% is not in languages/en.json` : null;
+  // Written by somebody else, maybe for a later version: what does not have the expected shape must not stop the list.
+  try { problem ??= checkManifest(manifest, p!.engines?.lazywhale); } catch (e) { problem = (e as Error).message; }
+  const c = manifest.contributes;
+  const clean: Manifest = { id: raw.id, displayName: isText(manifest.displayName) ? manifest.displayName : { en: raw.id }, description: isText(manifest.description) ? manifest.description : { en: '' },
+    permissions: Array.isArray(manifest.permissions) ? manifest.permissions.filter((x) => typeof x === 'string') : [],
+    contributes: Object.fromEntries((['executors', 'connectors', 'tools'] as const).filter((k) => Array.isArray(c?.[k])).map((k) => [k, c![k]])) };
+  return { manifest: clean, version: typeof p!.version === 'string' ? p!.version.slice(0, 40) : '0.0.0', tags: tagsOf(p!.keywords), problem };
+}
+
 function readOne(dir: string, builtIn: boolean, more: Record<string, LanguageFile>): Found | null {
   const file = join(dir, 'package.json');
   if (!existsSync(file)) return null;

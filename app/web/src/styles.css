@@ -1108,6 +1108,11 @@ label.past-row { cursor: pointer; }
 .past-new { display: flex; align-items: center; gap: 12px; margin: 4px 0; font-size: 12.5px; color: var(--dim); }
 .past-new::before, .past-new::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
 .set-in { width: 220px; max-width: 100%; }
+.plug-search { padding: 14px 0; }
+.plug-search p { margin: 8px 0 0; }
+p.plug-search { margin: 0; border-top: 1px solid var(--line); }
+.plug-tag { margin: 6px 6px 0 0; border: 0; font-family: inherit; cursor: pointer; }
+.plug-tag:hover { color: var(--fg); }
 .set-h { font-size: 20px; font-weight: 700; letter-spacing: -.01em; line-height: 1.3; }
 .set-intro { margin: 2px 0 0; font-size: 13px; color: var(--dim); }
 .set-row { display: flex; gap: 24px; align-items: flex-start; justify-content: space-between; padding: 14px 0; border-top: 1px solid var(--line); }

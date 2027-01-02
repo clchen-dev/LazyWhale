@@ -69,6 +69,7 @@ import { mcpRoutes } from './mcpRoutes.ts';
 import './core/noOutward.ts';
 import { modelPort, startModelPort } from './core/modelPort.ts';
 import { pluginRoutes } from './core/pluginRoutes.ts';
+import { pluginCatalog } from './core/pluginCatalog.ts';
 import { loadExtensions, pageOn, pluginTools, pluginUsage, restartExtensions, setPluginOn, setPluginSettings, startExtensions, stopExtensions } from './core/extensions.ts';
 import { sourceKeyOf } from './sourceKey.ts';
 import { SETTLE_MS, cardsNow, desktopNotify, noteShown, noteVia, pageCanNotify, pageGone, testNotify } from './notify.ts';
@@ -144,6 +145,8 @@ onChanged((what) => {
 app.get('/api/snapshot', async (_req, reply) => reply.type('application/json; charset=utf-8').send(snapshotJson()));
 // The plugins and what each offers (Settings → About → Plugins).
 app.get('/api/plugins', async () => pluginList());
+// Those on GitHub, for the search. A POST: it asks GitHub, so only the page may start it.
+app.post('/api/plugins/catalog', async (req) => pluginCatalog(body(req).again === true));
 // The log of one module or plugin, or of all (core/log.ts).
 app.get('/api/logs', async (req) => { const q = req.query as { from?: string; problems?: string }; return readLogs({ from: q.from || undefined, problems: q.problems === '1' }); });
 // The plugins' tools, for the MCP tools (mcp-stdio.ts asks once at start).

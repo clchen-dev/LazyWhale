@@ -48,6 +48,7 @@ LazyWhale/
   "version": "1.0.0",
   "type": "module",
   "main": "src/index.ts",
+  "keywords": ["automation", "schedule"],
   "engines": { "lazywhale": "^0.1.0" },
   "lazywhale": {
     "id": "lazywhale.cron",
@@ -66,6 +67,8 @@ LazyWhale/
 ```
 
 id 形如 `<发布者>.<名字>`。工具名、卡片类型重复时，后加载的插件报错停用，不会静默覆盖。没写 `onStartup` 的插件在第一次被调用时才启动。
+
+`keywords` 是插件的标签（最多 12 个，每个不超过 30 个字符），设置 → 全部插件里的 GitHub 搜索按它、名称、描述和类型查找。
 
 插件自己的设置写在 `contributes.settings`（SDK 0.1.2 起），每项有 `key`、`type`（`boolean`、`number`、`text`、`choice`）、`default`、`title`，可加 `description`。设置页按它画出控件，插件不用写页面代码；插件里用 `ctx.settings` 读，改动立即生效。
 

@@ -4,7 +4,7 @@ import { browserKey, checkBrowser, notAllowed, openSocket } from './lib/browser'
 import { useEffect } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 
-import type { AllowedBrowser, GuideState, GuideWork, ApiBalance, ApiDraft, ApiModels, ModelApi, ModelApis, PastTalk, PastTalkPage, AddedServer, LocalTool, ToolDraft, ToolSignIn, ToolSignInState, ToolKey, AppConnection, WatchId, WatchItem, ConnectionTest, AutoRulesView, CronView, CronOverlap, Conversation, Signal, DoctorReport, SlotStatus, LogLine, PluginInfo, PluginUsage, PetsView, PhoneAccessState, PhonePush, TalkExportState, UiThemesView, DailyStatusView, DailyStatusIndexDay, DictEntry, VoiceHeard, VoiceRecording, VoiceStatus, VoiceTarget, DictStatus, NoteStatus, NoteTest, UpdateNotes, MemoryNote, MemoryView, SyncResult, WatchHealth, ActionItem, ServerEvent, FeedbackHow, SessionActivity, SessionMessage, SessionSummary, Snapshot, TaskDetail, TaskSummary, Freshness, SearchHit, TaskLinks } from '@ws/shared';
+import type { PluginCatalog, AllowedBrowser, GuideState, GuideWork, ApiBalance, ApiDraft, ApiModels, ModelApi, ModelApis, PastTalk, PastTalkPage, AddedServer, LocalTool, ToolDraft, ToolSignIn, ToolSignInState, ToolKey, AppConnection, WatchId, WatchItem, ConnectionTest, AutoRulesView, CronView, CronOverlap, Conversation, Signal, DoctorReport, SlotStatus, LogLine, PluginInfo, PluginUsage, PetsView, PhoneAccessState, PhonePush, TalkExportState, UiThemesView, DailyStatusView, DailyStatusIndexDay, DictEntry, VoiceHeard, VoiceRecording, VoiceStatus, VoiceTarget, DictStatus, NoteStatus, NoteTest, UpdateNotes, MemoryNote, MemoryView, SyncResult, WatchHealth, ActionItem, ServerEvent, FeedbackHow, SessionActivity, SessionMessage, SessionSummary, Snapshot, TaskDetail, TaskSummary, Freshness, SearchHit, TaskLinks } from '@ws/shared';
 import type { Leaving } from '@ws/shared';
 import { keepHidden, qk, setConnection, setLeaving, setOlder } from './store';
 import { isNewer } from './lib/newer';
@@ -264,6 +264,7 @@ export const api = {
   accountsDo: (what: 'check' | 'sign-in' | 'sign-in/code' | 'sign-in/cancel' | 'continue' | `${string}/remove` | `${string}/primary` | `${string}/tasks` | `${string}/ack`, body?: unknown) => postJSON<import('@ws/shared').AccountsState>(`api/accounts/${what}`, body),
   about: () => getJSON<About>('api/version'),
   plugins: () => getJSON<PluginInfo[]>('api/plugins'),
+  pluginCatalog: (again = false) => postJSON<PluginCatalog>('api/plugins/catalog', { again }),
   /** The newest lines of the log, of one plugin or of all; `problems`: only warnings and errors. */
   pluginUsage: (id: string) => getJSON<PluginUsage>(`api/plugins/${enc(id)}/usage`),
   logs: (from: string | undefined, problems: boolean) => getJSON<LogLine[]>(`api/logs?${new URLSearchParams({ ...(from && { from }), ...(problems && { problems: '1' }) })}`),

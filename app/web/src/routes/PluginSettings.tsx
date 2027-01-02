@@ -14,6 +14,7 @@ import { Row, Switch, Value } from '../components/SettingsRow';
 import { AgentUsage } from '../components/AgentUsage';
 import { PluginUsageList } from '../components/PluginUsageList';
 import { Logs } from '../components/Logs';
+import { PluginSearch } from '../components/PluginSearch';
 import { composing } from '../lib/composing';
 
 /** Plugins whose page has more than their manifest's settings (Settings.tsx BODY). */
@@ -61,7 +62,7 @@ const needs = (p: PluginInfo) => (p.on && p.state === 'running' ? p.needs : null
 
 /** `tools`: the parts of LazyWhale that stand among the plugins; `place`: the order of both (Settings.tsx). */
 export function Plugins({ tools, place }: { place: (id: string) => number; tools: { id: string; name: string; intro: string; Flip?: () => ReactNode }[] }) {
-  const list = usePlugins()?.filter((p) => !elsewhere(p));
+  const all = usePlugins(), list = all?.filter((p) => !elsewhere(p));
   if (!list) return <p className="dim small">{tr('common.loading2')}</p>;
   type Line = { id: string; name: string; hint: ReactNode; open: string; flip: ReactNode; flips: boolean };
   const lines: Line[] = [
@@ -91,6 +92,7 @@ export function Plugins({ tools, place }: { place: (id: string) => number; tools
     <>
       {group(tr('common.alwaysOn'), lines.filter((l) => !l.flips))}
       {group(tr('pluginSettings.onOrOffAs'), lines.filter((l) => l.flips))}
+      <PluginSearch have={all ?? []} />
     </>
   );
 }

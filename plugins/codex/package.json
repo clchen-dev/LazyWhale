@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "keywords": ["codex", "openai", "chatgpt"],
   "main": "src/index.ts",
   "engines": {
     "lazywhale": "^0.1.11"

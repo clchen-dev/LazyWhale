@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "keywords": ["voice", "speech"],
   "main": "src/index.ts",
   "engines": {
     "lazywhale": "^0.1.7"
