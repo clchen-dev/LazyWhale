@@ -105,7 +105,11 @@ function Header({ d, right }: { d: TaskDetail; right: React.ReactNode }) {
         {(t.state === 'ready' || t.state === 'proposed') && <button className="btn on sm" type="button" onClick={() => void act(api.startNow(t.id), tr('task.startingNow'))}>{tr('common.startNow')}</button>}
         {t.state === 'archived' && <button className="btn sm you" type="button" title={tr('task.theSameTaskGoes')} onClick={() => void act(api.reopenTask(t.id), tr('task.reopenedMakingItsWorktree'))}>{tr('task.reopen')}</button>}
         {live && !t.resident && <button className="btn sm" type="button" onClick={() => void act(api.doneTask(t.id), t.pinned ? tr('task.markedDonePinnedSo') : tr('task.markedDoneCleanupFollows'))}>{tr('common.done2')}</button>}
-        {t.state === 'blocked' && <button className="btn bad sm" type="button" onClick={async () => { if (await confirmed(tr('task.discardUnsavedWorkAnd'), { yes: tr('task.discardAndCleanUp'), bad: true })) void act(api.teardown(t.id, true), tr('task.cleaningUp')); }}>{tr('task.discardAndCleanUp')}</button>}
+        {t.state === 'blocked' && !t.closedAt && <>
+          <button className="btn on sm" type="button" onClick={() => void act(api.resolve(`teardown:${t.id}`, { optionId: 'retry' }), tr('task.startingNow'))}>{tr('common.tryAgain')}</button>
+          <button className="btn sm" type="button" onClick={drop}>{tr('task.dropTask')}</button>
+        </>}
+        {t.state === 'blocked' && t.closedAt && <button className="btn bad sm" type="button" onClick={async () => { if (await confirmed(tr('task.discardUnsavedWorkAnd'), { yes: tr('task.discardAndCleanUp'), bad: true })) void act(api.teardown(t.id, true), tr('task.cleaningUp')); }}>{tr('task.discardAndCleanUp')}</button>}
         {(live || ['proposed', 'done', 'dropped'].includes(t.state)) && (
           <details className="more">
             <summary className="btn quiet sm" aria-label={tr('task.more')}>⋯</summary>

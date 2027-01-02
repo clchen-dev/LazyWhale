@@ -170,7 +170,8 @@ Some classes go out without a card (own branches, Loki reads). What else goes ou
 
 **5. A task ends.** `report_done` (with `left` when work remains, which keeps it open and sets a follow-up) → `done`
 → after a grace period `teardownDue()` releases what the ledger holds, in order (process, window, worktree, branch).
-Unpushed work blocks the teardown and asks first.
+Unpushed work blocks the teardown and asks first. A task that never started (`neverStarted` in `tasks.ts`: blocked and not
+closed) has no such work: its card offers Try again and Drop, and a message to it starts it again. Test: `notstarted`.
 
 **6. Signals.** At start and once a day the watchers plugin checks the claude.ai connectors the sources read through
 (`signals/connectors.ts`); a look through a missing one fails at once with what to do. The watch hub

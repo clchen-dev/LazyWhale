@@ -92,6 +92,22 @@ function latestNext(task: string): TaskSummary['next'] {
 }
 const lastNote = (task: string) => (db.prepare("SELECT title FROM events WHERE task = ? AND kind IN ('progress','state','action') ORDER BY id DESC LIMIT 1").get(task) as { title: string } | undefined)?.title ?? null;
 
+/** Its start failed, so it has done nothing yet: no end time, unlike a task whose cleanup stopped on something (teardown). */
+const neverStarted = (r: Pick<Row, 'state' | 'closed_at'>) => r.state === 'blocked' && !r.closed_at;
+function startFailed(id: string, e: unknown) {
+  const message = String((e as Error)?.message ?? e), why = tr('tasks.startFailed', { message });
+  kv.set(`blockers.${id}`, [why]); kv.set(`inUse.${id}`, false);
+  setState(id, 'blocked', { summary: why, closed_at: null });
+  taskEvent(id, 'state', tr('tasks.startFailed2'), message);
+}
+/** A task whose start failed is queued again, on what is in use now: the other agent may be why the user tries again. */
+function queueAgain(id: string) {
+  const executor = executorNow();
+  if (!db.prepare("UPDATE tasks SET state = 'ready', summary = NULL, executor = ? WHERE id = ? AND state = 'blocked' AND closed_at IS NULL").run(executor, id).changes) return;
+  kv.set(`blockers.${id}`, []);
+  taskEvent(id, 'state', tr('tasks.youHadItTryAgain'), null);
+}
+
 // ---------- the queue: everything that waits for you ----------
 
 export function buildQueue(): QueueItem[] {
@@ -99,7 +115,13 @@ export function buildQueue(): QueueItem[] {
   // Sleeping tasks that wait on you with no card of their own, and the list of the ones long asleep (follow.ts).
   items.push(...yoursQueue(items));
   for (const r of db.prepare("SELECT * FROM tasks WHERE state IN ('blocked','proposed') AND observing = 0 ORDER BY n").all() as Row[]) {
-    if (r.state === 'blocked' && kv.get<boolean>(`inUse.${r.id}`)) {
+    if (neverStarted(r)) {
+      items.push({
+        id: `teardown:${r.id}`, kind: 'teardown', urgency: 2, task: r.id, title: tr('tasks.didNotStart', { id: r.id }),
+        body: (kv.get<string[]>(`blockers.${r.id}`) ?? []).join('\n'), source: 'LazyWhale', createdAt: r.updated_at, meta: { notStarted: true },
+        options: [{ id: 'retry', label: tr('common.tryAgain'), recommended: true }, { id: 'drop', label: tr('task.dropTask') }],
+      });
+    } else if (r.state === 'blocked' && kv.get<boolean>(`inUse.${r.id}`)) {
       items.push({
         id: `teardown:${r.id}`, kind: 'teardown', urgency: 3, task: r.id, title: tr('tasks.endedButYouHaveItOpen', { id: r.id }),
         body: `${(kv.get<string[]>(`blockers.${r.id}`) ?? []).join('\n')}\n\n${tr('tasks.closeThemAndItGoesOn')}`, source: 'LazyWhale', createdAt: r.updated_at,
@@ -156,7 +178,7 @@ function toSummary(r: Row, queue: QueueItem[], sessions: ReturnType<typeof listS
     ...(queuedSessions().length ? ((n) => (n ? { queuedMessages: n } : {}))(sessions.filter((s) => s.task === r.id).reduce((n, s) => n + queuedFor(s.id).length, 0)) : {}),
     blank: isBlank(r) && LIVE_STATES.includes(r.state), executor: runs,
     // Another executor's window shows only its log: there is nothing to attach to.
-    attach: runs === CLAUDE && (LIVE_STATES.includes(r.state) || r.state === 'blocked') ? attachCommand(r.id) : null,
+    attach: runs === CLAUDE && (LIVE_STATES.includes(r.state) || (r.state === 'blocked' && !neverStarted(r))) ? attachCommand(r.id) : null,
   };
 }
 
@@ -415,11 +437,7 @@ export async function createBlankTask(on?: string): Promise<TaskSummary> {
     { next: tr('tasks.giveTheFirstInstruction'), owner: 'you' });
   startingIds.add(id);
   void startTaskSession(id, getRow(id)!)
-    .catch((e) => {
-      setState(id, 'blocked', { summary: tr('tasks.startFailed', { message: (e as Error).message }) });
-      kv.set(`blockers.${id}`, [tr('tasks.startFailed', { message: (e as Error).message })]);
-      taskEvent(id, 'state', tr('tasks.startFailed2'), String((e as Error).message));
-    })
+    .catch((e) => startFailed(id, e))
     .finally(() => { startingIds.delete(id); changed('tasks'); });
   changed('tasks');
   return getTask(id)!;
@@ -613,11 +631,7 @@ export async function startReady() {
       const r = (db.prepare("SELECT * FROM tasks WHERE state = 'ready' ORDER BY n").all() as Row[]).sort((x, y) => rank(x) - rank(y) || x.n - y.n).find((x) => !fullTag(x, counts) && !pausedWhy(null, x.id));
       if (!r) break;
       editUpNext(r.id, 'remove');
-      await startTask(r.id).catch((e) => {
-        setState(r.id, 'blocked', { summary: tr('tasks.startFailed', { message: (e as Error).message }) });
-        kv.set(`blockers.${r.id}`, [tr('tasks.startFailed', { message: (e as Error).message })]);
-        taskEvent(r.id, 'state', tr('tasks.startFailed2'), String((e as Error).message));
-      });
+      await startTask(r.id).catch((e) => startFailed(r.id, e));
     }
   } finally { starting = false; }
 }
@@ -927,12 +941,18 @@ export async function sendToTask(id: string, text: string, opts: { fromWhale?: b
     return;
   }
   // Your words to a task opened with "+": the first one is its goal.
-  if (!opts.fromWhale) fillBlank(id, text);
+  const first = !opts.fromWhale && fillBlank(id, text), words = first ? text : `${ME} adds: ${text}`;
+  // Its start failed: your words start it again.
+  const again = neverStarted(r);
+  if (again) { queueAgain(id); Object.assign(r, getRow(id)); }
   if (r.state === 'proposed' || r.state === 'ready') {
     const full = fullTag(r), paused = pausedWhy(null, id);
-    if (!full && !paused) { await startTask(id, `${ME} adds: ${text}`); return; }
+    if (!full && !paused) {
+      try { await startTask(id, words); } catch (e) { if (again) startFailed(id, e); throw e; }
+      return;
+    }
     // Its tag is at the limit: keep the words with the task; it starts with them when a slot frees.
-    addToGoal(id, `\n${ME} adds: ${text}`, true);
+    if (!first) addToGoal(id, `\n${words}`, true);
     if (r.state === 'proposed') db.prepare("UPDATE tasks SET state = 'ready' WHERE id = ? AND state = 'proposed'").run(id);
     taskEvent(id, 'you', !full ? tr('tasks.queuedNoClaudeQuota') : tr('tasks.queuedAlreadyHasRunning', { tag: full.tag, limit: full.limit }), text);
     changed('tasks');
@@ -1163,7 +1183,7 @@ export async function teardown(id: string, opts: { force?: boolean } = {}) {
         const lines = blockers.map((b) => `${b.path.replace(config.home, '~')}: ${b.reason}`);
         kv.set(`blockers.${id}`, lines);
         kv.set(`inUse.${id}`, !unsaved.length);
-        setState(id, 'blocked', { teardown_at: null });
+        setState(id, 'blocked', { teardown_at: null, closed_at: r.closed_at ?? now() });
         taskEvent(id, 'state', unsaved.length ? tr('tasks.cleanupStoppedThereIs') : tr('tasks.cleanupWaitsForYourPrograms'), lines.join('\n'));
         return;
       }
@@ -1231,7 +1251,9 @@ export async function teardownDue() {
 export async function resolveTaskItem(itemId: string, optionId?: string, text?: string): Promise<boolean> {
   if (itemId.startsWith('teardown:')) {
     const id = itemId.slice('teardown:'.length);
-    if (optionId === 'force') await teardown(id, { force: true });
+    if (optionId === 'retry') { queueAgain(id); await startReady(); }
+    else if (optionId === 'drop') { const r = getRow(id); if (r && neverStarted(r)) dropTask(id); }
+    else if (optionId === 'force') await teardown(id, { force: true });
     else if (optionId === 'resume') {
       setState(id, 'running');
       const s = sessionsForTask(id).filter((x) => x.role === 'worker').pop();

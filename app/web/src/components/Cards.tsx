@@ -1002,7 +1002,7 @@ export function QueueCard({ item, action, showTask = true }: { item: QueueItem; 
     <article className={`card ${item.urgency === 1 ? 'you' : ''}`} aria-label={item.title}>
       <header className="card-h">
         {showTask && item.task && <TaskLink id={item.task} />}
-        <span className={`chip ${item.meta?.done === true ? 'ok' : ''}`}>{isParked(item) ? KIND_LABEL.question : item.meta?.done === true ? tr('common.done') : item.kind === 'answer' ? tr('cards.result') : KIND_LABEL[item.kind]}</span>
+        <span className={`chip ${item.meta?.done === true ? 'ok' : ''}`}>{isParked(item) ? KIND_LABEL.question : item.meta?.done === true ? tr('common.done') : item.kind === 'answer' ? tr('cards.result') : item.meta?.notStarted ? tr('cards.didNotStart') : KIND_LABEL[item.kind]}</span>
         <span className="title">{taskWords(item.title ?? '')}</span>
         <span className="grow" />
         <span className="dim small">{fmtAgo(item.createdAt, now)}</span>
