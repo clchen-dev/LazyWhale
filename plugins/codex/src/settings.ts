@@ -48,6 +48,12 @@ export async function settings(x: SessionSpec): Promise<string[]> {
   ];
 }
 
+/** For Codex's own screen (terminal.ts): it starts nothing beside showing the conversation, and asks no question before it does. */
+export const screenSettings = (home: string): string[] => [
+  `projects={${s(home)}={trust_level="untrusted"}}`, 'tui.resume_cwd="session"', 'tui.show_tooltips=false', 'mcp_servers={}',
+  'analytics.enabled=false', 'feedback.enabled=false', 'check_for_update_on_startup=false', ...OFF.map((f) => `features.${f}=false`),
+];
+
 /** What of it does not hold, from what Codex says it uses (config/read, experimentalFeature/list); null when all does. */
 export function loose(x: SessionSpec, read: Obj, features: unknown): string | null {
   const c = obj(read.config), servers = Object.keys(obj(c.mcp_servers)), sand = obj(c.sandbox_workspace_write);

@@ -19,6 +19,7 @@
   "manifest.displayName": "Codex",
   "noAnswerInTime": "Codex 没有及时回答。",
   "notConnectedToThis": "尚未连接这个 Codex。",
+  "notOnThisScreen": "这里不能改，请在懒鲸的任务页面上操作。",
   "notSignedInInTime": "10 分钟内没有完成登录，请再试一次。",
   "signInDidNotWork": "ChatGPT 那边没有完成登录，请再试一次。",
   "signInIsOver": "Codex 的登录已失效。请到“设置 → 模型”重新登录，再发一次这条消息。",

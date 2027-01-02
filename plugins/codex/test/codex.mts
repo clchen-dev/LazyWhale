@@ -10,6 +10,8 @@
  *    is refused; a push is held, its reason reaches the model, and only the approved one runs; typing into a shell that
  *    runs outside the sandbox waits; patches and tools go through the gate; the repo's own .codex folder changes nothing.
  *    A tool the user added (core/addedTools.ts) is offered, waits as a card, and runs once with the approved input.
+ * 3c. Codex's own screen (terminal.ts), the real one, for the page's terminal: it shows the conversation, what is typed
+ *    there is a message, a step still waits for LazyWhale's gate alone, and what goes round it is refused.
  * 4. The plugin killed: a step asked about meanwhile does not run, and is asked again when the plugin is back.
  * 5. Stop, a model that fails, sleep and wake with the same conversation, the process killed.
  *
@@ -20,6 +22,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
+import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -344,6 +347,73 @@ try {
   const less = await turn(names);
   assert.ok(less.includes('added__pages__') && !less.slice(less.lastIndexOf('mcp__lazywhale__add_evidence')).includes('added__later__'), 'taken away, it is gone');
   step('3b. a tool added while it runs is there at the next message');
+
+  // ---------- 3c. Codex's own screen ----------
+  const { passed, quietly, shown: forScreen } = await import('../src/terminal.ts');
+  {
+    const T = 'th', text = [{ type: 'text', text: 'hi' }];
+    assert.deepEqual(passed('turn/start', { threadId: T, input: text, clientUserMessageId: 'c', model: 'x', approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' }, cwd: '/' }, T), { params: { threadId: T, input: [{ type: 'text', text: 'hi', text_elements: [] }], clientUserMessageId: 'c' } });
+    assert.deepEqual(passed('thread/resume', { threadId: T, excludeTurns: true, approvalPolicy: 'never', sandbox: 'danger-full-access', config: {}, path: '/x' }, T), { params: { threadId: T, excludeTurns: true } });
+    for (const [m, p] of [['turn/start', { input: text, clientUserMessageId: 'c' }], ['turn/start', { threadId: 'other', input: text, clientUserMessageId: 'c' }], ['turn/start', { threadId: T, input: text }], ['turn/start', { threadId: T, input: [{ type: 'localImage', path: '/x' }], clientUserMessageId: 'c' }], ['constructor', { threadId: T }],
+      ...['thread/shellCommand', 'thread/approveGuardianDeniedAction', 'thread/settings/update', 'thread/start', 'thread/fork', 'thread/inject_items', 'thread/list', 'thread/delete', 'thread/goal/set', 'review/start', 'command/exec', 'fs/writeFile', 'fs/readFile', 'config/batchWrite', 'config/value/write', 'mcpServer/tool/call', 'account/logout', 'account/login/start', 'getAuthStatus'].map((x) => [x, { threadId: T }])] as [string, unknown][]) assert.equal(passed(m, p, T), null, m);
+    assert.deepEqual(quietly('thread/shellCommand', { threadId: T }, T), {});
+    assert.ok(!quietly('thread/shellCommand', { threadId: 'other' }, T) && !quietly('config/batchWrite', { edits: [{}] }, T) && !quietly('thread/start', { threadId: T }, T));
+    assert.ok(forScreen({ id: 1, result: {} }, T) && forScreen({ method: 'turn/started', params: { threadId: T } }, T) && forScreen({ method: 'account/updated', params: {} }, T));
+    for (const no of [{ id: 1, method: 'item/commandExecution/requestApproval', params: { threadId: T } }, { method: 'turn/started', params: { threadId: 'other' } }, { method: 'configWarning', params: {} }, { method: 'thread/started', params: { thread: { id: 'other' } } }]) assert.ok(!forScreen(no, T));
+  }
+  const { agentTerminal } = await import('../../../app/server/src/agentTerminal.ts');
+  // Drawn by the page's own terminal, which also answers what the program asks of it.
+  Object.assign(globalThis, { self: globalThis, window: globalThis });
+  const { Terminal } = createRequire(join(import.meta.dirname, '../../../app/package.json'))('@xterm/xterm') as typeof import('@xterm/xterm');
+  const drawn = new Terminal({ cols: 110, rows: 40, scrollback: 5000, allowProposedApi: true });
+  let closed = false;
+  const screen = (await agentTerminal({ session: s.id, size: () => ({ cols: 110, rows: 40 }), out: (d) => drawn.write(d), ended: () => { closed = true; }, over: () => false }))!;
+  drawn.onData((d) => screen.write(d));
+  const lines = () => { const b = drawn.buffer.active; return Array.from({ length: b.length }, (_x, i) => b.getLine(i)!.translateToString(true)).join('\n').trimEnd(); };
+  const enter = async (text: string) => { screen.write(text); await sleep(300); screen.write('\r'); };
+  const bottom = () => lines().split('\n').slice(-16).join('\n');
+  const clear = async () => { for (let i = 0; i < 4 && /esc (back|cancel|latest|close)/.test(bottom()); i++) { screen.write('\x1b'); await sleep(250); } screen.write('\x15'); await sleep(150); };
+  try {
+    await until('the conversation on it', () => /go on[\s\S]*done \d+[\s\S]*Ask Codex/.test(lines()));
+    const n3 = said();
+    await enter('typed on the screen of Codex');
+    await until('its answer', () => said() > n3);
+    await idle();
+    assert.equal(talk().filter((m) => m.role === 'user').at(-1)!.text, 'typed on the screen of Codex', 'it is a message on the page');
+    assert.match(seen(), /typed on the screen of Codex/);
+    await until('the answer on it', () => lines().includes(`done ${n}`));
+
+    // "Full access", chosen there, changes nothing: a step of a turn that was begun there is a card, and no question on the screen.
+    await enter('/permissions');
+    await until('its menu', () => /2\. Full Access/.test(bottom()), 10_000);
+    for (const k of ['\x1b[B', '\r']) { screen.write(k); await sleep(400); }
+    await clear();
+    git(wt, 'branch', 'feature-z');
+    const had3 = cards().length, n4 = said();
+    script = [push('feature-z')];
+    await enter('push it');
+    await until('the answer to the push', () => said() > n4);
+    await idle();
+    assert.ok(!onRemote('feature-z') && cards().length === had3 + 1, 'the push waits as a card');
+    assert.doesNotMatch(lines(), /Would you like|Yes, proceed/i, 'the screen is not asked');
+
+    // A command of its own, past the gate: Codex's "!".
+    const own = at('own.txt');
+    await enter(`!touch ${own}`);
+    await until('the refusal', () => lines().includes("on the task's page"), 10_000);
+    assert.ok(!existsSync(own), 'it did not run');
+    // Nor another conversation; and none of it ends the screen.
+    await enter('/new');
+    await until('the refusal of a new one', () => /start failed: This is changed/.test(lines()), 10_000);
+    script = [sh('sleep 60', { yield_time_ms: 30_000 })];
+    await enter('wait');
+    await until('the command', () => talk().at(-1)?.text === 'sleep 60');
+    screen.write('\x1b');
+    await idle();
+    assert.equal(closed, false);
+  } catch (e) { console.log(`its screen:\n${lines().slice(-3000)}`); throw e; } finally { screen.kill(); drawn.dispose(); }
+  assert.match(await turn(), /go on/, 'closed, the session goes on');
+  step("3c. Codex's own screen: the same conversation, the same gate");
 
   // ---------- 4. the plugin killed ----------
   const pid = status().pid!, late = at('late.txt');

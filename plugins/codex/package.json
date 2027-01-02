@@ -6,7 +6,7 @@
   "keywords": ["codex", "openai", "chatgpt"],
   "main": "src/index.ts",
   "engines": {
-    "lazywhale": "^0.1.11"
+    "lazywhale": "^0.1.16"
   },
   "dependencies": {
     "@lazywhale/plugin-sdk": "*",
@@ -28,6 +28,7 @@
           "id": "codex",
           "title": "Codex",
           "service": "https://chatgpt.com",
+          "terminal": true,
           "install": {
             "version": "0.180.0",
             "command": "npm install -g @openai/codex@0.180.0",

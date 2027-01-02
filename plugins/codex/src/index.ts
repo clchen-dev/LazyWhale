@@ -2,11 +2,12 @@ import { execFile } from 'node:child_process';
 import { accessSync, constants, mkdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
-import { definePlugin, type AgentAnswer, type AgentApp, type AgentQuestion, type ExecutorCheck, type ExecutorSignIn, type ExecutorUsage, type GateAnswer, type GateCall, type SessionEvent, type SessionRef, type SessionSpec } from '@lazywhale/plugin-sdk';
+import { definePlugin, type AgentAnswer, type AgentApp, type AgentQuestion, type ExecutorCheck, type ExecutorSignIn, type ExecutorUsage, type GateAnswer, type GateCall, type SessionEvent, type SessionRef, type SessionSpec, type TerminalProgram } from '@lazywhale/plugin-sdk';
 import { appsSettings, askSettings, question } from './question.ts';
 import { connect, obj, Rpc, type Obj } from './rpc.ts';
-import { loose, looseThread, settings, TESTED } from './settings.ts';
+import { loose, looseThread, screenSettings, settings, TESTED } from './settings.ts';
 import { commandStep, filesStep, plain, toolStep } from './steps.ts';
+import { screens, type Screens } from './terminal.ts';
 import { limitsOf, tokensOf } from './usage.ts';
 
 /*
@@ -41,6 +42,8 @@ interface Talk {
   allowed: Map<string, GateCall>; changes: Map<string, unknown>;
   /** One message at a time. */
   sending: Promise<unknown>;
+  /** Where Codex's own screen connects to, once the page asked for it (terminal.ts). */
+  screens?: Promise<Screens>;
 }
 
 const UNREAD = 'LazyWhale action gate: this step could not be read, so it was not let through.';
@@ -257,6 +260,8 @@ export default definePlugin({
         case 'turn/completed': turnEnded(id, t, obj(p.turn)); return;
         case 'error': if (p.willRetry) emit(id, { kind: 'working', text: String(obj(p.error).message ?? '') }); return;
         case 'item/started': {
+          // Typed on Codex's own screen: LazyWhale's own messages carry no id of a client.
+          if (item.type === 'userMessage' && item.clientId) { const text = (Array.isArray(item.content) ? item.content : []).map((c) => obj(c).text).filter((x) => typeof x === 'string').join('\n'); if (text.trim()) emit(id, { kind: 'message', role: 'user', text }); return; }
           const text = item.type === 'commandExecution' ? plain(String(item.command))
             : item.type === 'fileChange' ? (Array.isArray(item.changes) ? item.changes : []).map((c) => String(obj(c).path)).join('\n')
               : item.type === 'mcpToolCall' ? `${String(item.server)}.${String(item.tool)}` : null;
@@ -277,6 +282,19 @@ export default definePlugin({
       }
     }
 
+    const endScreens = (t: Talk) => { const all = t.screens; t.screens = undefined; void all?.then((x) => x.close(), () => undefined); };
+    /** Codex's own program on this conversation, in a folder of its own: it needs no login, and what is chosen in it changes no session. */
+    async function terminal(r: SessionRef): Promise<TerminalProgram | null> {
+      const t = talks.get(r.id), bin = findCodex(join(ctx.dataDir, 'bin'));
+      // Codex keeps no conversation before its first message: there is nothing to show.
+      if (!t || !bin || !t.memo.begun) return null;
+      t.screens ??= screens(r.socket.replace(/\.sock$/, '.term'), r.socket, t.memo.thread, () => ctx.tr('notOnThisScreen'));
+      const { socket } = await t.screens.catch((e) => { t.screens = undefined; throw e; });
+      const home = join(ctx.dataDir, 'terminal');
+      mkdirSync(home, { recursive: true, mode: 0o700 });
+      return { command: bin, args: ['resume', t.memo.thread, '--remote', `unix://${socket}`, ...screenSettings(home).flatMap((x) => ['-c', x])], env: { CODEX_HOME: home }, cwd: home };
+    }
+
     async function begin(s: SessionSpec): Promise<void> {
       // `t` is set once the conversation is known; what comes before that waits for it.
       const at: { t: Talk | null; gone: boolean } = { t: null, gone: false };
@@ -290,6 +308,7 @@ export default definePlugin({
         closed: () => {
           at.gone = true; ready();
           const { t } = at;
+          if (t) endScreens(t);
           if (!t || talks.get(s.id) !== t) return;
           talks.delete(s.id); t.memo.busy = false; t.save();
           emit(s.id, { kind: 'ended', text: ctx.tr('theCodexProcessStopped') });
@@ -316,7 +335,7 @@ export default definePlugin({
         // A turn override sticks to the thread, even across resume. Remember the original pair before changing it.
         if (!memo.base && typeof r.model === 'string') memo.base = { model: r.model, effort: typeof r.reasoningEffort === 'string' ? r.reasoningEffort : '' };
         if (at.gone) throw new Error(ctx.tr('connectionClosed'));
-        const t: Talk = { rpc, close: c.close, memo, save: () => saveMemo(s.id, memo), turn: null, last: '', allowed: new Map(), changes: new Map(), sending: Promise.resolve() };
+        const t: Talk = { rpc, close: () => { c.close(); endScreens(t); }, memo, save: () => saveMemo(s.id, memo), turn: null, last: '', allowed: new Map(), changes: new Map(), sending: Promise.resolve() };
         t.save();
         // What happened while nobody was connected: answers not passed on yet, and whether the turn still runs.
         const turns = (Array.isArray(thread.turns) ? thread.turns : []).map(obj);
@@ -364,7 +383,7 @@ export default definePlugin({
     }
 
     ctx.executors.provide('codex', {
-      check, usage, signIn, signOut, ask: answer, apps,
+      check, usage, signIn, signOut, ask: answer, apps, terminal,
       async launchSpec(s) {
         const command = findCodex(join(ctx.dataDir, 'bin'));
         if (!command) throw new Error(ctx.tr('codexIsNotInstalled'));
