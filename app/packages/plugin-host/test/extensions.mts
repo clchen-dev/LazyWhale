@@ -44,7 +44,7 @@ write('bad', `
   ctx.commands.handle('reject', () => { void Promise.reject(new Error('nobody waits')); return 'ok'; });
   ctx.commands.handle('exit', () => { process.exit(1); });
   ctx.commands.handle('hang', () => { for (;;); });
-  // It answers in between: on a slow machine it would otherwise be stopped for not answering before its memory ends.
+  // It answers in between, so only its memory ends it.
   ctx.commands.handle('oom', async () => { const a = []; for (;;) { a.push(new Array(1e6).fill(Math.random())); await new Promise((r) => setImmediate(r)); } });
   ctx.commands.handle('never', () => new Promise(() => {}));
   ctx.commands.handle('ping', () => 'pong');`, { contributes: { commands: ['uncaught', 'reject', 'exit', 'hang', 'oom', 'never', 'ping'] } });
@@ -69,11 +69,13 @@ step('1. manifests');
 
 const logs: string[] = [];
 const calls: string[] = [];
+/** How long a process may stand still, in ms. */
+let patience = 1000;
 const make = (o = {}) => {
   const h = new ExtensionHost(found, {
     api: (p, m, a) => { calls.push(`${p} ${m}`); return m === 'tasks.get' ? { 'M-1': { id: 'M-1', args: a } } : null; },
     env: () => ({ lang: 'zh', me: 'Sam', role: 'engineer' }), dataDir: (id) => join(root, 'd', id), log: (l, t) => { logs.push(`${l} ${t}`); },
-    pingMs: 100, hangMs: 1000, restartMs: [50, 50, 50], callMs: { command: 8000, activate: 5000 }, memoryMb: 64, ...o,
+    pingMs: 100, get hangMs() { return patience; }, restartMs: [50, 50, 50], callMs: { command: 8000, activate: 5000 }, memoryMb: 64, ...o,
   });
   for (const f of found) h.enable(f.id);
   return h;
@@ -126,7 +128,10 @@ const crash = async (cmd: string) => {
   assert.equal(await p, '503');
   await wait(() => st('good').state === 'running' && st('good').pid !== before, `the restart after ${cmd}`);
 };
+// A process gets its patience when it starts. The next one runs out of memory, and on a slow machine it first stands still for more than a second.
+patience = 15_000;
 await crash('hang');
+patience = 1000;
 assert.equal((await call('good', 'echo', 2)).got, 2, 'the others work again');
 await wait(() => st('bad').state === 'running', 'bad to be back');
 await crash('oom');
